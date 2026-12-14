@@ -424,3 +424,79 @@ class UsuarioCondominio(TimeStampedModel):
 
     def __str__(self):
         return f"{self.usuario.username} - {self.condominio.nome} ({self.perfil.nome})"
+
+
+# ---------------------------------------------------------------------------
+# Configuração de Servidor de E-mail (SMTP) por Condomínio
+# ---------------------------------------------------------------------------
+class ConfiguracaoSMTP(TimeStampedModel):
+    condominio = models.OneToOneField(
+        Condominio,
+        on_delete=models.CASCADE,
+        related_name="configuracao_smtp",
+        verbose_name="Condomínio",
+    )
+    nome_exibicao_remetente = models.CharField(
+        max_length=150,
+        blank=True,
+        verbose_name="Nome de Exibição do Remetente",
+        help_text="Ex: Administração Condomínio Hortências III",
+    )
+    email_remetente = models.EmailField(
+        blank=True,
+        verbose_name="E-mail do Remetente (From)",
+        help_text="Se em branco, utiliza o próprio Usuário SMTP.",
+    )
+    email_resposta = models.EmailField(
+        blank=True,
+        verbose_name="E-mail de Resposta (Reply-To)",
+    )
+    host = models.CharField(
+        max_length=255,
+        default="smtp.gmail.com",
+        verbose_name="Servidor SMTP (Host)",
+    )
+    porta = models.PositiveIntegerField(
+        default=587,
+        verbose_name="Porta SMTP",
+    )
+    usuario_smtp = models.CharField(
+        max_length=255,
+        verbose_name="Usuário / Login SMTP",
+    )
+    senha_smtp = models.CharField(
+        max_length=255,
+        blank=True,
+        verbose_name="Senha / App Password SMTP",
+    )
+    usar_tls = models.BooleanField(
+        default=True,
+        verbose_name="Usar STARTTLS (TLS)",
+    )
+    usar_ssl = models.BooleanField(
+        default=False,
+        verbose_name="Usar SSL/TLS Direto (SSL)",
+    )
+    timeout = models.PositiveIntegerField(
+        default=15,
+        verbose_name="Timeout (segundos)",
+    )
+    ativo = models.BooleanField(
+        default=True,
+        verbose_name="Configuração Ativa",
+    )
+
+    class Meta:
+        verbose_name = "Configuração SMTP"
+        verbose_name_plural = "Configurações SMTP"
+        ordering = ["condominio__nome"]
+
+    def __str__(self):
+        return f"SMTP {self.condominio.nome} ({self.host}:{self.porta})"
+
+    def clean(self):
+        if self.usar_tls and self.usar_ssl:
+            raise ValidationError(
+                "Não é permitido ativar TLS (STARTTLS) e SSL simultaneamente. Escolha apenas um protocolo de criptografia."
+            )
+

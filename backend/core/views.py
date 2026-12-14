@@ -1,13 +1,14 @@
 from rest_framework import viewsets, permissions, status
 from rest_framework.views import APIView
 from rest_framework.response import Response
+from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework.filters import SearchFilter, OrderingFilter
 from django.contrib.auth import get_user_model
 from django.db.models import Count, Q
-from django.core.mail import send_mail
-from django.conf import settings
+from django.core.mail import EmailMessage
+from django.shortcuts import get_object_or_404
 
 from .models import (
     Condominio,
@@ -18,7 +19,9 @@ from .models import (
     CargoCondominial,
     Perfil,
     UsuarioCondominio,
+    ConfiguracaoSMTP,
 )
+from .email_utils import obter_conexao_email_condominio, enviar_email_teste_smtp
 from .serializers import (
     CondominioSerializer,
     UnidadeSerializer,
@@ -29,6 +32,7 @@ from .serializers import (
     PerfilSerializer,
     UsuarioSerializer,
     UsuarioCondominioSerializer,
+    ConfiguracaoSMTPSerializer,
 )
 from .permissions import (
     IsSindico,
@@ -190,7 +194,8 @@ class RegisterCondominoView(APIView):
                 defaults={"perfil": perfil_condomino, "ativo": True},
             )
 
-        # Envia e-mail de confirmação de cadastro
+        # Envia e-mail de confirmação de cadastro usando o SMTP do condomínio (ou fallback global)
+        condo_principal = Condominio.objects.filter(id__in=condominios_ids).first() if condominios_ids else None
         assunto = "Confirmação de Cadastro - CondoGestão"
         mensagem = (
             f"Olá {pessoa.nome},\n\n"
@@ -202,13 +207,15 @@ class RegisterCondominoView(APIView):
             f"Atenciosamente,\nAdministração do Condomínio"
         )
         try:
-            send_mail(
+            connection, remetente, reply_to, _origem = obter_conexao_email_condominio(condo_principal)
+            EmailMessage(
                 subject=assunto,
-                message=mensagem,
-                from_email=getattr(settings, "DEFAULT_FROM_EMAIL", "noreply@condogestao.com.br"),
-                recipient_list=[user_email],
-                fail_silently=True,
-            )
+                body=mensagem,
+                from_email=remetente,
+                to=[user_email],
+                reply_to=reply_to,
+                connection=connection,
+            ).send(fail_silently=True)
         except Exception as mail_err:
             print("Aviso: Falha ao enviar e-mail de confirmação:", mail_err)
 
@@ -697,3 +704,244 @@ class UsuarioCondominioViewSet(viewsets.ModelViewSet):
                 return Response(serializer.data, status=status.HTTP_200_OK)
 
         return super().create(request, *args, **kwargs)
+
+
+# ---------------------------------------------------------------------------
+# ViewSet: Configuração SMTP por Condomínio (Síndico, Subsíndico e Superuser)
+# ---------------------------------------------------------------------------
+class ConfiguracaoSMTPViewSet(viewsets.ModelViewSet):
+    serializer_class = ConfiguracaoSMTPSerializer
+    permission_classes = [IsSindicoOrSubSindico]
+    filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
+    filterset_fields = ["condominio", "ativo", "usar_tls", "usar_ssl"]
+    search_fields = ["condominio__nome", "host", "usuario_smtp", "email_remetente", "nome_exibicao_remetente"]
+    ordering_fields = ["condominio__nome", "updated_at"]
+
+    def get_queryset(self):
+        condos = get_request_condominios(self.request)
+        qs = ConfiguracaoSMTP.objects.select_related("condominio")
+        if condos is not None:
+            qs = qs.filter(condominio_id__in=condos)
+        return qs
+
+    def _resolver_condominio_autorizado(self, request, condominio_id=None):
+        condos = get_request_condominios(request)
+        cid = (
+            condominio_id
+            or request.data.get("condominio")
+            or request.headers.get("X-Condominio-Id")
+            or request.query_params.get("condominio")
+        )
+        if cid:
+            try:
+                cid = int(cid)
+            except (ValueError, TypeError):
+                raise ValidationError({"condominio": "ID de condomínio inválido."})
+            if condos is not None and cid not in condos:
+                raise PermissionDenied("Você não tem permissão para configurar o SMTP deste condomínio.")
+            return get_object_or_404(Condominio, id=cid)
+
+        if condos is not None:
+            if not condos:
+                raise PermissionDenied("Nenhum condomínio vinculado ao seu usuário.")
+            return get_object_or_404(Condominio, id=condos[0])
+
+        primeiro = Condominio.objects.first()
+        if not primeiro:
+            raise ValidationError({"condominio": "Nenhum condomínio cadastrado no sistema."})
+        return primeiro
+
+    def create(self, request, *args, **kwargs):
+        condominio_id = request.data.get("condominio")
+        condominio = self._resolver_condominio_autorizado(request, condominio_id=condominio_id)
+
+        existente = ConfiguracaoSMTP.objects.filter(condominio=condominio).first()
+        payload = request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
+        payload["condominio"] = condominio.id
+
+        if existente:
+            serializer = self.get_serializer(existente, data=payload, partial=True)
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+            return Response(serializer.data, status=status.HTTP_200_OK)
+
+        serializer = self.get_serializer(data=payload)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+    def perform_update(self, serializer):
+        condos = get_request_condominios(self.request)
+        novo_condo = serializer.validated_data.get("condominio", serializer.instance.condominio)
+        if condos is not None and (
+            serializer.instance.condominio_id not in condos or novo_condo.id not in condos
+        ):
+            raise PermissionDenied("Você não tem permissão para editar a configuração SMTP deste condomínio.")
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        condos = get_request_condominios(self.request)
+        if condos is not None and instance.condominio_id not in condos:
+            raise PermissionDenied("Você não tem permissão para remover a configuração SMTP deste condomínio.")
+        instance.delete()
+
+    @action(detail=False, methods=["get", "post", "put", "patch"], url_path="atual")
+    def atual(self, request):
+        """
+        Obtém ou salva a configuração SMTP do condomínio ativo selecionado pelo Síndico ou Subsíndico.
+        """
+        condominio = self._resolver_condominio_autorizado(request)
+        existente = ConfiguracaoSMTP.objects.filter(condominio=condominio).first()
+
+        if request.method == "GET":
+            if existente:
+                return Response({
+                    "configurado": True,
+                    "condominio": condominio.id,
+                    "condominio_nome": condominio.nome,
+                    "dados": self.get_serializer(existente).data,
+                })
+            return Response({
+                "configurado": False,
+                "condominio": condominio.id,
+                "condominio_nome": condominio.nome,
+                "dados": {
+                    "id": None,
+                    "condominio": condominio.id,
+                    "condominio_nome": condominio.nome,
+                    "nome_exibicao_remetente": condominio.nome,
+                    "email_remetente": "",
+                    "email_resposta": "",
+                    "host": "smtp.gmail.com",
+                    "porta": 587,
+                    "usuario_smtp": "",
+                    "possui_senha": False,
+                    "usar_tls": True,
+                    "usar_ssl": False,
+                    "timeout": 15,
+                    "ativo": True,
+                },
+            })
+
+        payload = request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
+        payload["condominio"] = condominio.id
+
+        if existente:
+            serializer = self.get_serializer(existente, data=payload, partial=True)
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+            status_code = status.HTTP_200_OK
+        else:
+            serializer = self.get_serializer(data=payload)
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+            status_code = status.HTTP_201_CREATED
+
+        return Response(
+            {
+                "configurado": True,
+                "condominio": condominio.id,
+                "condominio_nome": condominio.nome,
+                "dados": serializer.data,
+            },
+            status=status_code,
+        )
+
+    @action(detail=False, methods=["post"], url_path="testar")
+    def testar(self, request):
+        """
+        Envia um e-mail de teste utilizando os dados informados no formulário (ou salvos no condomínio).
+        """
+        condominio = self._resolver_condominio_autorizado(request)
+        existente = ConfiguracaoSMTP.objects.filter(condominio=condominio).first()
+
+        destinatario = (request.data.get("destinatario_teste") or "").strip()
+        if not destinatario:
+            return Response(
+                {"sucesso": False, "detail": "Informe um endereço de e-mail destinatário para o teste."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        host = request.data.get("host") if request.data.get("host") is not None else (existente.host if existente else "")
+        porta = request.data.get("porta") if request.data.get("porta") is not None else (existente.porta if existente else 587)
+        usuario_smtp = (
+            request.data.get("usuario_smtp")
+            if request.data.get("usuario_smtp") is not None
+            else (existente.usuario_smtp if existente else "")
+        )
+        senha_informada = request.data.get("senha_smtp")
+        if senha_informada:
+            senha_smtp = senha_informada
+        elif existente and existente.senha_smtp:
+            senha_smtp = existente.senha_smtp
+        else:
+            senha_smtp = ""
+
+        usar_tls = (
+            bool(request.data.get("usar_tls"))
+            if "usar_tls" in request.data
+            else (existente.usar_tls if existente else True)
+        )
+        usar_ssl = (
+            bool(request.data.get("usar_ssl"))
+            if "usar_ssl" in request.data
+            else (existente.usar_ssl if existente else False)
+        )
+        timeout = (
+            int(request.data.get("timeout") or 15)
+            if "timeout" in request.data
+            else (existente.timeout if existente else 15)
+        )
+        nome_exibicao = (
+            request.data.get("nome_exibicao_remetente")
+            if "nome_exibicao_remetente" in request.data
+            else (existente.nome_exibicao_remetente if existente else condominio.nome)
+        )
+        email_remetente = (
+            request.data.get("email_remetente")
+            if "email_remetente" in request.data
+            else (existente.email_remetente if existente else "")
+        )
+        email_resposta = (
+            request.data.get("email_resposta")
+            if "email_resposta" in request.data
+            else (existente.email_resposta if existente else "")
+        )
+
+        if not host or not usuario_smtp:
+            return Response(
+                {"sucesso": False, "detail": "Preencha ao menos o Servidor SMTP (Host) e o Usuário SMTP para testar."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            enviar_email_teste_smtp(
+                host=host,
+                porta=porta,
+                usuario_smtp=usuario_smtp,
+                senha_smtp=senha_smtp,
+                usar_tls=usar_tls,
+                usar_ssl=usar_ssl,
+                timeout=timeout,
+                nome_exibicao_remetente=nome_exibicao,
+                email_remetente=email_remetente,
+                email_resposta=email_resposta,
+                destinatario_teste=destinatario,
+                condominio_nome=condominio.nome,
+            )
+            return Response(
+                {
+                    "sucesso": True,
+                    "message": f"E-mail de teste enviado com sucesso para {destinatario}!",
+                },
+                status=status.HTTP_200_OK,
+            )
+        except Exception as err:
+            return Response(
+                {
+                    "sucesso": False,
+                    "detail": f"Falha ao conectar ou autenticar no servidor SMTP: {str(err)}",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+

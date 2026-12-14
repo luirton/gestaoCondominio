@@ -14,6 +14,7 @@ from .views import (
     PerfilViewSet,
     UsuarioViewSet,
     UsuarioCondominioViewSet,
+    ConfiguracaoSMTPViewSet,
 )
 
 router = DefaultRouter()
@@ -26,6 +27,7 @@ router.register(r"cargos-condominiais", CargoCondominialViewSet, basename="cargo
 router.register(r"perfis", PerfilViewSet, basename="perfil")
 router.register(r"usuarios", UsuarioViewSet, basename="usuario")
 router.register(r"usuarios-condominios", UsuarioCondominioViewSet, basename="usuario-condominio")
+router.register(r"configuracoes-smtp", ConfiguracaoSMTPViewSet, basename="configuracao-smtp")
 
 urlpatterns = [
     path("auth/me/", CurrentUserView.as_view(), name="auth-me"),

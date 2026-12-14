@@ -196,6 +196,12 @@
                     <template v-else-if="col.key === 'fracao_ideal'">
                       <span class="font-mono text-blue-400 font-medium">{{ item.fracao_ideal || '—' }}</span>
                     </template>
+                    <template v-else-if="col.key === 'possui_senha'">
+                      <span v-if="item.possui_senha" class="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 font-bold text-[10px]">
+                        🔒 Salva
+                      </span>
+                      <span v-else class="text-slate-500 text-[11px]">Vazia</span>
+                    </template>
                     <template v-else>
                       <span :class="col.fontBold ? 'font-bold text-white' : ''">{{ item[col.key] ?? '—' }}</span>
                     </template>
@@ -603,6 +609,138 @@
               </div>
             </template>
 
+            <!-- 9. SERVIDORES DE E-MAIL (SMTP) POR CONDOMÍNIO -->
+            <template v-else-if="activeTab === 'configuracoes-smtp'">
+              <div>
+                <label class="block font-medium text-slate-300 mb-1">Condomínio *</label>
+                <select v-model="form.condominio" required class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white focus:outline-none focus:border-emerald-500">
+                  <option v-for="c in condominiosList" :key="c.id" :value="c.id">{{ c.nome }} (ID: {{ c.id }})</option>
+                </select>
+              </div>
+
+              <!-- Presets rápidos -->
+              <div class="p-3 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-2">
+                <span class="block text-[10px] font-bold uppercase tracking-wider text-slate-400">Atalhos de Provedor SMTP:</span>
+                <div class="flex flex-wrap gap-1.5">
+                  <button type="button" @click="applySmtpPreset('gmail')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-emerald-950 border border-slate-700 hover:border-emerald-600 text-slate-200 text-[11px] font-medium transition">Gmail (587 TLS)</button>
+                  <button type="button" @click="applySmtpPreset('outlook')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-emerald-950 border border-slate-700 hover:border-emerald-600 text-slate-200 text-[11px] font-medium transition">Outlook/365 (587 TLS)</button>
+                  <button type="button" @click="applySmtpPreset('zoho')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-emerald-950 border border-slate-700 hover:border-emerald-600 text-slate-200 text-[11px] font-medium transition">Zoho (587 TLS)</button>
+                  <button type="button" @click="applySmtpPreset('hostinger')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-emerald-950 border border-slate-700 hover:border-emerald-600 text-slate-200 text-[11px] font-medium transition">Hostinger/Titan (465 SSL)</button>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-4 gap-3">
+                <div class="col-span-2">
+                  <label class="block font-medium text-slate-300 mb-1">Servidor SMTP (Host) *</label>
+                  <input v-model="form.host" required type="text" placeholder="smtp.gmail.com" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono focus:outline-none focus:border-emerald-500" />
+                </div>
+                <div>
+                  <label class="block font-medium text-slate-300 mb-1">Porta *</label>
+                  <input v-model.number="form.porta" required type="number" min="1" max="65535" placeholder="587" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono" />
+                </div>
+                <div>
+                  <label class="block font-medium text-slate-300 mb-1">Timeout (s)</label>
+                  <input v-model.number="form.timeout" type="number" min="5" max="120" placeholder="15" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono" />
+                </div>
+              </div>
+
+              <div>
+                <label class="block font-medium text-slate-300 mb-1">Protocolo de Segurança</label>
+                <div class="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    @click="setSmtpSecurity('TLS')"
+                    :class="form.usar_tls ? 'bg-emerald-950 border-emerald-500 text-emerald-300 font-bold' : 'bg-slate-950 border-slate-700 text-slate-400'"
+                    class="py-2 px-2.5 rounded-xl border text-center transition"
+                  >
+                    STARTTLS (587)
+                  </button>
+                  <button
+                    type="button"
+                    @click="setSmtpSecurity('SSL')"
+                    :class="form.usar_ssl ? 'bg-emerald-950 border-emerald-500 text-emerald-300 font-bold' : 'bg-slate-950 border-slate-700 text-slate-400'"
+                    class="py-2 px-2.5 rounded-xl border text-center transition"
+                  >
+                    SSL/TLS (465)
+                  </button>
+                  <button
+                    type="button"
+                    @click="setSmtpSecurity('NONE')"
+                    :class="!form.usar_tls && !form.usar_ssl ? 'bg-amber-950 border-amber-500 text-amber-300 font-bold' : 'bg-slate-950 border-slate-700 text-slate-400'"
+                    class="py-2 px-2.5 rounded-xl border text-center transition"
+                  >
+                    Sem Criptografia
+                  </button>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label class="block font-medium text-slate-300 mb-1">Usuário / Login SMTP *</label>
+                  <input v-model="form.usuario_smtp" required type="text" placeholder="condominio@gmail.com" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+                </div>
+                <div>
+                  <label class="block font-medium text-slate-300 mb-1">
+                    Senha SMTP / App Password
+                    <span v-if="form.possui_senha && !form.senha_smtp" class="text-emerald-400 text-[10px] ml-1">(Salva)</span>
+                  </label>
+                  <input
+                    v-model="form.senha_smtp"
+                    type="password"
+                    :placeholder="form.possui_senha ? '•••••••• (vazio mantém)' : 'Senha ou App Password'"
+                    class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white"
+                  />
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label class="block font-medium text-slate-300 mb-1">Nome de Exibição (Remetente)</label>
+                  <input v-model="form.nome_exibicao_remetente" type="text" placeholder="Administração do Condomínio" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+                </div>
+                <div>
+                  <label class="block font-medium text-slate-300 mb-1">E-mail Remetente (From)</label>
+                  <input v-model="form.email_remetente" type="email" placeholder="Opcional (padrão = usuário)" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+                </div>
+              </div>
+
+              <div>
+                <label class="block font-medium text-slate-300 mb-1">E-mail de Resposta (Reply-To)</label>
+                <input v-model="form.email_resposta" type="email" placeholder="sindico@condominio.com.br (opcional)" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+              </div>
+
+              <div class="flex items-center space-x-2 pt-1">
+                <input id="smtpAtivo" v-model="form.ativo" type="checkbox" class="rounded border-slate-700 text-emerald-600 focus:ring-emerald-500" />
+                <label for="smtpAtivo" class="text-slate-300 font-medium">Configuração SMTP Ativa neste Condomínio</label>
+              </div>
+
+              <!-- Teste rápido de SMTP dentro do Super Painel -->
+              <div class="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-2.5">
+                <div class="flex items-center justify-between">
+                  <span class="text-[11px] font-bold text-emerald-400 uppercase tracking-wider">✉️ Testar Conexão e Disparo</span>
+                </div>
+                <div class="flex gap-2">
+                  <input
+                    v-model="smtpTestEmail"
+                    type="email"
+                    placeholder="E-mail destinatário para teste..."
+                    class="flex-1 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs focus:outline-none focus:border-emerald-500"
+                  />
+                  <button
+                    type="button"
+                    @click="testarSmtpModal"
+                    :disabled="testingSmtp || !smtpTestEmail"
+                    class="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 font-semibold text-xs transition disabled:opacity-50"
+                  >
+                    {{ testingSmtp ? 'Enviando...' : 'Testar SMTP' }}
+                  </button>
+                </div>
+                <div v-if="smtpTestMsg" :class="smtpTestOk ? 'text-emerald-400' : 'text-rose-400'" class="text-[11px]">
+                  {{ smtpTestMsg }}
+                </div>
+              </div>
+            </template>
+
             <div class="pt-4 border-t border-slate-800 flex justify-end space-x-2 sticky bottom-0 bg-slate-900">
               <button type="button" @click="showModal = false" class="px-4 py-2 border border-slate-700 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition">
                 Cancelar
@@ -656,6 +794,7 @@
           { id: "cargos-condominiais", label: "Mandatos & Cargos", icon: "🛡️" },
           { id: "usuarios", label: "Usuários & Credenciais", icon: "🔑" },
           { id: "usuarios-condominios", label: "Perfis em Condomínios", icon: "🏷️" },
+          { id: "configuracoes-smtp", label: "Servidores E-mail (SMTP)", icon: "✉️" },
         ]
 
         const currentTabName = computed(() => {
@@ -729,6 +868,16 @@
             { key: "condominio_nome", label: "Condomínio" },
             { key: "perfil_nome", label: "Perfil" },
             { key: "ativo", label: "Ativo" }
+          ],
+          "configuracoes-smtp": [
+            { key: "id", label: "ID" },
+            { key: "condominio_nome", label: "Condomínio", fontBold: true },
+            { key: "host", label: "Servidor SMTP" },
+            { key: "porta", label: "Porta" },
+            { key: "usuario_smtp", label: "Usuário SMTP" },
+            { key: "criptografia_display", label: "Criptografia" },
+            { key: "possui_senha", label: "Senha" },
+            { key: "ativo", label: "Status" }
           ]
         }
 
@@ -759,6 +908,81 @@
         const isEditing = ref(false)
         const selectedId = ref(null)
         const form = ref({})
+        const smtpTestEmail = ref("")
+        const testingSmtp = ref(false)
+        const smtpTestMsg = ref("")
+        const smtpTestOk = ref(false)
+
+        const setSmtpSecurity = (mode) => {
+          if (mode === "TLS") {
+            form.value.usar_tls = true
+            form.value.usar_ssl = false
+            if (form.value.porta === 465 || form.value.porta === 25) form.value.porta = 587
+          } else if (mode === "SSL") {
+            form.value.usar_tls = false
+            form.value.usar_ssl = true
+            if (form.value.porta === 587 || form.value.porta === 25) form.value.porta = 465
+          } else {
+            form.value.usar_tls = false
+            form.value.usar_ssl = false
+          }
+        }
+
+        const applySmtpPreset = (provider) => {
+          if (provider === "gmail") {
+            form.value.host = "smtp.gmail.com"
+            form.value.porta = 587
+            form.value.usar_tls = true
+            form.value.usar_ssl = false
+          } else if (provider === "outlook") {
+            form.value.host = "smtp.office365.com"
+            form.value.porta = 587
+            form.value.usar_tls = true
+            form.value.usar_ssl = false
+          } else if (provider === "zoho") {
+            form.value.host = "smtp.zoho.com"
+            form.value.porta = 587
+            form.value.usar_tls = true
+            form.value.usar_ssl = false
+          } else if (provider === "hostinger") {
+            form.value.host = "smtp.titan.email"
+            form.value.porta = 465
+            form.value.usar_tls = false
+            form.value.usar_ssl = true
+          }
+        }
+
+        const testarSmtpModal = async () => {
+          if (!smtpTestEmail.value) return
+          testingSmtp.value = true
+          smtpTestMsg.value = ""
+          try {
+            const payload = {
+              condominio: form.value.condominio,
+              destinatario_teste: smtpTestEmail.value,
+              nome_exibicao_remetente: form.value.nome_exibicao_remetente,
+              email_remetente: form.value.email_remetente,
+              email_resposta: form.value.email_resposta,
+              host: form.value.host,
+              porta: form.value.porta,
+              usuario_smtp: form.value.usuario_smtp,
+              usar_tls: form.value.usar_tls,
+              usar_ssl: form.value.usar_ssl,
+              timeout: form.value.timeout || 15,
+            }
+            if (form.value.senha_smtp) {
+              payload.senha_smtp = form.value.senha_smtp
+            }
+            const res = await axios.post(`${API_URL}/configuracoes-smtp/testar/`, payload, getAxiosConfig())
+            smtpTestOk.value = true
+            smtpTestMsg.value = "✅ " + (res.data.message || "E-mail de teste enviado com sucesso!")
+          } catch (err) {
+            smtpTestOk.value = false
+            smtpTestMsg.value = "⚠️ " + (err.response?.data?.detail || "Falha ao conectar no servidor SMTP.")
+          } finally {
+            testingSmtp.value = false
+          }
+        }
 
         const getAxiosConfig = () => {
           const cfg = {
@@ -852,6 +1076,10 @@
 
         const openModal = (item = null) => {
           modalError.value = ""
+          smtpTestMsg.value = ""
+          if (!smtpTestEmail.value && user.value?.email) {
+            smtpTestEmail.value = user.value.email
+          }
           loadAllAux()
           if (item) {
             isEditing.value = true
@@ -859,6 +1087,8 @@
             form.value = JSON.parse(JSON.stringify(item))
             if (activeTab.value === 'usuarios') {
               form.value.password = ""
+            } else if (activeTab.value === 'configuracoes-smtp') {
+              form.value.senha_smtp = ""
             } else if (activeTab.value === 'pessoas') {
               form.value.condominio_id = item.condominio_id || (filterCondominioId.value ? Number(filterCondominioId.value) : null)
               form.value.unidade_id = item.unidades_vinculadas?.[0]?.unidade_id || null
@@ -888,6 +1118,22 @@
               form.value = { username: "", email: "", password: "", pessoa: null, is_active: true, is_staff: true, is_superuser: false }
             } else if (activeTab.value === 'usuarios-condominios') {
               form.value = { usuario: usuariosList.value[0]?.id || "", condominio: defaultCondId, perfil: "SINDICO", ativo: true }
+            } else if (activeTab.value === 'configuracoes-smtp') {
+              form.value = {
+                condominio: defaultCondId,
+                nome_exibicao_remetente: "",
+                email_remetente: "",
+                email_resposta: "",
+                host: "smtp.gmail.com",
+                porta: 587,
+                usuario_smtp: "",
+                senha_smtp: "",
+                possui_senha: false,
+                usar_tls: true,
+                usar_ssl: false,
+                timeout: 15,
+                ativo: true
+              }
             }
           }
           showModal.value = true
@@ -900,6 +1146,9 @@
             const payload = { ...form.value }
             if (activeTab.value === 'usuarios' && isEditing.value && !payload.password) {
               delete payload.password
+            }
+            if (activeTab.value === 'configuracoes-smtp' && isEditing.value && !payload.senha_smtp) {
+              delete payload.senha_smtp
             }
             if (activeTab.value === 'pessoas') {
               if (!payload.unidade_id) {
@@ -934,7 +1183,7 @@
         }
 
         const deleteItem = async (item) => {
-          const nomeDesc = item.nome || item.identificador || item.username || item.id
+          const nomeDesc = item.nome || item.condominio_nome || item.identificador || item.username || item.id
           if (!confirm(`Confirma a EXCLUSÃO PERMANENTE do registro "${nomeDesc}" no módulo ${currentTabName.value}?`)) return
           try {
             await axios.delete(`${API_URL}/${activeTab.value}/${item.id}/`, getAxiosConfig())
@@ -961,6 +1210,7 @@
           condominiosList, pessoasList, unidadesList, usuariosList,
           unidadesFiltradasPessoa, unidadesFiltradasVinculo, onPessoaCondominioChange, onVinculoCondominioChange,
           showModal, isEditing, form,
+          smtpTestEmail, testingSmtp, smtpTestMsg, smtpTestOk, setSmtpSecurity, applySmtpPreset, testarSmtpModal,
           handleLogin, fillAdmin, logout, onFilterChange, loadData, openModal, saveForm, deleteItem
         }
       }

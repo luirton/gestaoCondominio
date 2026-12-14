@@ -232,12 +232,24 @@ def obter_extrato_inadimplencia_unidade(unidade, data_corte=None):
     esta_em_dia = len(itens) == 0
     limite_aj = parametro_atual.qtd_parcelas_ajuizamento if parametro_atual else 6
 
+    DEFAULT_OBS_PRAZO = "O PRAZO PARA NEGOCIAÇÃO OU RENEGOCIAÇÃO DE DÍVIDAS ENCERRA-SE NO FINAL DESTE MÊS."
+    DEFAULT_OBS_PROTESTO = "OS TÍTULOS VENCIDOS E NÃO PAGOS SERÃO PROTESTADOS."
+    DEFAULT_OBS_AJUIZAMENTO = "DÉBITOS COM 6 (SEIS) OU MAIS PARCELAS EM ATRASO ESTÃO SUJEITOS A AJUIZAMENTO."
+
+    partes_end = [p for p in [unidade.condominio.endereco, f"nº {unidade.condominio.numero}" if unidade.condominio.numero else ""] if p]
+    end_completo = ", ".join(partes_end)
+    if unidade.condominio.bairro:
+        end_completo += f" – {unidade.condominio.bairro}"
+    if unidade.condominio.cidade:
+        uf_part = f"/{unidade.condominio.uf}" if unidade.condominio.uf else ""
+        end_completo += f" - {unidade.condominio.cidade}{uf_part}"
+
     return {
         "condominio": {
             "id": unidade.condominio.id,
             "nome": unidade.condominio.nome,
             "cnpj": unidade.condominio.cnpj or "",
-            "endereco": f"{unidade.condominio.endereco}, {unidade.condominio.numero}".strip(", "),
+            "endereco": end_completo.strip(" -–,"),
         },
         "unidade": {
             "id": unidade.id,
@@ -257,9 +269,9 @@ def obter_extrato_inadimplencia_unidade(unidade, data_corte=None):
             "total_geral": total_geral,
         },
         "parametro": {
-            "prazo_negociacao_info": parametro_atual.prazo_negociacao_info if parametro_atual else "",
-            "aviso_protesto_info": parametro_atual.aviso_protesto_info if parametro_atual else "",
-            "aviso_ajuizamento_info": parametro_atual.aviso_ajuizamento_info if parametro_atual else "",
+            "prazo_negociacao_info": (parametro_atual.prazo_negociacao_info if parametro_atual and parametro_atual.prazo_negociacao_info else DEFAULT_OBS_PRAZO),
+            "aviso_protesto_info": (parametro_atual.aviso_protesto_info if parametro_atual and parametro_atual.aviso_protesto_info else DEFAULT_OBS_PROTESTO),
+            "aviso_ajuizamento_info": (parametro_atual.aviso_ajuizamento_info if parametro_atual and parametro_atual.aviso_ajuizamento_info else DEFAULT_OBS_AJUIZAMENTO),
             "email_cobranca": parametro_atual.email_cobranca if parametro_atual else "condominiohortenciasiii@gmail.com",
             "telefone_cobranca": parametro_atual.telefone_cobranca if parametro_atual else "",
             "mensagem_email_padrao": parametro_atual.mensagem_email_padrao if parametro_atual else "",
@@ -323,12 +335,24 @@ def obter_extrato_consolidado_unidades(unidades, data_corte=None):
 
     limite_aj = parametro_atual.qtd_parcelas_ajuizamento if parametro_atual else 6
 
+    DEFAULT_OBS_PRAZO = "O PRAZO PARA NEGOCIAÇÃO OU RENEGOCIAÇÃO DE DÍVIDAS ENCERRA-SE NO FINAL DESTE MÊS."
+    DEFAULT_OBS_PROTESTO = "OS TÍTULOS VENCIDOS E NÃO PAGOS SERÃO PROTESTADOS."
+    DEFAULT_OBS_AJUIZAMENTO = "DÉBITOS COM 6 (SEIS) OU MAIS PARCELAS EM ATRASO ESTÃO SUJEITOS A AJUIZAMENTO."
+
+    partes_end = [p for p in [condominio.endereco, f"nº {condominio.numero}" if condominio.numero else ""] if p]
+    end_completo = ", ".join(partes_end)
+    if condominio.bairro:
+        end_completo += f" – {condominio.bairro}"
+    if condominio.cidade:
+        uf_part = f"/{condominio.uf}" if condominio.uf else ""
+        end_completo += f" - {condominio.cidade}{uf_part}"
+
     return {
         "condominio": {
             "id": condominio.id,
             "nome": condominio.nome,
             "cnpj": condominio.cnpj or "",
-            "endereco": f"{condominio.endereco}, {condominio.numero}".strip(", "),
+            "endereco": end_completo.strip(" -–,"),
         },
         "unidade": {
             "id": None,
@@ -354,9 +378,9 @@ def obter_extrato_consolidado_unidades(unidades, data_corte=None):
             "total_geral": total_geral,
         },
         "parametro": {
-            "prazo_negociacao_info": parametro_atual.prazo_negociacao_info if parametro_atual else "",
-            "aviso_protesto_info": parametro_atual.aviso_protesto_info if parametro_atual else "",
-            "aviso_ajuizamento_info": parametro_atual.aviso_ajuizamento_info if parametro_atual else "",
+            "prazo_negociacao_info": (parametro_atual.prazo_negociacao_info if parametro_atual and parametro_atual.prazo_negociacao_info else DEFAULT_OBS_PRAZO),
+            "aviso_protesto_info": (parametro_atual.aviso_protesto_info if parametro_atual and parametro_atual.aviso_protesto_info else DEFAULT_OBS_PROTESTO),
+            "aviso_ajuizamento_info": (parametro_atual.aviso_ajuizamento_info if parametro_atual and parametro_atual.aviso_ajuizamento_info else DEFAULT_OBS_AJUIZAMENTO),
             "email_cobranca": parametro_atual.email_cobranca if parametro_atual else "condominiohortenciasiii@gmail.com",
             "telefone_cobranca": parametro_atual.telefone_cobranca if parametro_atual else "",
             "mensagem_email_padrao": parametro_atual.mensagem_email_padrao if parametro_atual else "",

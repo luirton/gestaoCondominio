@@ -150,7 +150,26 @@ export const financeiroApi = {
     return `${base}/financeiro/inadimplencia/unidade/${unidadeId}/pdf/`
   },
   enviarEmailCobranca(unidadeId, data) {
-    return apiClient.post(`/financeiro/inadimplencia/unidade/${unidadeId}/enviar-email/`, data)
+    const headers = data instanceof FormData ? { "Content-Type": "multipart/form-data" } : {}
+    return apiClient.post(`/financeiro/inadimplencia/unidade/${unidadeId}/enviar-email/`, data, { headers })
+  },
+  enviarEmailsCobrancaLote(data) {
+    const headers = data instanceof FormData ? { "Content-Type": "multipart/form-data" } : {}
+    return apiClient.post("/financeiro/inadimplencia/enviar-emails-lote/", data, { headers })
+  },
+  getAvisosDebitoLotePdf(unidadesIds = []) {
+    const params = unidadesIds && unidadesIds.length > 0 ? { unidades: unidadesIds.join(",") } : {}
+    return apiClient.get("/financeiro/inadimplencia/avisos-lote/pdf/", {
+      params,
+      responseType: "blob",
+    })
+  },
+  getDestinatariosBoletos(params = {}) {
+    return apiClient.get("/financeiro/boletos/destinatarios/", { params })
+  },
+  enviarBoletosLote(formData) {
+    const headers = formData instanceof FormData ? { "Content-Type": "multipart/form-data" } : {}
+    return apiClient.post("/financeiro/boletos/enviar-lote/", formData, { headers })
   },
   getParametrosCobranca() {
     return apiClient.get("/financeiro/parametros-cobranca/atual/")

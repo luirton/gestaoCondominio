@@ -6,6 +6,7 @@ from django.core.exceptions import ValidationError
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from reportlab.lib.pagesizes import A4
+from reportlab.lib.units import cm, mm
 from reportlab.lib import colors
 from reportlab.platypus import (
     SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, KeepTogether, HRFlowable
@@ -384,208 +385,425 @@ def exportar_relatorio_excel(periodo: PeriodoPrestacao) -> io.BytesIO:
 # ---------------------------------------------------------------------------
 # GERAÇÃO DE PDF PROFISSIONAL (ReportLab)
 # ---------------------------------------------------------------------------
+def _desenhar_moldura_prestacao(canv, doc):
+    """
+    Desenha barra institucional superior e rodapé paginado no Relatório de Prestação de Contas.
+    """
+    canv.saveState()
+    largura, altura = A4
+
+    canv.setFillColor(colors.HexColor("#0F172A"))
+    canv.rect(0, altura - 4.5 * mm, largura, 4.5 * mm, stroke=0, fill=1)
+    canv.setFillColor(colors.HexColor("#0F766E"))
+    canv.rect(0, altura - 5.6 * mm, largura, 1.1 * mm, stroke=0, fill=1)
+
+    y_rodape = 0.95 * cm
+    canv.setStrokeColor(colors.HexColor("#E2E8F0"))
+    canv.setLineWidth(0.6)
+    canv.line(1.3 * cm, y_rodape + 3.2 * mm, largura - 1.3 * cm, y_rodape + 3.2 * mm)
+
+    canv.setFont("Helvetica", 7.5)
+    canv.setFillColor(colors.HexColor("#64748B"))
+    canv.drawString(
+        1.3 * cm,
+        y_rodape,
+        "CondoGestão • Demonstrativo Mensal de Prestação de Contas Condominial",
+    )
+    canv.drawRightString(
+        largura - 1.3 * cm,
+        y_rodape,
+        f"Página {doc.page}",
+    )
+    canv.restoreState()
+
+
 def exportar_relatorio_pdf(periodo: PeriodoPrestacao) -> io.BytesIO:
     """
     Gera o relatório em PDF com alta fidelidade visual à aba PRESTAÇÃO.
-    Design elegante, profissional, pronto para assinatura e auditoria.
+    Design executivo, estruturado e pronto para assinatura e auditoria.
     """
     buffer = io.BytesIO()
+    # Largura útil = 21.0 - 2.6 = 18.4 cm (521.57 pt)
     doc = SimpleDocTemplate(
         buffer,
         pagesize=A4,
-        rightMargin=36,
-        leftMargin=36,
-        topMargin=36,
-        bottomMargin=36
+        rightMargin=1.3 * cm,
+        leftMargin=1.3 * cm,
+        topMargin=1.45 * cm,
+        bottomMargin=1.6 * cm,
+        title=f"Prestação de Contas - {periodo.mes_referencia_rotulo}",
     )
 
     totais = calcular_totais_periodo(periodo)
     styles = getSampleStyleSheet()
 
-    # Estilos customizados
-    style_title = ParagraphStyle(
-        'DocTitle',
-        parent=styles['Heading1'],
-        fontName='Helvetica-Bold',
-        fontSize=14,
-        leading=18,
-        alignment=1, # Centralizado
-        textColor=colors.HexColor('#0F172A')
+    style_condo_title = ParagraphStyle(
+        "DocTitle",
+        parent=styles["Heading1"],
+        fontName="Helvetica-Bold",
+        fontSize=12.5,
+        leading=15,
+        textColor=colors.HexColor("#0F172A"),
     )
-    style_sub = ParagraphStyle(
-        'DocSub',
-        parent=styles['Normal'],
-        fontName='Helvetica',
-        fontSize=9,
+    style_condo_sub = ParagraphStyle(
+        "DocSub",
+        parent=styles["Normal"],
+        fontName="Helvetica",
+        fontSize=8.5,
+        leading=11.5,
+        textColor=colors.HexColor("#475569"),
+    )
+    style_badge_lbl = ParagraphStyle(
+        "BadgeLbl",
+        fontName="Helvetica-Bold",
+        fontSize=7,
+        leading=9,
+        alignment=2,
+        textColor=colors.HexColor("#64748B"),
+    )
+    style_badge_val = ParagraphStyle(
+        "BadgeVal",
+        fontName="Helvetica-Bold",
+        fontSize=9.5,
         leading=12,
-        alignment=1,
-        textColor=colors.HexColor('#475569')
+        alignment=2,
+        textColor=colors.HexColor("#0F766E"),
     )
-    style_period = ParagraphStyle(
-        'DocPeriod',
-        parent=styles['Heading2'],
-        fontName='Helvetica-Bold',
+    style_banner = ParagraphStyle(
+        "BannerPeriod",
+        fontName="Helvetica-Bold",
         fontSize=10,
-        leading=14,
+        leading=13,
         alignment=1,
-        textColor=colors.HexColor('#1E3A8A'),
-        spaceAfter=10
+        textColor=colors.white,
+    )
+    style_kpi_lbl = ParagraphStyle(
+        "KpiLbl",
+        fontName="Helvetica-Bold",
+        fontSize=6.8,
+        leading=8.5,
+        textColor=colors.HexColor("#64748B"),
+    )
+    style_kpi_val = ParagraphStyle(
+        "KpiVal",
+        fontName="Helvetica-Bold",
+        fontSize=9.2,
+        leading=11.5,
+        textColor=colors.HexColor("#0F172A"),
     )
     style_section = ParagraphStyle(
-        'SectionHeader',
-        parent=styles['Heading3'],
-        fontName='Helvetica-Bold',
-        fontSize=9,
-        leading=12,
-        textColor=colors.white
+        "SectionHeader",
+        parent=styles["Heading3"],
+        fontName="Helvetica-Bold",
+        fontSize=8.5,
+        leading=11,
+        textColor=colors.white,
     )
     style_item = ParagraphStyle(
-        'ItemText',
-        parent=styles['Normal'],
-        fontName='Helvetica',
+        "ItemText",
+        parent=styles["Normal"],
+        fontName="Helvetica",
         fontSize=8,
-        leading=10,
-        textColor=colors.HexColor('#1E293B')
+        leading=10.5,
+        textColor=colors.HexColor("#1E293B"),
     )
     style_item_bold = ParagraphStyle(
-        'ItemTextBold',
-        parent=styles['Normal'],
-        fontName='Helvetica-Bold',
-        fontSize=8,
-        leading=10,
-        textColor=colors.HexColor('#0F172A')
+        "ItemTextBold",
+        parent=styles["Normal"],
+        fontName="Helvetica-Bold",
+        fontSize=8.2,
+        leading=10.5,
+        textColor=colors.HexColor("#0F172A"),
     )
     style_val = ParagraphStyle(
-        'ValText',
-        parent=styles['Normal'],
-        fontName='Helvetica',
+        "ValText",
+        parent=styles["Normal"],
+        fontName="Helvetica",
         fontSize=8,
-        leading=10,
-        alignment=2, # Direita
-        textColor=colors.HexColor('#1E293B')
+        leading=10.5,
+        alignment=2,
+        textColor=colors.HexColor("#1E293B"),
     )
     style_val_bold = ParagraphStyle(
-        'ValTextBold',
-        parent=styles['Normal'],
-        fontName='Helvetica-Bold',
-        fontSize=8,
-        leading=10,
+        "ValTextBold",
+        parent=styles["Normal"],
+        fontName="Helvetica-Bold",
+        fontSize=8.2,
+        leading=10.5,
         alignment=2,
-        textColor=colors.HexColor('#0F172A')
+        textColor=colors.HexColor("#0F172A"),
     )
 
     def f_curr(val):
-        return f"R$ {val:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+        return f"R$ {Decimal(str(val)):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
     elements = []
+    condo = periodo.condominio
 
-    # Cabeçalho
-    elements.append(Paragraph(periodo.condominio.nome.upper(), style_title))
-    elements.append(Spacer(1, 2))
-    endereco_str = f"{periodo.condominio.endereco}, {periodo.condominio.numero} – {periodo.condominio.bairro} - {periodo.condominio.cidade}/{periodo.condominio.uf}"
-    elements.append(Paragraph(endereco_str, style_sub))
-    elements.append(Paragraph(f"CNPJ: {periodo.condominio.cnpj or '06.275.266/0001-23'}", style_sub))
-    elements.append(Spacer(1, 6))
-    elements.append(Paragraph(f"PRESTAÇÃO DE CONTAS DO PERÍODO DE {periodo.data_inicio_prestacao.strftime('%d/%m/%Y')} A {periodo.data_fim_prestacao.strftime('%d/%m/%Y')}", style_period))
-    elements.append(HRFlowable(width="100%", thickness=1, color=colors.HexColor('#CBD5E1'), spaceAfter=8))
+    # 1. Cabeçalho Institucional (2 Colunas: Condomínio | Competência & Status)
+    partes_end = [p for p in [condo.endereco, f"nº {condo.numero}" if condo.numero else ""] if p]
+    endereco_str = ", ".join(partes_end)
+    if condo.bairro:
+        endereco_str += f" – {condo.bairro}"
+    if condo.cidade:
+        uf_part = f"/{condo.uf}" if condo.uf else ""
+        endereco_str += f" - {condo.cidade}{uf_part}"
 
-    # Helper para montar tabelas padronizadas
-    def criar_bloco(titulo, itens, cor_fundo='#1E3A8A'):
-        data = [[Paragraph(titulo, style_section), Paragraph("VALOR", ParagraphStyle('HVal', parent=style_section, alignment=2))]]
-        for rotulo, valor, is_bold in itens:
+    bloco_esq = [Paragraph(condo.nome.upper(), style_condo_title)]
+    if endereco_str:
+        bloco_esq.append(Paragraph(endereco_str, style_condo_sub))
+    if condo.cnpj:
+        bloco_esq.append(Paragraph(f"CNPJ: <b>{condo.cnpj}</b>", style_condo_sub))
+
+    status_map = {
+        "ABERTO": "EM ELABORAÇÃO",
+        "FECHADO": "FECHADO",
+        "PUBLICADO": "PUBLICADO OFICIAL",
+    }
+    bloco_dir = [
+        Paragraph("COMPETÊNCIA / REFERÊNCIA", style_badge_lbl),
+        Paragraph(periodo.mes_referencia_rotulo, style_badge_val),
+        Spacer(1, 2),
+        Paragraph("SITUAÇÃO", style_badge_lbl),
+        Paragraph(status_map.get(periodo.status, periodo.status), style_condo_sub),
+    ]
+    bloco_dir[-1] = Paragraph(
+        f"<para align='right'><b>{status_map.get(periodo.status, periodo.status)}</b></para>",
+        style_condo_sub,
+    )
+
+    topo_table = Table([[bloco_esq, bloco_dir]], colWidths=[12.8 * cm, 5.6 * cm])
+    topo_table.setStyle(
+        TableStyle(
+            [
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("BACKGROUND", (1, 0), (1, 0), colors.HexColor("#F8FAFC")),
+                ("BOX", (1, 0), (1, 0), 0.6, colors.HexColor("#CBD5E1")),
+                ("LEFTPADDING", (0, 0), (0, 0), 0),
+                ("TOPPADDING", (1, 0), (1, 0), 5),
+                ("BOTTOMPADDING", (1, 0), (1, 0), 5),
+                ("LEFTPADDING", (1, 0), (1, 0), 8),
+                ("RIGHTPADDING", (1, 0), (1, 0), 8),
+            ]
+        )
+    )
+    elements.append(topo_table)
+    elements.append(Spacer(1, 7))
+
+    # 2. Faixa do Período + Cards de Resumo Financeiro
+    titulo_periodo = (
+        f"PRESTAÇÃO DE CONTAS • PERÍODO DE "
+        f"{periodo.data_inicio_prestacao.strftime('%d/%m/%Y')} A {periodo.data_fim_prestacao.strftime('%d/%m/%Y')}"
+    )
+    resumo_strip = Table(
+        [
+            [Paragraph(titulo_periodo, style_banner), "", "", ""],
+            [
+                [Paragraph("SALDO ANTERIOR", style_kpi_lbl), Paragraph(f_curr(totais["saldo_anterior_total"]), style_kpi_val)],
+                [Paragraph("TOTAL RECEITAS (+)", style_kpi_lbl), Paragraph(f_curr(totais["total_receitas"]), ParagraphStyle("KpiRec", parent=style_kpi_val, textColor=colors.HexColor("#0F766E")))],
+                [Paragraph("TOTAL DESPESAS (-)", style_kpi_lbl), Paragraph(f_curr(totais["total_despesas"]), ParagraphStyle("KpiDesp", parent=style_kpi_val, textColor=colors.HexColor("#B91C1C")))],
+                [Paragraph("SALDO FINAL MÊS", style_kpi_lbl), Paragraph(f_curr(totais["saldo_mes"]), ParagraphStyle("KpiSaldo", parent=style_kpi_val, textColor=colors.HexColor("#1E3A8A")))],
+            ],
+        ],
+        colWidths=[4.6 * cm, 4.6 * cm, 4.6 * cm, 4.6 * cm],
+    )
+    resumo_strip.setStyle(
+        TableStyle(
+            [
+                ("SPAN", (0, 0), (3, 0)),
+                ("BACKGROUND", (0, 0), (3, 0), colors.HexColor("#0F172A")),
+                ("TOPPADDING", (0, 0), (3, 0), 6),
+                ("BOTTOMPADDING", (0, 0), (3, 0), 6),
+                ("BACKGROUND", (0, 1), (3, 1), colors.HexColor("#F8FAFC")),
+                ("BOX", (0, 0), (-1, -1), 0.7, colors.HexColor("#CBD5E1")),
+                ("LINEINNER", (0, 1), (3, 1), 0.5, colors.HexColor("#E2E8F0")),
+                ("TOPPADDING", (0, 1), (3, 1), 6),
+                ("BOTTOMPADDING", (0, 1), (3, 1), 6),
+                ("LEFTPADDING", (0, 1), (3, 1), 8),
+                ("RIGHTPADDING", (0, 1), (3, 1), 8),
+            ]
+        )
+    )
+    elements.append(resumo_strip)
+    elements.append(Spacer(1, 8))
+
+    # Helper para montar tabelas padronizadas (Largura útil = 18.4 cm)
+    def criar_bloco(titulo, itens, cor_fundo="#1E3A8A", cor_total_bg="#F1F5F9"):
+        data = [
+            [
+                Paragraph(titulo, style_section),
+                Paragraph("VALOR (R$)", ParagraphStyle("HVal", parent=style_section, alignment=2)),
+            ]
+        ]
+        bold_rows = []
+        for idx, (rotulo, valor, is_bold) in enumerate(itens, start=1):
             st_r = style_item_bold if is_bold else style_item
             st_v = style_val_bold if is_bold else style_val
-            data.append([Paragraph(rotulo, st_r), Paragraph(f_curr(Decimal(str(valor))), st_v)])
-        
-        t = Table(data, colWidths=[420, 102])
+            data.append([Paragraph(rotulo or "—", st_r), Paragraph(f_curr(valor), st_v)])
+            if is_bold:
+                bold_rows.append(idx)
+
+        t = Table(data, colWidths=[14.5 * cm, 3.9 * cm], repeatRows=1)
         t_style = [
-            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor(cor_fundo)),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
-            ('TOPPADDING', (0, 0), (-1, -1), 3),
-            ('LINEBELOW', (0, 1), (-1, -2), 0.5, colors.HexColor('#E2E8F0')),
-            ('LINEBELOW', (0, -1), (-1, -1), 1, colors.HexColor('#94A3B8')),
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor(cor_fundo)),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("TOPPADDING", (0, 0), (-1, 0), 5),
+            ("BOTTOMPADDING", (0, 0), (-1, 0), 5),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
+            ("TOPPADDING", (0, 1), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 1), (-1, -1), 4),
+            ("LEFTPADDING", (0, 0), (-1, -1), 7),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+            ("LINEBELOW", (0, 1), (-1, -2), 0.4, colors.HexColor("#E2E8F0")),
+            ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#CBD5E1")),
         ]
+        for r_idx in bold_rows:
+            t_style.append(("BACKGROUND", (0, r_idx), (-1, r_idx), colors.HexColor(cor_total_bg)))
+            t_style.append(("LINEABOVE", (0, r_idx), (-1, r_idx), 0.7, colors.HexColor("#94A3B8")))
         t.setStyle(TableStyle(t_style))
         return t
 
-    # 1. RECEITAS
+    # 3. RECEITAS
     itens_receitas = [
-        (f"COTAS – REFERENTES AO MÊS DE {periodo.mes_referencia_rotulo} COM VENC. EM {periodo.data_vencimento.strftime('%d/%m/%Y')}", totais["total_cotas_regulares"], False),
+        (
+            f"COTAS – REFERENTES AO MÊS DE {periodo.mes_referencia_rotulo} COM VENC. EM {periodo.data_vencimento.strftime('%d/%m/%Y')}",
+            totais["total_cotas_regulares"],
+            False,
+        ),
     ]
-    extras_atraso = periodo.receitas_extras.filter(tipo__in=[ReceitaExtra.TipoReceitaExtra.JUROS_MULTA, ReceitaExtra.TipoReceitaExtra.COTA_ATRASADA, ReceitaExtra.TipoReceitaExtra.ALUGUEL_VAGA, ReceitaExtra.TipoReceitaExtra.OUTRO])
+    extras_atraso = periodo.receitas_extras.filter(
+        tipo__in=[
+            ReceitaExtra.TipoReceitaExtra.JUROS_MULTA,
+            ReceitaExtra.TipoReceitaExtra.COTA_ATRASADA,
+            ReceitaExtra.TipoReceitaExtra.ALUGUEL_VAGA,
+            ReceitaExtra.TipoReceitaExtra.OUTRO,
+        ]
+    )
     val_extras_atraso = sum((e.valor for e in extras_atraso), Decimal("0.00"))
-    itens_receitas.append(("COTAS – (RECEBIMENTO EM ATRASO / ACORDO / ANTECIPAÇÃO / OUTROS)", val_extras_atraso, False))
+    itens_receitas.append(
+        ("COTAS – (RECEBIMENTO EM ATRASO / ACORDO / ANTECIPAÇÃO / OUTROS)", val_extras_atraso, False)
+    )
 
     cdb_extras = periodo.receitas_extras.filter(tipo=ReceitaExtra.TipoReceitaExtra.RENDIMENTO_CDB)
     val_cdb = sum((e.valor for e in cdb_extras), Decimal("0.00"))
     itens_receitas.append(("RENDIMENTO INVESTIMENTO CDB", val_cdb, False))
     itens_receitas.append(("TOTAL DAS RECEITAS", totais["total_receitas"], True))
 
-    elements.append(criar_bloco("RECEITAS", itens_receitas, cor_fundo='#0F766E'))
-    elements.append(Spacer(1, 8))
+    elements.append(criar_bloco("1. RECEITAS DO PERÍODO", itens_receitas, cor_fundo="#0F766E", cor_total_bg="#ECFDF5"))
+    elements.append(Spacer(1, 7))
 
-    # 2. DESPESAS FIXAS
-    itens_fixas = []
-    for d in periodo.despesas.filter(tipo=Despesa.TipoDespesa.FIXA):
-        itens_fixas.append((d.descricao, d.valor, False))
+    # 4. DESPESAS FIXAS
+    itens_fixas = [(d.descricao, d.valor, False) for d in periodo.despesas.filter(tipo=Despesa.TipoDespesa.FIXA)]
+    if not itens_fixas:
+        itens_fixas.append(("Sem lançamentos de despesas fixas no período", Decimal("0.00"), False))
     itens_fixas.append(("TOTAL DAS DESPESAS FIXAS", totais["total_despesas_fixas"], True))
-    elements.append(criar_bloco("DESPESAS FIXAS", itens_fixas, cor_fundo='#1E3A8A'))
-    elements.append(Spacer(1, 8))
+    elements.append(criar_bloco("2. DESPESAS FIXAS", itens_fixas, cor_fundo="#1E3A8A", cor_total_bg="#EFF6FF"))
+    elements.append(Spacer(1, 7))
 
-    # 3. DESPESAS VARIÁVEIS
-    itens_var = []
-    for d in periodo.despesas.filter(tipo=Despesa.TipoDespesa.VARIAVEL):
-        itens_var.append((d.descricao, d.valor, False))
+    # 5. DESPESAS VARIÁVEIS
+    itens_var = [(d.descricao, d.valor, False) for d in periodo.despesas.filter(tipo=Despesa.TipoDespesa.VARIAVEL)]
+    if not itens_var:
+        itens_var.append(("Sem lançamentos de despesas variáveis no período", Decimal("0.00"), False))
     itens_var.append(("TOTAL DAS DESPESAS VARIÁVEIS", totais["total_despesas_variaveis"], True))
-    elements.append(criar_bloco("DESPESAS VARIÁVEIS", itens_var, cor_fundo='#475569'))
-    elements.append(Spacer(1, 8))
+    elements.append(criar_bloco("3. DESPESAS VARIÁVEIS", itens_var, cor_fundo="#334155", cor_total_bg="#F1F5F9"))
+    elements.append(Spacer(1, 7))
 
-    # 4. RESULTADO CONTA CORRENTE
-    itens_res = [
-        ("SALDO ANTERIOR INTER (CONTA CORRENTE)", totais["saldo_anterior_cc"], False),
-        ("SALDO ANTERIOR INTER (APLICAÇÃO CDB)", totais["saldo_anterior_aplicacao"], False),
-        ("SALDO PORQUINHO (FÉRIAS/13º)", totais["saldo_anterior_porquinho"], False),
-        ("SALDO ANTERIOR TOTAL", totais["saldo_anterior_total"], True),
-        ("RECEITAS DO MÊS", totais["total_receitas"], False),
-        ("SUB TOTAL", totais["subtotal"], True),
-        ("TOTAL DAS DESPESAS DO MÊS", totais["total_despesas"], False),
-        ("SALDO MÊS", totais["saldo_mes"], True),
-        (f"TOTAL DO SALDO BANCÁRIO (INTER CC) EM {periodo.data_saldo_bancario.strftime('%d/%m/%Y') if periodo.data_saldo_bancario else periodo.data_fim_prestacao.strftime('%d/%m/%Y')}", totais["total_saldo_bancario"], True),
-    ]
-    elements.append(criar_bloco("RESULTADO CONTA CORRENTE", itens_res, cor_fundo='#1E293B'))
-    elements.append(Spacer(1, 10))
+    # 6. RESULTADO E CONCILIAÇÃO BANCÁRIA
+    saldos_contas_qs = list(periodo.saldos_contas.select_related("conta").all())
+    itens_res = []
+    if saldos_contas_qs:
+        for sc in saldos_contas_qs:
+            nome_conta = (sc.conta.descricao or f"{sc.conta.banco_nome} ({sc.conta.get_tipo_conta_display()})").upper()
+            itens_res.append((f"SALDO ANTERIOR – {nome_conta}", sc.saldo_anterior, False))
+    else:
+        itens_res.extend(
+            [
+                ("SALDO ANTERIOR INTER (CONTA CORRENTE)", totais["saldo_anterior_cc"], False),
+                ("SALDO ANTERIOR INTER (APLICAÇÃO CDB)", totais["saldo_anterior_aplicacao"], False),
+                ("SALDO PORQUINHO (FÉRIAS/13º)", totais["saldo_anterior_porquinho"], False),
+            ]
+        )
 
-    # Observação e Assinatura
+    data_ref_banco = (
+        periodo.data_saldo_bancario.strftime("%d/%m/%Y")
+        if periodo.data_saldo_bancario
+        else periodo.data_fim_prestacao.strftime("%d/%m/%Y")
+    )
+    itens_res.extend(
+        [
+            ("SALDO ANTERIOR TOTAL", totais["saldo_anterior_total"], True),
+            ("RECEITAS DO MÊS (+)", totais["total_receitas"], False),
+            ("SUBTOTAL DISPONÍVEL", totais["subtotal"], True),
+            ("TOTAL DAS DESPESAS DO MÊS (-)", totais["total_despesas"], False),
+            ("SALDO CONTÁBIL DO MÊS", totais["saldo_mes"], True),
+            (f"TOTAL DO SALDO BANCÁRIO CONCILIADO EM {data_ref_banco}", totais["total_saldo_bancario"], True),
+        ]
+    )
+    elements.append(
+        criar_bloco("4. RESULTADO E CONCILIAÇÃO BANCÁRIA", itens_res, cor_fundo="#0F172A", cor_total_bg="#E2E8F0")
+    )
+    elements.append(Spacer(1, 9))
+
+    # 7. Quadro de Observação Contábil e Assinatura
     obs_style = ParagraphStyle(
-        'ObsStyle',
-        parent=styles['Normal'],
-        fontName='Helvetica-Oblique',
+        "ObsStyle",
+        parent=styles["Normal"],
+        fontName="Helvetica",
         fontSize=8,
         leading=11,
-        textColor=colors.HexColor('#334155')
+        textColor=colors.HexColor("#334155"),
     )
-    elements.append(Paragraph(f"<b>OBS:</b> {totais['observacao_diferenca']}", obs_style))
-    elements.append(Spacer(1, 16))
+    obs_card = Table(
+        [[Paragraph(f"<b>NOTA DE CONCILIAÇÃO:</b> {totais['observacao_diferenca']}", obs_style)]],
+        colWidths=[18.4 * cm],
+    )
+    obs_card.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F8FAFC")),
+                ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#CBD5E1")),
+                ("LINEBEFORE", (0, 0), (0, -1), 3, colors.HexColor("#0F766E")),
+                ("TOPPADDING", (0, 0), (-1, -1), 6),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+                ("LEFTPADDING", (0, 0), (-1, -1), 9),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 9),
+            ]
+        )
+    )
 
-    # Bloco de Assinatura
+    cidade_uf = f"{condo.cidade}/{condo.uf}" if (condo.cidade and condo.uf) else (condo.cidade or "Fortaleza/CE")
+    data_ass_str = (
+        periodo.data_assinatura.strftime("%d/%m/%Y")
+        if periodo.data_assinatura
+        else timezone.now().strftime("%d/%m/%Y")
+    )
+    sindico_nome = periodo.sindico_nome or "Administração do Condomínio"
+    sindico_cpf_linha = f"CPF: {periodo.sindico_cpf}" if periodo.sindico_cpf else ""
+
     assinatura_data = [
-        ["", f"Fortaleza/CE, {periodo.data_assinatura.strftime('%d/%m/%Y') if periodo.data_assinatura else timezone.now().strftime('%d/%m/%Y')}"],
+        ["", f"{cidade_uf}, {data_ass_str}"],
         ["", ""],
-        ["", "____________________________________________________________"],
-        ["", "Síndico"],
-        ["", periodo.sindico_nome],
-        ["", f"CPF: {periodo.sindico_cpf}"],
+        ["", "________________________________________________________"],
+        ["", sindico_nome],
+        ["", f"Síndico(a){' • ' + sindico_cpf_linha if sindico_cpf_linha else ''}"],
     ]
-    t_ass = Table(assinatura_data, colWidths=[200, 322])
-    t_ass.setStyle(TableStyle([
-        ('ALIGN', (1, 0), (1, -1), 'CENTER'),
-        ('FONTNAME', (1, 0), (1, -1), 'Helvetica'),
-        ('FONTSIZE', (1, 0), (1, -1), 8),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 1),
-        ('TOPPADDING', (0, 0), (-1, -1), 1),
-    ]))
-    elements.append(KeepTogether(t_ass))
+    t_ass = Table(assinatura_data, colWidths=[7.4 * cm, 11.0 * cm])
+    t_ass.setStyle(
+        TableStyle(
+            [
+                ("ALIGN", (1, 0), (1, -1), "CENTER"),
+                ("FONTNAME", (1, 0), (1, 2), "Helvetica"),
+                ("FONTNAME", (1, 3), (1, 3), "Helvetica-Bold"),
+                ("FONTNAME", (1, 4), (1, 4), "Helvetica"),
+                ("FONTSIZE", (1, 0), (1, -1), 8.5),
+                ("TEXTCOLOR", (1, 0), (1, -1), colors.HexColor("#1E293B")),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 1.5),
+                ("TOPPADDING", (0, 0), (-1, -1), 1.5),
+            ]
+        )
+    )
+    elements.append(KeepTogether([obs_card, Spacer(1, 14), t_ass]))
 
-    doc.build(elements)
+    doc.build(elements, onFirstPage=_desenhar_moldura_prestacao, onLaterPages=_desenhar_moldura_prestacao)
     buffer.seek(0)
     return buffer

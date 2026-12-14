@@ -1,5 +1,5 @@
 import { defineStore } from "pinia"
-import apiClient from "@/api/client"
+import apiClient, { API_BASE_URL } from "@/api/client"
 import axios from "axios"
 
 export const useAuthStore = defineStore("auth", {
@@ -56,7 +56,7 @@ export const useAuthStore = defineStore("auth", {
       this.loading = true
       this.error = null
       try {
-        const response = await axios.post("http://127.0.0.1:8000/api/token/", {
+        const response = await axios.post(`${API_BASE_URL}/token/`, {
           username,
           password,
         })

@@ -12,6 +12,7 @@ from .models import (
     CargoCondominial,
     Perfil,
     UsuarioCondominio,
+    ConfiguracaoSMTP,
 )
 
 Usuario = get_user_model()
@@ -555,3 +556,81 @@ class UsuarioSerializer(serializers.ModelSerializer):
                 pass
 
         return instance
+
+
+# ---------------------------------------------------------------------------
+# Configuração SMTP Serializer
+# ---------------------------------------------------------------------------
+class ConfiguracaoSMTPSerializer(serializers.ModelSerializer):
+    condominio_nome = serializers.CharField(source="condominio.nome", read_only=True)
+    senha_smtp = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    limpar_senha = serializers.BooleanField(write_only=True, required=False, default=False)
+    possui_senha = serializers.SerializerMethodField()
+    criptografia_display = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ConfiguracaoSMTP
+        fields = [
+            "id",
+            "condominio",
+            "condominio_nome",
+            "nome_exibicao_remetente",
+            "email_remetente",
+            "email_resposta",
+            "host",
+            "porta",
+            "usuario_smtp",
+            "senha_smtp",
+            "limpar_senha",
+            "possui_senha",
+            "usar_tls",
+            "usar_ssl",
+            "criptografia_display",
+            "timeout",
+            "ativo",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["created_at", "updated_at"]
+
+    def get_possui_senha(self, obj):
+        return bool(obj.senha_smtp)
+
+    def get_criptografia_display(self, obj):
+        if obj.usar_tls:
+            return "STARTTLS (TLS)"
+        if obj.usar_ssl:
+            return "SSL/TLS Direto"
+        return "Sem criptografia"
+
+    def validate(self, attrs):
+        usar_tls = attrs.get("usar_tls", getattr(self.instance, "usar_tls", True))
+        usar_ssl = attrs.get("usar_ssl", getattr(self.instance, "usar_ssl", False))
+        if usar_tls and usar_ssl:
+            raise serializers.ValidationError(
+                {"usar_ssl": "Não é permitido ativar TLS (STARTTLS) e SSL simultaneamente. Escolha apenas um."}
+            )
+        porta = attrs.get("porta", getattr(self.instance, "porta", 587))
+        if porta is not None and (porta < 1 or porta > 65535):
+            raise serializers.ValidationError({"porta": "Informe uma porta TCP válida (1 a 65535)."})
+        return attrs
+
+    def create(self, validated_data):
+        validated_data.pop("limpar_senha", None)
+        return super().create(validated_data)
+
+    def update(self, instance, validated_data):
+        limpar_senha = validated_data.pop("limpar_senha", False)
+        senha = validated_data.pop("senha_smtp", None)
+
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+
+        if limpar_senha:
+            instance.senha_smtp = ""
+        elif senha:
+            instance.senha_smtp = senha
+
+        instance.save()
+        return instance
+

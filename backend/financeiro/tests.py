@@ -467,4 +467,241 @@ class BaixaCotasAtrasadasTestCase(TestCase):
         self.assertEqual(self.cota_atrasada.status, ReceitaCota.StatusCota.PAGO)
         self.assertEqual(cota2.status, ReceitaCota.StatusCota.PAGO)
 
+    def test_geracao_pdfs_inadimplencia_e_nada_consta(self):
+        from financeiro.cobranca_services import obter_extrato_inadimplencia_unidade
+        from financeiro.pdf_services import (
+            gerar_pdf_aviso_debito,
+            gerar_pdf_nada_consta,
+            gerar_pdf_nada_consta_lista,
+            OBS_PADRAO_PRAZO,
+            OBS_PADRAO_PROTESTO,
+            OBS_PADRAO_AJUIZAMENTO,
+        )
+        from financeiro.models import CertidaoNadaConsta
+
+        extrato = obter_extrato_inadimplencia_unidade(self.unidade, data_corte=date(2026, 11, 14))
+        self.assertEqual(extrato["parametro"]["prazo_negociacao_info"], OBS_PADRAO_PRAZO)
+        self.assertEqual(extrato["parametro"]["aviso_protesto_info"], OBS_PADRAO_PROTESTO)
+        self.assertEqual(extrato["parametro"]["aviso_ajuizamento_info"], OBS_PADRAO_AJUIZAMENTO)
+
+        pdf_aviso = gerar_pdf_aviso_debito(extrato)
+        self.assertTrue(pdf_aviso.startswith(b"%PDF"))
+        self.assertGreater(len(pdf_aviso), 1500)
+
+        certidao = CertidaoNadaConsta.objects.create(
+            condominio=self.condominio,
+            unidade=self.unidade,
+            solicitante=self.sindico_user,
+            codigo_autenticacao="NC-CASA10-20261114-ABCDEF",
+            data_validade=date(2026, 11, 30),
+            proprietario_nome="Morador Teste",
+            proprietario_cpf="123.456.789-00",
+            sindico_nome="Síndico Teste",
+            sindico_cpf="111.222.333-44",
+            sindico_endereco="Rua Teste, 100",
+            ultima_cota_referencia="OUTUBRO/2026",
+            ultima_cota_vencimento=date(2026, 10, 5),
+        )
+        pdf_nc = gerar_pdf_nada_consta(certidao)
+        self.assertTrue(pdf_nc.startswith(b"%PDF"))
+        self.assertGreater(len(pdf_nc), 1500)
+
+        pdf_nc_lista = gerar_pdf_nada_consta_lista([certidao])
+        self.assertTrue(pdf_nc_lista.startswith(b"%PDF"))
+        self.assertGreater(len(pdf_nc_lista), 1500)
+
+    def test_envio_avisos_cobranca_lote_e_pdf_lote(self):
+        from django.core import mail
+        from rest_framework.test import APIClient
+        from financeiro.models import HistoricoNotificacaoCobranca
+
+        # Unidade 1 (self.unidade = Casa 10) com morador que possui e-mail
+        p1 = Pessoa.objects.create(nome="Ana Proprietária", cpf="222.333.444-55", email="ana@teste.com")
+        VinculoPessoaUnidade.objects.create(
+            pessoa=p1,
+            unidade=self.unidade,
+            tipo=VinculoPessoaUnidade.TipoVinculo.PROPRIETARIO,
+            data_inicio=date(2025, 1, 1),
+            responsavel=True,
+        )
+
+        # Unidade 2 (Casa 11) inadimplente, porém SEM e-mail cadastrado
+        u2 = Unidade.objects.create(condominio=self.condominio, identificador="Casa 11")
+        p2 = Pessoa.objects.create(nome="Bruno Sem Email", cpf="333.444.555-66", email="")
+        VinculoPessoaUnidade.objects.create(
+            pessoa=p2,
+            unidade=u2,
+            tipo=VinculoPessoaUnidade.TipoVinculo.PROPRIETARIO,
+            data_inicio=date(2025, 1, 1),
+            responsavel=True,
+        )
+        ReceitaCota.objects.create(
+            periodo=self.periodo_fechado,
+            unidade=u2,
+            mes_referencia=date(2026, 1, 1),
+            data_vencimento=date(2026, 1, 5),
+            valor_titulo=Decimal("380.00"),
+            status=ReceitaCota.StatusCota.PENDENTE,
+        )
+
+        client = APIClient()
+        client.force_authenticate(user=self.sindico_user)
+
+        # 1. Testa geração do PDF único com todos os avisos em lote (inclui as 2 unidades)
+        resp_pdf = client.get(
+            "/api/financeiro/inadimplencia/avisos-lote/pdf/",
+            HTTP_X_CONDOMINIO_ID=str(self.condominio.id),
+        )
+        self.assertEqual(resp_pdf.status_code, 200)
+        self.assertTrue(resp_pdf.content.startswith(b"%PDF"))
+
+        # 2. Testa disparo de todos os avisos por e-mail de uma só vez
+        mail.outbox.clear()
+        resp_lote = client.post(
+            "/api/financeiro/inadimplencia/enviar-emails-lote/",
+            data={
+                "assunto": "[{condominio}] Cobrança - {unidade}",
+                "mensagem": "Olá {nome}, sua unidade {unidade} possui {qtd_titulos} título(s) totalizando {valor_total}.",
+            },
+            format="json",
+            HTTP_X_CONDOMINIO_ID=str(self.condominio.id),
+        )
+        self.assertEqual(resp_lote.status_code, 200)
+        self.assertEqual(resp_lote.data["enviados"], 1)
+        self.assertEqual(resp_lote.data["sem_email"], 1)
+        self.assertEqual(resp_lote.data["falhas"], 0)
+
+        self.assertEqual(len(mail.outbox), 1)
+        msg_enviada = mail.outbox[0]
+        self.assertEqual(msg_enviada.to, ["ana@teste.com"])
+        self.assertIn("CASA 10", msg_enviada.subject.upper())
+        self.assertIn("Ana Proprietária", msg_enviada.body)
+        self.assertEqual(len(msg_enviada.attachments), 1)
+        self.assertEqual(HistoricoNotificacaoCobranca.objects.filter(condominio=self.condominio).count(), 1)
+
+    def test_envio_boletos_agrupado_multi_unidades_com_avisos_separados(self):
+        import json
+        from django.core import mail
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from rest_framework.test import APIClient
+        from financeiro.boleto_services import extrair_numero_arquivo_boleto, formatar_lista_unidades_pt
+
+        # Valida extração do número inicial do arquivo PDF
+        self.assertEqual(extrair_numero_arquivo_boleto("42_LUIRTON_JADSON_ALMEIDA_GURGEL.pdf"), 42)
+        self.assertEqual(extrair_numero_arquivo_boleto("01_NOME_MORADOR.pdf"), 1)
+        self.assertEqual(extrair_numero_arquivo_boleto("1 - NOME_MORADOR.pdf"), 1)
+        self.assertEqual(formatar_lista_unidades_pt(["CASA 04", "CASA 07"]), "CASA 04 E CASA 07")
+
+        # Proprietário 1 com DUAS unidades (CASA 04 e CASA 07), ambas com cota em atraso
+        casa04 = Unidade.objects.create(condominio=self.condominio, identificador="CASA 04")
+        casa07 = Unidade.objects.create(condominio=self.condominio, identificador="CASA 07")
+        prop_multi = Pessoa.objects.create(nome="Luirton Gurgel", cpf="444.555.666-77", email="luirton@teste.com")
+        for u_obj in (casa04, casa07):
+            VinculoPessoaUnidade.objects.create(
+                pessoa=prop_multi,
+                unidade=u_obj,
+                tipo=VinculoPessoaUnidade.TipoVinculo.PROPRIETARIO,
+                data_inicio=date(2025, 1, 1),
+                responsavel=True,
+            )
+            ReceitaCota.objects.create(
+                periodo=self.periodo_fechado,
+                unidade=u_obj,
+                mes_referencia=date(2026, 1, 1),
+                data_vencimento=date(2026, 1, 5),
+                valor_titulo=Decimal("380.00"),
+                status=ReceitaCota.StatusCota.PENDENTE,
+            )
+
+        # Proprietário 2 com UMA unidade 100% EM DIA (CASA 42)
+        casa42 = Unidade.objects.create(condominio=self.condominio, identificador="CASA 42")
+        prop_dia = Pessoa.objects.create(nome="Morador Adimplente", cpf="777.888.999-00", email="emdia@teste.com")
+        VinculoPessoaUnidade.objects.create(
+            pessoa=prop_dia,
+            unidade=casa42,
+            tipo=VinculoPessoaUnidade.TipoVinculo.PROPRIETARIO,
+            data_inicio=date(2025, 1, 1),
+            responsavel=True,
+        )
+
+        client = APIClient()
+        client.force_authenticate(user=self.sindico_user)
+
+        # 1. Endpoint de destinatários deve agrupar CASA 04 e CASA 07 no mesmo grupo
+        resp_dest = client.get(
+            "/api/financeiro/boletos/destinatarios/",
+            HTTP_X_CONDOMINIO_ID=str(self.condominio.id),
+        )
+        self.assertEqual(resp_dest.status_code, 200)
+        grupos = {g["grupo_id"]: g for g in resp_dest.data["destinatarios"]}
+        grupo_multi = grupos[f"pessoa_{prop_multi.id}"]
+        self.assertEqual(grupo_multi["unidades_rotulo"], "CASA 04 E CASA 07")
+        self.assertTrue(grupo_multi["possui_inadimplencia"])
+        self.assertEqual(grupo_multi["qtd_unidades_inadimplentes"], 2)
+
+        # 2. Disparo em lote com boletos + avisos separados para cada unidade inadimplente
+        mail.outbox.clear()
+        payload = {
+            "mes_referencia": "SETEMBRO/2026",
+            "data_vencimento": "05/10/2026",
+            "anexar_inadimplencia": True,
+            "itens": [
+                {
+                    "grupo_id": f"pessoa_{prop_multi.id}",
+                    "nome": prop_multi.nome,
+                    "email": prop_multi.email,
+                    "unidades_ids": [casa04.id, casa07.id],
+                    "anexar_inadimplencia": True,
+                },
+                {
+                    "grupo_id": f"pessoa_{prop_dia.id}",
+                    "nome": prop_dia.nome,
+                    "email": prop_dia.email,
+                    "unidades_ids": [casa42.id],
+                    "anexar_inadimplencia": True,
+                },
+            ],
+        }
+        data_multipart = {
+            "payload": json.dumps(payload),
+            f"boleto_unidade_{casa04.id}": SimpleUploadedFile("04_LUIRTON.pdf", b"%PDF-1.4 boleto04", content_type="application/pdf"),
+            f"boleto_unidade_{casa07.id}": SimpleUploadedFile("07_LUIRTON.pdf", b"%PDF-1.4 boleto07", content_type="application/pdf"),
+            f"boleto_unidade_{casa42.id}": SimpleUploadedFile("42_MORADOR_EM_DIA.pdf", b"%PDF-1.4 boleto42", content_type="application/pdf"),
+        }
+
+        resp_envio = client.post(
+            "/api/financeiro/boletos/enviar-lote/",
+            data=data_multipart,
+            format="multipart",
+            HTTP_X_CONDOMINIO_ID=str(self.condominio.id),
+        )
+        self.assertEqual(resp_envio.status_code, 200)
+        self.assertEqual(resp_envio.data["enviados"], 2)
+        self.assertEqual(len(mail.outbox), 2)
+
+        # E-mail 1 (Multi-unidades inadimplentes): 2 boletos + 2 PDFs separados de Aviso de Débito = 4 anexos!
+        email_multi = mail.outbox[0]
+        self.assertEqual(
+            email_multi.subject,
+            "BOLETO (CASA 04 E CASA 07) - CONDOMÍNIO HORTÊNCIAS III - SETEMBRO/2026",
+        )
+        nomes_anexos_multi = [att[0] for att in email_multi.attachments]
+        self.assertEqual(len(nomes_anexos_multi), 4)
+        self.assertIn("04_LUIRTON.pdf", nomes_anexos_multi)
+        self.assertIn("07_LUIRTON.pdf", nomes_anexos_multi)
+        self.assertIn("aviso_debito_casa_04.pdf", nomes_anexos_multi)
+        self.assertIn("aviso_debito_casa_07.pdf", nomes_anexos_multi)
+
+        # E-mail 2 (Unidade em dia): apenas 1 boleto e NENHUM aviso de débito!
+        email_dia = mail.outbox[1]
+        self.assertEqual(
+            email_dia.subject,
+            "BOLETO (CASA 42) - CONDOMÍNIO HORTÊNCIAS III - SETEMBRO/2026",
+        )
+        nomes_anexos_dia = [att[0] for att in email_dia.attachments]
+        self.assertEqual(nomes_anexos_dia, ["42_MORADOR_EM_DIA.pdf"])
+
+
+
+
 

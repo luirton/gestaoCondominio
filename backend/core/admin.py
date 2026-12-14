@@ -10,6 +10,7 @@ from .models import (
     Perfil,
     Usuario,
     UsuarioCondominio,
+    ConfiguracaoSMTP,
 )
 
 
@@ -79,3 +80,11 @@ class UsuarioCondominioAdmin(admin.ModelAdmin):
     list_display = ["usuario", "condominio", "perfil", "ativo"]
     search_fields = ["usuario__username", "condominio__nome", "perfil__nome"]
     list_filter = ["perfil", "ativo", "condominio"]
+
+
+@admin.register(ConfiguracaoSMTP)
+class ConfiguracaoSMTPAdmin(admin.ModelAdmin):
+    list_display = ["condominio", "host", "porta", "usuario_smtp", "usar_tls", "usar_ssl", "ativo", "updated_at"]
+    search_fields = ["condominio__nome", "host", "usuario_smtp", "email_remetente"]
+    list_filter = ["ativo", "usar_tls", "usar_ssl"]
+

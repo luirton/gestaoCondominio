@@ -11,6 +11,7 @@ import VinculosView from "@/views/VinculosView.vue"
 import FuncionariosView from "@/views/FuncionariosView.vue"
 import CargosView from "@/views/CargosView.vue"
 import UsuariosView from "@/views/UsuariosView.vue"
+import ConfiguracaoSmtpView from "@/views/ConfiguracaoSmtpView.vue"
 import MeuEspacoView from "@/views/MeuEspacoView.vue"
 import DashboardFinanceiroView from "@/views/prestacao/DashboardFinanceiroView.vue"
 import ConfiguracaoPeriodoView from "@/views/prestacao/ConfiguracaoPeriodoView.vue"
@@ -19,6 +20,7 @@ import DespesasView from "@/views/prestacao/DespesasView.vue"
 import RelatorioPrestacaoView from "@/views/prestacao/RelatorioPrestacaoView.vue"
 import AreaMoradorPrestacaoView from "@/views/prestacao/AreaMoradorPrestacaoView.vue"
 import InadimplenciaView from "@/views/prestacao/InadimplenciaView.vue"
+import EnvioBoletosView from "@/views/prestacao/EnvioBoletosView.vue"
 import MinhaInadimplenciaView from "@/views/MinhaInadimplenciaView.vue"
 
 const routes = [
@@ -81,6 +83,12 @@ const routes = [
         meta: { allowedRoles: ["SINDICO", "SUBSINDICO"] },
       },
       {
+        path: "configuracao-smtp",
+        name: "ConfiguracaoSmtp",
+        component: ConfiguracaoSmtpView,
+        meta: { allowedRoles: ["SINDICO", "SUBSINDICO"] },
+      },
+      {
         path: "meu-espaco",
         name: "MeuEspaco",
         component: MeuEspacoView,
@@ -128,6 +136,12 @@ const routes = [
         name: "PrestacaoMorador",
         component: AreaMoradorPrestacaoView,
         meta: { allowedRoles: ["CONDOMINO", "SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
+      },
+      {
+        path: "boletos",
+        name: "EnvioBoletos",
+        component: EnvioBoletosView,
+        meta: { allowedRoles: ["SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
       },
       {
         path: "inadimplencia",

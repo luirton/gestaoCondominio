@@ -3,6 +3,7 @@ Views da API para o Módulo de Inadimplência e Declaração de Nada Consta.
 """
 
 import uuid
+import json
 import calendar
 from datetime import date
 from decimal import Decimal
@@ -41,8 +42,14 @@ from financeiro.cobranca_services import (
     calcular_encargos_cota,
     executar_baixa_cota_atrasada
 )
-from financeiro.pdf_services import gerar_pdf_aviso_debito, gerar_pdf_nada_consta, gerar_pdf_nada_consta_lista
-from financeiro.email_services import enviar_email_cobranca
+from financeiro.pdf_services import (
+    gerar_pdf_aviso_debito,
+    gerar_pdf_avisos_debito_lote,
+    gerar_pdf_nada_consta,
+    gerar_pdf_nada_consta_lista,
+)
+from financeiro.email_services import enviar_email_cobranca, enviar_emails_cobranca_lote
+from financeiro.boleto_services import obter_destinatarios_boletos, enviar_boletos_lote
 
 
 def usuario_tem_permissao_gestao(user, request=None, condominio_id=None):
@@ -215,6 +222,7 @@ class EnviarEmailCobrancaView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request, unidade_id):
+        unidade = get_object_or_404(Unidade, id=unidade_id)
         user = request.user
         is_admin_ou_sindico = usuario_tem_permissao_gestao(user, request=request, condominio_id=unidade.condominio_id)
         if not is_admin_ou_sindico:
@@ -223,7 +231,6 @@ class EnviarEmailCobrancaView(APIView):
                 status=status.HTTP_403_FORBIDDEN
             )
 
-        unidade = get_object_or_404(Unidade, id=unidade_id)
         destinatario = request.data.get("destinatario_email")
         mensagem = request.data.get("mensagem")
         assunto = request.data.get("assunto")
@@ -234,12 +241,243 @@ class EnviarEmailCobrancaView(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
+        anexos_extras = []
+        if hasattr(request, "FILES") and request.FILES:
+            for f in request.FILES.getlist("boletos"):
+                anexos_extras.append((f.name, f.read(), f.content_type or "application/pdf"))
+
         resultado = enviar_email_cobranca(
             unidade=unidade,
             destinatario_email=destinatario,
             mensagem_corpo=mensagem,
             assunto=assunto,
             usuario=user,
+            anexos_extras=anexos_extras,
+        )
+
+        if not resultado["sucesso"]:
+            return Response(resultado, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response(resultado, status=status.HTTP_200_OK)
+
+
+class EnviarEmailsCobrancaLoteView(APIView):
+    """
+    Dispara os avisos de débito por e-mail em lote para todas as unidades inadimplentes
+    do condomínio (ou apenas para `unidades_ids` selecionadas).
+    POST /api/financeiro/inadimplencia/enviar-emails-lote/
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        condominio_id = (
+            request.data.get("condominio")
+            or request.headers.get("x-condominio-id")
+            or request.query_params.get("condominio")
+        )
+        if not condominio_id:
+            condominio = Condominio.objects.first()
+        else:
+            condominio = get_object_or_404(Condominio, id=condominio_id)
+
+        if not condominio:
+            return Response({"detail": "Condomínio não encontrado."}, status=status.HTTP_404_NOT_FOUND)
+
+        if not usuario_tem_permissao_gestao(request.user, request=request, condominio_id=condominio.id):
+            return Response(
+                {"detail": "Apenas o síndico, subsíndico ou gestores podem disparar avisos de cobrança em lote."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        unidades_ids = request.data.get("unidades_ids") or None
+        if isinstance(unidades_ids, str):
+            try:
+                unidades_ids = json.loads(unidades_ids)
+            except ValueError:
+                unidades_ids = [int(i.strip()) for i in unidades_ids.split(",") if i.strip().isdigit()]
+
+        assunto_template = request.data.get("assunto")
+        mensagem_template = request.data.get("mensagem")
+
+        anexos_extras_por_unidade = {}
+        if hasattr(request, "FILES") and request.FILES:
+            for chave in request.FILES.keys():
+                if chave.startswith("boleto_"):
+                    uid_str = chave.replace("boleto_", "").strip()
+                    if uid_str.isdigit():
+                        uid = int(uid_str)
+                        anexos_extras_por_unidade.setdefault(uid, [])
+                        for f in request.FILES.getlist(chave):
+                            anexos_extras_por_unidade[uid].append(
+                                (f.name, f.read(), f.content_type or "application/pdf")
+                            )
+
+        resultado = enviar_emails_cobranca_lote(
+            condominio=condominio,
+            unidades_ids=unidades_ids,
+            mensagem_template=mensagem_template,
+            assunto_template=assunto_template,
+            usuario=request.user,
+            anexos_extras_por_unidade=anexos_extras_por_unidade,
+        )
+
+        if not resultado["sucesso"]:
+            return Response(resultado, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response(resultado, status=status.HTTP_200_OK)
+
+
+class DownloadAvisosDebitoLotePdfView(APIView):
+    """
+    Gera um único arquivo PDF contendo os Avisos de Débito de todas as unidades inadimplentes
+    do condomínio (ou de `unidades` filtradas por IDs separados por vírgula), ideal para impressão.
+    GET /api/financeiro/inadimplencia/avisos-lote/pdf/?unidades=1,2,3
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        condominio_id = request.headers.get("x-condominio-id") or request.query_params.get("condominio")
+        if not condominio_id:
+            condominio = Condominio.objects.first()
+        else:
+            condominio = get_object_or_404(Condominio, id=condominio_id)
+
+        if not condominio:
+            return Response({"detail": "Condomínio não encontrado."}, status=status.HTTP_404_NOT_FOUND)
+
+        if not usuario_tem_permissao_gestao(request.user, request=request, condominio_id=condominio.id):
+            return Response({"detail": "Não autorizado."}, status=status.HTTP_403_FORBIDDEN)
+
+        unidades_qs = Unidade.objects.filter(condominio=condominio).order_by("identificador")
+        unidades_param = request.query_params.get("unidades")
+        if unidades_param:
+            ids = [int(i.strip()) for i in unidades_param.split(",") if i.strip().isdigit()]
+            if ids:
+                unidades_qs = unidades_qs.filter(id__in=ids)
+
+        extratos = []
+        for u in unidades_qs:
+            ext = obter_extrato_inadimplencia_unidade(u)
+            if not ext["esta_em_dia"]:
+                extratos.append(ext)
+
+        if not extratos:
+            return Response(
+                {"detail": "Nenhuma unidade inadimplente encontrada para gerar o PDF em lote."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        pdf_bytes = gerar_pdf_avisos_debito_lote(extratos)
+        response = HttpResponse(pdf_bytes, content_type="application/pdf")
+        filename = f"avisos_debito_lote_{date.today().strftime('%Y%m%d')}.pdf"
+        response["Content-Disposition"] = f'inline; filename="{filename}"'
+        return response
+
+
+class DestinatariosBoletosView(APIView):
+    """
+    Retorna a lista de destinatários agrupada por proprietário (ex: CASA 04 E CASA 07 juntas),
+    com número de unidade extraído para vínculo automático dos PDFs da pasta local e situação de inadimplência.
+    GET /api/financeiro/boletos/destinatarios/?periodo_id=4
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        condominio_id = request.headers.get("x-condominio-id") or request.query_params.get("condominio")
+        if not condominio_id:
+            condominio = Condominio.objects.first()
+        else:
+            condominio = get_object_or_404(Condominio, id=condominio_id)
+
+        if not condominio:
+            return Response({"detail": "Condomínio não encontrado."}, status=status.HTTP_404_NOT_FOUND)
+
+        if not usuario_tem_permissao_gestao(request.user, request=request, condominio_id=condominio.id):
+            return Response({"detail": "Não autorizado."}, status=status.HTTP_403_FORBIDDEN)
+
+        periodo = None
+        periodo_id = request.query_params.get("periodo_id")
+        if periodo_id and str(periodo_id).isdigit():
+            periodo = PeriodoPrestacao.objects.filter(condominio=condominio, id=int(periodo_id)).first()
+
+        dados = obter_destinatarios_boletos(condominio=condominio, periodo=periodo)
+        return Response(dados, status=status.HTTP_200_OK)
+
+
+class EnviarBoletosLoteView(APIView):
+    """
+    Recebe via multipart/form-data (ou JSON) os PDFs dos boletos selecionados pelo Síndico/Subsíndico
+    e dispara os e-mails agrupados por proprietário, anexando também 1 PDF de Aviso de Débito separado
+    para cada unidade que possua inadimplência (quando habilitado).
+    POST /api/financeiro/boletos/enviar-lote/
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        raw_payload = request.data.get("payload")
+        if isinstance(raw_payload, str):
+            try:
+                dados = json.loads(raw_payload)
+            except ValueError:
+                return Response({"detail": "Formato de payload JSON inválido."}, status=status.HTTP_400_BAD_REQUEST)
+        elif isinstance(raw_payload, dict):
+            dados = raw_payload
+        else:
+            dados = request.data
+
+        condominio_id = (
+            dados.get("condominio")
+            or request.headers.get("x-condominio-id")
+            or request.query_params.get("condominio")
+        )
+        if not condominio_id:
+            condominio = Condominio.objects.first()
+        else:
+            condominio = get_object_or_404(Condominio, id=condominio_id)
+
+        if not condominio:
+            return Response({"detail": "Condomínio não encontrado."}, status=status.HTTP_404_NOT_FOUND)
+
+        if not usuario_tem_permissao_gestao(request.user, request=request, condominio_id=condominio.id):
+            return Response(
+                {"detail": "Apenas o síndico, subsíndico ou gestores podem disparar boletos."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        arquivos_por_unidade = {}
+        arquivos_extras_por_grupo = {}
+
+        if hasattr(request, "FILES") and request.FILES:
+            for chave in request.FILES.keys():
+                if chave.startswith("boleto_unidade_"):
+                    uid_str = chave.replace("boleto_unidade_", "").strip()
+                    if uid_str.isdigit():
+                        uid = int(uid_str)
+                        arquivos_por_unidade.setdefault(uid, [])
+                        for f in request.FILES.getlist(chave):
+                            arquivos_por_unidade[uid].append(
+                                (f.name, f.read(), f.content_type or "application/pdf")
+                            )
+                elif chave.startswith("boleto_grupo_"):
+                    gid = chave.replace("boleto_grupo_", "").strip()
+                    arquivos_extras_por_grupo.setdefault(gid, [])
+                    for f in request.FILES.getlist(chave):
+                        arquivos_extras_por_grupo[gid].append(
+                            (f.name, f.read(), f.content_type or "application/pdf")
+                        )
+
+        resultado = enviar_boletos_lote(
+            condominio=condominio,
+            itens_envio=dados.get("itens") or [],
+            arquivos_por_unidade=arquivos_por_unidade,
+            arquivos_extras_por_grupo=arquivos_extras_por_grupo,
+            mes_referencia_texto=dados.get("mes_referencia") or "",
+            data_vencimento_texto=dados.get("data_vencimento") or "",
+            assunto_template=dados.get("assunto_template"),
+            mensagem_adimplente_template=dados.get("mensagem_adimplente_template"),
+            mensagem_inadimplente_template=dados.get("mensagem_inadimplente_template"),
+            anexar_inadimplencia=bool(dados.get("anexar_inadimplencia", True)),
+            usuario=request.user,
         )
 
         if not resultado["sucesso"]:

@@ -9,7 +9,34 @@
         </p>
       </div>
 
-      <div class="flex items-center gap-3">
+      <div class="flex flex-wrap items-center gap-2.5">
+        <button
+          v-if="devedoresFiltrados.length > 0"
+          @click="baixarPdfLote()"
+          :disabled="baixandoPdfLote"
+          class="inline-flex items-center gap-2 px-3.5 py-2 border border-rose-200 rounded-lg text-sm font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 shadow-sm transition disabled:opacity-50"
+          title="Gera um único PDF com os avisos de todas as unidades (ou das selecionadas) para impressão"
+        >
+          <svg v-if="baixandoPdfLote" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+          </svg>
+          <svg v-else class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+          </svg>
+          {{ unidadesLoteSelecionadasIds.length > 0 ? `Baixar PDFs (${unidadesLoteSelecionadasIds.length})` : 'Baixar Todos (PDF)' }}
+        </button>
+
+        <button
+          v-if="devedoresFiltrados.length > 0"
+          @click="abrirModalEmailLote"
+          class="inline-flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-semibold shadow-sm transition"
+        >
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+          </svg>
+          {{ unidadesLoteSelecionadasIds.length > 0 ? `Enviar Avisos (${unidadesLoteSelecionadasIds.length})` : 'Enviar Todos os Avisos' }}
+        </button>
+
         <button
           @click="abrirModalParametros"
           class="inline-flex items-center gap-2 px-4 py-2 border border-slate-300 rounded-lg text-sm font-medium text-slate-700 bg-white hover:bg-slate-50 shadow-sm transition"
@@ -97,8 +124,14 @@
         </select>
       </div>
 
-      <div class="text-xs text-slate-500">
-        Mostrando <b>{{ devedoresFiltrados.length }}</b> de <b>{{ relatorio?.devedores?.length || 0 }}</b> inadimplentes
+      <div class="flex items-center gap-3 text-xs text-slate-500">
+        <span v-if="unidadesLoteSelecionadasIds.length > 0" class="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
+          {{ unidadesLoteSelecionadasIds.length }} selecionada(s)
+          <button @click="unidadesLoteSelecionadasIds = []" class="ml-1 text-emerald-900 hover:underline font-bold">&times;</button>
+        </span>
+        <span>
+          Mostrando <b>{{ devedoresFiltrados.length }}</b> de <b>{{ relatorio?.devedores?.length || 0 }}</b> inadimplentes
+        </span>
       </div>
     </div>
 
@@ -123,6 +156,15 @@
         <table class="w-full text-left border-collapse text-sm">
           <thead>
             <tr class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold text-xs uppercase tracking-wider">
+              <th class="p-4 w-10 text-center">
+                <input
+                  type="checkbox"
+                  :checked="todasUnidadesFiltradasSelecionadas"
+                  @change="toggleSelecionarTodasUnidades"
+                  title="Selecionar todas as unidades listadas"
+                  class="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                />
+              </th>
               <th class="p-4">Unidade</th>
               <th class="p-4">Proprietário / Morador</th>
               <th class="p-4 text-center">Qtd. Parcelas</th>
@@ -137,8 +179,19 @@
               v-for="dev in devedoresFiltrados"
               :key="dev.unidade.id"
               class="hover:bg-slate-50/80 transition-colors"
-              :class="{ 'bg-rose-50/20': dev.sujeito_ajuizamento }"
+              :class="{
+                'bg-rose-50/20': dev.sujeito_ajuizamento && !unidadesLoteSelecionadasIds.includes(dev.unidade.id),
+                'bg-emerald-50/40': unidadesLoteSelecionadasIds.includes(dev.unidade.id),
+              }"
             >
+              <td class="p-4 text-center">
+                <input
+                  type="checkbox"
+                  v-model="unidadesLoteSelecionadasIds"
+                  :value="dev.unidade.id"
+                  class="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                />
+              </td>
               <td class="p-4 font-bold text-slate-900">
                 <div class="flex items-center gap-2">
                   <span>{{ dev.unidade.identificador }}</span>
@@ -443,6 +496,27 @@
             </div>
           </div>
 
+          <!-- Anexo opcional de Boleto PDF avulso -->
+          <div class="p-3 bg-blue-50/50 border border-blue-200 rounded-lg space-y-2 text-xs">
+            <div class="flex items-center justify-between">
+              <span class="font-semibold text-blue-900">Anexar Boleto(s) PDF junto ao Aviso (Opcional)</span>
+              <label class="cursor-pointer px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-semibold text-[11px] transition">
+                + Selecionar Boleto PDF
+                <input type="file" multiple accept=".pdf,application/pdf" class="hidden" @change="onSelecionarBoletoIndividual" />
+              </label>
+            </div>
+            <div v-if="boletosIndividuaisAnexos.length > 0" class="flex flex-wrap gap-1.5">
+              <span
+                v-for="(arq, idx) in boletosIndividuaisAnexos"
+                :key="idx"
+                class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-white border border-blue-200 text-blue-800 font-medium"
+              >
+                <span>📎 {{ arq.name }}</span>
+                <button type="button" @click="boletosIndividuaisAnexos.splice(idx, 1)" class="text-rose-600 font-bold">&times;</button>
+              </span>
+            </div>
+          </div>
+
           <div v-if="erroEnvio" class="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg text-xs">
             {{ erroEnvio }}
           </div>
@@ -467,6 +541,225 @@
             </button>
           </div>
         </form>
+      </div>
+    </div>
+
+    <!-- MODAL 2B: ENVIO DE TODOS OS AVISOS DE DÉBITO EM LOTE -->
+    <div
+      v-if="modalEmailLoteAberto"
+      class="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4"
+    >
+      <div class="bg-white rounded-2xl shadow-2xl max-w-3xl w-full max-h-[92vh] flex flex-col overflow-hidden animate-fadeIn">
+        <div class="p-6 bg-slate-900 text-white flex items-center justify-between">
+          <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-emerald-600/30 flex items-center justify-center text-emerald-400">
+              <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+              </svg>
+            </div>
+            <div>
+              <h2 class="text-lg font-bold">Enviar Avisos de Débito em Lote</h2>
+              <p class="text-xs text-slate-400">
+                Disparo simultâneo com o PDF individual atualizado anexado para cada unidade inadimplente
+              </p>
+            </div>
+          </div>
+          <button @click="modalEmailLoteAberto = false" class="text-slate-400 hover:text-white">
+            <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="p-6 overflow-y-auto space-y-4">
+          <!-- Resumo de Destinatários -->
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+              <span class="text-[11px] font-semibold uppercase text-slate-500">Unidades no Lote</span>
+              <div class="text-xl font-bold text-slate-800 mt-0.5">{{ alvosLote.length }}</div>
+            </div>
+            <div class="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200">
+              <span class="text-[11px] font-semibold uppercase text-emerald-700">Com E-mail (Prontas)</span>
+              <div class="text-xl font-bold text-emerald-700 mt-0.5">{{ alvosLoteComEmail.length }}</div>
+            </div>
+            <div class="p-3.5 rounded-xl" :class="alvosLoteSemEmail.length > 0 ? 'bg-amber-50 border border-amber-200' : 'bg-slate-50 border border-slate-200'">
+              <span class="text-[11px] font-semibold uppercase" :class="alvosLoteSemEmail.length > 0 ? 'text-amber-700' : 'text-slate-500'">Sem E-mail Cadastrado</span>
+              <div class="text-xl font-bold mt-0.5" :class="alvosLoteSemEmail.length > 0 ? 'text-amber-700' : 'text-slate-400'">{{ alvosLoteSemEmail.length }}</div>
+            </div>
+          </div>
+
+          <!-- Aviso sobre unidades sem e-mail -->
+          <div v-if="alvosLoteSemEmail.length > 0" class="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <span class="font-bold">⚠️ {{ alvosLoteSemEmail.length }} unidade(s) sem e-mail cadastrado</span>
+              <span class="block text-[11px] text-amber-800 mt-0.5">
+                Ignoradas no disparo por e-mail:
+                <b>{{ alvosLoteSemEmail.map(d => d.unidade.identificador).join(", ") }}</b>
+              </span>
+            </div>
+            <button
+              type="button"
+              @click="baixarPdfLote(alvosLoteSemEmail.map(d => d.unidade.id))"
+              :disabled="baixandoPdfLote"
+              class="shrink-0 px-3 py-1.5 bg-amber-700 hover:bg-amber-800 text-white rounded-lg text-[11px] font-semibold transition"
+            >
+              Baixar PDFs p/ Impressão
+            </button>
+          </div>
+
+          <!-- Resultado após disparo em lote -->
+          <div v-if="resultadoEnvioLote" class="space-y-3">
+            <div
+              :class="resultadoEnvioLote.falhas === 0 && resultadoEnvioLote.enviados > 0 ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-amber-50 border-amber-200 text-amber-900'"
+              class="p-4 rounded-xl border text-xs space-y-1"
+            >
+              <div class="font-bold text-sm">
+                Processamento do lote concluído!
+              </div>
+              <div>
+                Enviados com sucesso: <b>{{ resultadoEnvioLote.enviados }}</b> &nbsp;|&nbsp;
+                Falhas: <b>{{ resultadoEnvioLote.falhas }}</b> &nbsp;|&nbsp;
+                Sem e-mail: <b>{{ resultadoEnvioLote.sem_email }}</b>
+              </div>
+            </div>
+
+            <div v-if="resultadoEnvioLote.detalhes?.length" class="border border-slate-200 rounded-xl overflow-hidden max-h-60 overflow-y-auto">
+              <table class="w-full text-left text-xs border-collapse">
+                <thead class="bg-slate-50 border-b text-slate-600 font-semibold sticky top-0">
+                  <tr>
+                    <th class="p-2.5">Unidade</th>
+                    <th class="p-2.5">Responsável</th>
+                    <th class="p-2.5">E-mail</th>
+                    <th class="p-2.5 text-center">Resultado</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                  <tr v-for="det in resultadoEnvioLote.detalhes" :key="det.unidade_id">
+                    <td class="p-2.5 font-bold text-slate-800">{{ det.unidade }}</td>
+                    <td class="p-2.5 text-slate-700">{{ det.responsavel }}</td>
+                    <td class="p-2.5 text-slate-500">{{ det.email || '—' }}</td>
+                    <td class="p-2.5 text-center">
+                      <span v-if="det.status === 'ENVIADO'" class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]">
+                        Enviado
+                      </span>
+                      <span v-else-if="det.status === 'SEM_EMAIL'" class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold text-[10px]">
+                        Sem E-mail
+                      </span>
+                      <span v-else :title="det.erro" class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 font-bold text-[10px]">
+                        Falha
+                      </span>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Formulário de Template do Lote (exibido antes do disparo) -->
+          <form v-else @submit.prevent="dispararEmailsLote" id="formEmailLote" class="space-y-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                Assunto Padrão dos E-mails
+              </label>
+              <input
+                v-model="formEmailLote.assunto"
+                type="text"
+                required
+                class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+
+            <div>
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider">
+                  Mensagem Padrão (Personalizada Automaticamente)
+                </label>
+                <div class="flex flex-wrap items-center gap-1 text-[11px]">
+                  <span class="text-slate-400 mr-1">Variáveis:</span>
+                  <button
+                    v-for="tag in ['{nome}', '{unidade}', '{condominio}', '{qtd_titulos}', '{valor_total}']"
+                    :key="tag"
+                    type="button"
+                    @click="inserirVariavelLote(tag)"
+                    class="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 border border-slate-200 font-mono transition"
+                  >
+                    {{ tag }}
+                  </button>
+                </div>
+              </div>
+              <textarea
+                v-model="formEmailLote.mensagem"
+                rows="7"
+                required
+                class="w-full p-3 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 font-sans leading-relaxed"
+              ></textarea>
+            </div>
+
+            <div class="p-3 bg-slate-50 border border-slate-200 rounded-lg flex items-center gap-3 text-xs text-slate-600">
+              <svg class="w-6 h-6 text-rose-600 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
+              </svg>
+              <div>
+                Cada morador receberá individualmente apenas o <b>PDF oficial da sua própria unidade</b> com os valores e encargos atualizados.
+              </div>
+            </div>
+
+            <!-- Pasta opcional de Boletos para anexar junto aos avisos em lote -->
+            <div class="p-3.5 bg-blue-50/50 border border-blue-200 rounded-lg space-y-2 text-xs">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <span class="font-bold text-blue-900">📁 Anexar Boletos de uma Pasta (Opcional)</span>
+                  <span class="block text-[11px] text-blue-700">
+                    Reconhece pelo número inicial do PDF (ex: <code>42_NOME.pdf</code> → <code>CASA 42</code>) e envia junto se encontrar.
+                  </span>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                  <label class="cursor-pointer px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-[11px] transition">
+                    Selecionar Pasta
+                    <input type="file" webkitdirectory directory multiple accept=".pdf,application/pdf" class="hidden" @change="onSelecionarPastaBoletosLote" />
+                  </label>
+                  <button
+                    v-if="qtdBoletosLoteCasados > 0"
+                    type="button"
+                    @click="boletosLotePorUnidadeId = {}"
+                    class="px-2 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-600 text-[11px] font-semibold"
+                  >
+                    Limpar
+                  </button>
+                </div>
+              </div>
+              <div v-if="qtdBoletosLoteCasados > 0" class="text-[11px] font-semibold text-emerald-700">
+                ✓ {{ qtdBoletosLoteCasados }} boleto(s) PDF vinculado(s) automaticamente às unidades inadimplentes deste lote!
+              </div>
+            </div>
+
+            <div v-if="erroEnvioLote" class="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg text-xs">
+              {{ erroEnvioLote }}
+            </div>
+          </form>
+        </div>
+
+        <div class="p-4 bg-slate-50 border-t border-slate-200 flex justify-end gap-3">
+          <button
+            type="button"
+            @click="modalEmailLoteAberto = false"
+            class="px-4 py-2 border border-slate-300 rounded-lg text-sm font-medium text-slate-700 bg-white hover:bg-slate-100"
+          >
+            {{ resultadoEnvioLote ? 'Fechar' : 'Cancelar' }}
+          </button>
+          <button
+            v-if="!resultadoEnvioLote"
+            type="submit"
+            form="formEmailLote"
+            :disabled="enviandoEmailLote || alvosLoteComEmail.length === 0"
+            class="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg text-sm font-semibold inline-flex items-center gap-2 shadow-sm transition"
+          >
+            <svg v-if="enviandoEmailLote" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+            </svg>
+            {{ enviandoEmailLote ? `Enviando ${alvosLoteComEmail.length} avisos...` : `Disparar Todos os Avisos (${alvosLoteComEmail.length})` }}
+          </button>
+        </div>
       </div>
     </div>
 
@@ -814,7 +1107,7 @@ const formBaixa = ref({
   comprovante: null,
 })
 
-// Envio de E-mail
+// Envio de E-mail Individual
 const formEmail = ref({
   destinatario: "",
   assunto: "",
@@ -822,6 +1115,20 @@ const formEmail = ref({
 })
 const enviandoEmail = ref(false)
 const erroEnvio = ref("")
+const boletosIndividuaisAnexos = ref([])
+const boletosLotePorUnidadeId = ref({})
+
+// Seleção e Envio de Avisos em Lote (Todos de uma só vez)
+const unidadesLoteSelecionadasIds = ref([])
+const modalEmailLoteAberto = ref(false)
+const enviandoEmailLote = ref(false)
+const baixandoPdfLote = ref(false)
+const erroEnvioLote = ref("")
+const resultadoEnvioLote = ref(null)
+const formEmailLote = ref({
+  assunto: "[{condominio}] Aviso de Débito em Atraso - {unidade}",
+  mensagem: "",
+})
 
 // Parâmetros de Cobrança
 const parametrosForm = ref({
@@ -879,6 +1186,172 @@ const devedoresFiltrados = computed(() => {
 })
 
 const baixandoPdfId = ref(null)
+
+const todasUnidadesFiltradasSelecionadas = computed(() => {
+  return (
+    devedoresFiltrados.value.length > 0 &&
+    devedoresFiltrados.value.every((d) => unidadesLoteSelecionadasIds.value.includes(d.unidade.id))
+  )
+})
+
+const toggleSelecionarTodasUnidades = () => {
+  if (todasUnidadesFiltradasSelecionadas.value) {
+    const idsFiltrados = new Set(devedoresFiltrados.value.map((d) => d.unidade.id))
+    unidadesLoteSelecionadasIds.value = unidadesLoteSelecionadasIds.value.filter((id) => !idsFiltrados.has(id))
+  } else {
+    const conjunto = new Set(unidadesLoteSelecionadasIds.value)
+    devedoresFiltrados.value.forEach((d) => conjunto.add(d.unidade.id))
+    unidadesLoteSelecionadasIds.value = Array.from(conjunto)
+  }
+}
+
+const alvosLote = computed(() => {
+  if (unidadesLoteSelecionadasIds.value.length > 0) {
+    return (relatorio.value?.devedores || []).filter((d) =>
+      unidadesLoteSelecionadasIds.value.includes(d.unidade.id)
+    )
+  }
+  return devedoresFiltrados.value
+})
+
+const unidadePossuiEmail = (dev) => {
+  const todos = (dev.responsavel?.emails_todos || []).filter((e) => e && e.trim())
+  return todos.length > 0 || !!(dev.responsavel?.email && dev.responsavel.email.trim())
+}
+
+const alvosLoteComEmail = computed(() => alvosLote.value.filter(unidadePossuiEmail))
+const alvosLoteSemEmail = computed(() => alvosLote.value.filter((d) => !unidadePossuiEmail(d)))
+
+const abrirModalEmailLote = () => {
+  erroEnvioLote.value = ""
+  resultadoEnvioLote.value = null
+  boletosLotePorUnidadeId.value = {}
+  const primeiro = alvosLote.value[0] || relatorio.value?.devedores?.[0]
+  const msgPadrao =
+    primeiro?.parametro?.mensagem_email_padrao ||
+    "Prezado(a) {nome},\n\n" +
+      "Constatamos em nosso sistema {qtd_titulos} título(s) pendente(s) referentes à unidade {unidade} no {condominio}, totalizando {valor_total}.\n" +
+      "Em anexo enviamos o demonstrativo atualizado de débitos com os cálculos detalhados.\n\n" +
+      "Caso já tenha efetuado a quitação, pedimos a gentileza de nos encaminhar o comprovante.\n\n" +
+      "Atenciosamente,\nAdministração do Condomínio"
+
+  formEmailLote.value = {
+    assunto: "[{condominio}] Aviso de Débito em Atraso - {unidade}",
+    mensagem: msgPadrao,
+  }
+  modalEmailLoteAberto.value = true
+}
+
+const inserirVariavelLote = (tag) => {
+  formEmailLote.value.mensagem = (formEmailLote.value.mensagem || "") + tag
+}
+
+const extrairNumeroInicialPdf = (nomeArquivo) => {
+  if (!nomeArquivo) return null
+  const base = nomeArquivo.split("/").pop().split("\\").pop().trim()
+  if (!base.toLowerCase().endsWith(".pdf")) return null
+  const m = base.match(/^\s*0*(\d+)(?:[\s_\-.]|$)/)
+  if (m) return parseInt(m[1], 10)
+  const mZero = base.match(/^\s*(0+)(?:[\s_\-.]|$)/)
+  return mZero ? 0 : null
+}
+
+const extrairNumeroIdentificadorUnidade = (ident) => {
+  const m = String(ident || "").match(/(\d+)/)
+  return m ? parseInt(m[1], 10) : null
+}
+
+const onSelecionarBoletoIndividual = (e) => {
+  const files = Array.from(e.target.files || [])
+  boletosIndividuaisAnexos.value.push(...files)
+  e.target.value = ""
+}
+
+const onSelecionarPastaBoletosLote = (e) => {
+  const files = Array.from(e.target.files || []).filter((f) => f.name.toLowerCase().endsWith(".pdf"))
+  const mapaUnidadePorNum = {}
+  alvosLote.value.forEach((d) => {
+    const num = extrairNumeroIdentificadorUnidade(d.unidade.identificador)
+    if (num !== null) mapaUnidadePorNum[num] = d.unidade.id
+  })
+
+  const resultado = {}
+  files.forEach((f) => {
+    const numArq = extrairNumeroInicialPdf(f.name)
+    if (numArq !== null && mapaUnidadePorNum[numArq]) {
+      const uid = mapaUnidadePorNum[numArq]
+      if (!resultado[uid]) resultado[uid] = []
+      resultado[uid].push(f)
+    }
+  })
+  boletosLotePorUnidadeId.value = resultado
+  e.target.value = ""
+}
+
+const qtdBoletosLoteCasados = computed(() => {
+  return Object.values(boletosLotePorUnidadeId.value).reduce((acc, arr) => acc + arr.length, 0)
+})
+
+const dispararEmailsLote = async () => {
+  if (alvosLoteComEmail.value.length === 0) return
+  enviandoEmailLote.value = true
+  erroEnvioLote.value = ""
+  try {
+    let payload
+    if (qtdBoletosLoteCasados.value > 0) {
+      const fd = new FormData()
+      fd.append("unidades_ids", JSON.stringify(alvosLote.value.map((d) => d.unidade.id)))
+      fd.append("assunto", formEmailLote.value.assunto)
+      fd.append("mensagem", formEmailLote.value.mensagem)
+      Object.entries(boletosLotePorUnidadeId.value).forEach(([uid, arquivos]) => {
+        arquivos.forEach((file) => fd.append(`boleto_${uid}`, file, file.name))
+      })
+      payload = fd
+    } else {
+      payload = {
+        unidades_ids: alvosLote.value.map((d) => d.unidade.id),
+        assunto: formEmailLote.value.assunto,
+        mensagem: formEmailLote.value.mensagem,
+      }
+    }
+    const res = await financeiroApi.enviarEmailsCobrancaLote(payload)
+    resultadoEnvioLote.value = res.data
+  } catch (err) {
+    console.error("Erro ao disparar avisos em lote:", err)
+    erroEnvioLote.value =
+      err.response?.data?.erro ||
+      err.response?.data?.detail ||
+      "Falha ao processar o envio em lote de avisos de débito."
+  } finally {
+    enviandoEmailLote.value = false
+  }
+}
+
+const baixarPdfLote = async (idsCustom = null) => {
+  const ids = Array.isArray(idsCustom)
+    ? idsCustom
+    : unidadesLoteSelecionadasIds.value.length > 0
+      ? unidadesLoteSelecionadasIds.value
+      : devedoresFiltrados.value.map((d) => d.unidade.id)
+
+  if (!ids || ids.length === 0) return
+  baixandoPdfLote.value = true
+  try {
+    const res = await financeiroApi.getAvisosDebitoLotePdf(ids)
+    const blob = new Blob([res.data], { type: "application/pdf" })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement("a")
+    link.href = url
+    link.download = `avisos_debito_lote_${ids.length}_unidades.pdf`
+    link.click()
+    URL.revokeObjectURL(url)
+  } catch (err) {
+    console.error("Erro ao baixar PDFs em lote:", err)
+    alert("Erro ao gerar o PDF consolidado com todos os avisos de débito.")
+  } finally {
+    baixandoPdfLote.value = false
+  }
+}
 
 const baixarPdf = async (dev) => {
   if (!dev) return
@@ -1042,6 +1515,7 @@ const confirmarBaixa = async () => {
 const abrirModalEmail = (dev) => {
   unidadeSelecionada.value = dev
   erroEnvio.value = ""
+  boletosIndividuaisAnexos.value = []
   
   // Pré-preenche os dados com liberdade de edição
   const emails = dev.responsavel.emails_todos?.length
@@ -1073,11 +1547,22 @@ const dispararEmailCobranca = async () => {
   erroEnvio.value = ""
 
   try {
-    await financeiroApi.enviarEmailCobranca(unidadeSelecionada.value.unidade.id, {
-      destinatario_email: formEmail.value.destinatario,
-      assunto: formEmail.value.assunto,
-      mensagem: formEmail.value.mensagem,
-    })
+    let payload
+    if (boletosIndividuaisAnexos.value.length > 0) {
+      const fd = new FormData()
+      fd.append("destinatario_email", formEmail.value.destinatario)
+      fd.append("assunto", formEmail.value.assunto)
+      fd.append("mensagem", formEmail.value.mensagem)
+      boletosIndividuaisAnexos.value.forEach((file) => fd.append("boletos", file, file.name))
+      payload = fd
+    } else {
+      payload = {
+        destinatario_email: formEmail.value.destinatario,
+        assunto: formEmail.value.assunto,
+        mensagem: formEmail.value.mensagem,
+      }
+    }
+    await financeiroApi.enviarEmailCobranca(unidadeSelecionada.value.unidade.id, payload)
     modalEmailAberto.value = false
     alert("E-mail de cobrança enviado com sucesso acompanhado do PDF em anexo!")
   } catch (err) {

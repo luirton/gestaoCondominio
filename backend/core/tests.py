@@ -12,6 +12,7 @@ from .models import (
     Pessoa,
     VinculoPessoaUnidade,
     UsuarioCondominio,
+    ConfiguracaoSMTP,
 )
 
 Usuario = get_user_model()
@@ -286,3 +287,92 @@ class CondominioAPITestCase(TestCase):
             "conta": "12345"
         })
         self.assertEqual(resp_conta.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_configuracao_smtp_sindico_subsindico_e_envio(self):
+        from django.core import mail
+
+        perfil_sub, _ = Perfil.objects.get_or_create(
+            codigo=Perfil.CodigoPerfil.SUBSINDICO,
+            defaults={"nome": "Subsíndico", "descricao": "Sub"}
+        )
+        user_sub = Usuario.objects.create_user(
+            username="sub_smtp",
+            email="sub_smtp@teste.com",
+            password="password123"
+        )
+        UsuarioCondominio.objects.create(
+            usuario=user_sub,
+            condominio=self.condominio,
+            perfil=perfil_sub,
+            ativo=True
+        )
+
+        user_condomino = Usuario.objects.create_user(
+            username="morador_smtp",
+            email="morador_smtp@teste.com",
+            password="password123"
+        )
+        UsuarioCondominio.objects.create(
+            usuario=user_condomino,
+            condominio=self.condominio,
+            perfil=self.perfil_condomino,
+            ativo=True
+        )
+
+        # 1. Condômino comum NÃO pode acessar /api/configuracoes-smtp/atual/ (403)
+        self.client.force_authenticate(user=user_condomino)
+        resp_forbidden = self.client.get("/api/configuracoes-smtp/atual/")
+        self.assertEqual(resp_forbidden.status_code, status.HTTP_403_FORBIDDEN)
+
+        # 2. Subsíndico PODE criar e editar a configuração SMTP do seu condomínio
+        self.client.force_authenticate(user=user_sub)
+        resp_save = self.client.post("/api/configuracoes-smtp/atual/", {
+            "nome_exibicao_remetente": "Gestão Condomínio Teste",
+            "email_remetente": "contato@condominioteste.com.br",
+            "email_resposta": "sindico@condominioteste.com.br",
+            "host": "smtp.provedor.com.br",
+            "porta": 587,
+            "usuario_smtp": "contato@condominioteste.com.br",
+            "senha_smtp": "minha_senha_secreta_123",
+            "usar_tls": True,
+            "usar_ssl": False,
+            "timeout": 20,
+            "ativo": True,
+        })
+        self.assertEqual(resp_save.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(resp_save.data["configurado"])
+        self.assertTrue(resp_save.data["dados"]["possui_senha"])
+        self.assertNotIn("senha_smtp", resp_save.data["dados"])
+
+        # 3. Atualização sem enviar senha preserva a senha salva anteriormente
+        resp_update = self.client.post("/api/configuracoes-smtp/atual/", {
+            "nome_exibicao_remetente": "Gestão Atualizada",
+            "host": "smtp.provedor.com.br",
+            "porta": 587,
+            "usuario_smtp": "contato@condominioteste.com.br",
+        })
+        self.assertEqual(resp_update.status_code, status.HTTP_200_OK)
+        cfg = ConfiguracaoSMTP.objects.get(condominio=self.condominio)
+        self.assertEqual(cfg.senha_smtp, "minha_senha_secreta_123")
+        self.assertEqual(cfg.nome_exibicao_remetente, "Gestão Atualizada")
+
+        # 4. Disparo de teste usa os dados configurados
+        mail.outbox.clear()
+        resp_test = self.client.post("/api/configuracoes-smtp/testar/", {
+            "destinatario_teste": "verificacao@teste.com"
+        })
+        self.assertEqual(resp_test.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("Gestão Atualizada <contato@condominioteste.com.br>", mail.outbox[0].from_email)
+        self.assertEqual(mail.outbox[0].reply_to, ["sindico@condominioteste.com.br"])
+
+        # 5. Subsíndico não pode excluir (DELETE restrito ao Síndico/Superuser)
+        resp_del_sub = self.client.delete(f"/api/configuracoes-smtp/{cfg.id}/")
+        self.assertEqual(resp_del_sub.status_code, status.HTTP_403_FORBIDDEN)
+
+        # 6. Síndico / Superuser pode listar globalmente e excluir
+        self.client.force_authenticate(user=self.user_sindico)
+        resp_list = self.client.get("/api/configuracoes-smtp/")
+        self.assertEqual(resp_list.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(resp_list.data["results"]), 1)
+

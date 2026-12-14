@@ -150,6 +150,18 @@
 
         <router-link
           v-if="canViewManagement"
+          to="/boletos"
+          class="flex items-center px-3 py-2 rounded-lg text-sm font-medium transition-colors"
+          :class="$route.path.startsWith('/boletos') ? 'bg-blue-600 text-white shadow' : 'text-slate-300 hover:bg-slate-800 hover:text-white'"
+        >
+          <svg class="w-5 h-5 mr-3 text-blue-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+          </svg>
+          Envio de Boletos
+        </router-link>
+
+        <router-link
+          v-if="canViewManagement"
           to="/inadimplencia"
           class="flex items-center px-3 py-2 rounded-lg text-sm font-medium transition-colors"
           :class="$route.path.startsWith('/inadimplencia') ? 'bg-rose-600 text-white shadow' : 'text-slate-300 hover:bg-slate-800 hover:text-white'"
@@ -250,6 +262,18 @@
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
           </svg>
           Usuários & Perfis
+        </router-link>
+
+        <router-link
+          v-if="canViewUsers"
+          to="/configuracao-smtp"
+          class="flex items-center px-3 py-2 rounded-lg text-sm font-medium transition-colors"
+          :class="$route.path.startsWith('/configuracao-smtp') ? 'bg-blue-600 text-white shadow' : 'text-slate-300 hover:bg-slate-800 hover:text-white'"
+        >
+          <svg class="w-5 h-5 mr-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/>
+          </svg>
+          E-mail / SMTP
         </router-link>
 
         <div class="pt-3 pb-1 px-3 text-xs font-semibold uppercase tracking-wider text-slate-400">
