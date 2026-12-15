@@ -1,7 +1,7 @@
 <template>
   <div class="space-y-6">
     <!-- Header -->
-    <div class="bg-gradient-to-r from-emerald-800 via-teal-800 to-slate-900 rounded-2xl p-6 text-white shadow-xl shadow-emerald-950/20">
+    <div class="bg-gradient-to-r from-emerald-800 via-teal-800 to-slate-900 rounded-2xl p-4 sm:p-6 text-white shadow-xl shadow-emerald-950/20">
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-white/20 text-emerald-100 border border-white/20">
@@ -15,13 +15,13 @@
           </p>
         </div>
 
-        <div class="text-right flex items-center gap-4">
-          <div v-if="unidades.length > 1">
+        <div class="flex flex-wrap items-center justify-between sm:justify-end gap-4">
+          <div v-if="unidades.length > 1" class="flex-1 sm:flex-initial min-w-[200px]">
             <label class="block text-[11px] text-emerald-200 mb-1 font-semibold text-left">Visualização Financeira:</label>
             <select
               v-model="unidadeSelecionadaId"
               @change="carregarSituacaoFinanceira"
-              class="bg-emerald-950/80 border border-emerald-600 text-white text-xs rounded-lg px-3 py-1.5 focus:ring-2 focus:ring-white"
+              class="w-full bg-emerald-950/80 border border-emerald-600 text-white text-xs rounded-lg px-3 py-1.5 focus:ring-2 focus:ring-white"
             >
               <option value="CONSOLIDADO">★ Todas as Unidades (Tudo Junto)</option>
               <option v-for="u in unidades" :key="u.unidade_id" :value="u.unidade_id">
@@ -66,7 +66,7 @@
 
     <!-- Minhas Unidades Vinculadas -->
     <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
-      <div class="flex items-center justify-between mb-4">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
         <h3 class="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center">
           <span class="mr-2">🏢</span> Minhas Unidades Vinculadas ({{ unidades.length }})
         </h3>
@@ -217,7 +217,7 @@
           <p class="text-xs text-slate-500">
             Dúvidas ou negociações: contate <b>{{ extratoMorador.parametro?.email_cobranca }}</b>
           </p>
-          <div class="flex items-center gap-3">
+          <div class="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
             <!-- Se for visão consolidada e houver algumas unidades adimplentes, permite emitir o Nada Consta das adimplentes -->
             <button
               v-if="isConsolidado && extratoMorador.qtd_unidades_em_dia > 0"
@@ -284,21 +284,169 @@
       </div>
     </div>
 
-    <!-- PRESTAÇÃO DE CONTAS PUBLICADAS (ACESSO DIRETO) -->
-    <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
-      <div class="flex items-center justify-between mb-4">
+    <!-- MINHAS COTAS CONDOMINIAIS -->
+    <div v-if="carregandoCotas" class="bg-white rounded-2xl p-8 border border-slate-200 shadow-sm text-center text-slate-400 text-xs">
+      Carregando histórico de cotas condominiais...
+    </div>
+
+    <div v-else-if="minhasCotas.length > 0" class="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+      <div class="p-4 sm:p-5 border-b border-slate-200 bg-slate-50/80 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <h4 class="font-bold text-slate-800 text-sm flex items-center">
-            <span class="mr-2">📊</span> Prestações de Contas Publicadas
-          </h4>
-          <p class="text-xs text-slate-400 mt-0.5">Balancetes mensais e demonstrativos aprovados para os moradores</p>
+          <h3 class="font-bold text-slate-900 text-base flex items-center gap-2">
+            <span>🏠</span> Minhas Cotas Condominiais
+          </h3>
+          <p class="text-xs text-slate-500 mt-0.5">
+            Histórico de cotas publicadas das unidades vinculadas ao seu usuário:
+            <strong class="text-slate-700">{{ minhasUnidadesCotas.map(u => u.identificador).join(', ') }}</strong>
+          </p>
         </div>
-        <router-link
-          to="/prestacao/morador"
-          class="px-4 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 font-semibold text-xs rounded-xl border border-blue-200 transition"
-        >
-          Acessar Prestações Publicadas →
-        </router-link>
+
+        <!-- Filtros de Unidade e Status para o Morador -->
+        <div class="flex flex-wrap items-center gap-2.5 text-xs">
+          <!-- Filtro de Unidade (quando o morador tiver mais de uma casa vinculada) -->
+          <div v-if="minhasUnidadesCotas.length > 1" class="flex items-center gap-1.5">
+            <label class="font-bold text-slate-600 whitespace-nowrap">Unidade:</label>
+            <select
+              v-model="filtroUnidade"
+              class="bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-800 shadow-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+            >
+              <option value="TODAS">Todas as Minhas Unidades ({{ minhasUnidadesCotas.length }})</option>
+              <option v-for="u in minhasUnidadesCotas" :key="u.id" :value="u.id">
+                {{ u.identificador }}
+              </option>
+            </select>
+          </div>
+
+          <!-- Filtro de Status (Todas, Pagas, Abertas) -->
+          <div class="flex items-center gap-1.5">
+            <label class="font-bold text-slate-600 whitespace-nowrap">Status:</label>
+            <select
+              v-model="filtroStatus"
+              class="bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-800 shadow-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+            >
+              <option value="TODAS">Todas ({{ cotasPorUnidade.length }})</option>
+              <option value="PAGAS">Pagas ({{ minhasCotasPagasCount }})</option>
+              <option value="ABERTAS">Abertas ({{ minhasCotasPendentesCount }})</option>
+            </select>
+          </div>
+
+          <!-- Resumo de status das minhas cotas filtradas -->
+          <div class="flex items-center gap-1.5 pl-2 border-l border-slate-200">
+            <button
+              type="button"
+              @click="filtroStatus = filtroStatus === 'PAGAS' ? 'TODAS' : 'PAGAS'"
+              class="px-2 py-0.5 rounded-lg border font-bold text-[11px] transition cursor-pointer"
+              :class="filtroStatus === 'PAGAS' ? 'bg-emerald-600 text-white border-emerald-700' : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'"
+              title="Filtrar por cotas pagas"
+            >
+              {{ minhasCotasPagasCount }} quitada{{ minhasCotasPagasCount !== 1 ? 's' : '' }}
+            </button>
+            <button
+              v-if="minhasCotasPendentesCount > 0 || filtroStatus === 'ABERTAS'"
+              type="button"
+              @click="filtroStatus = filtroStatus === 'ABERTAS' ? 'TODAS' : 'ABERTAS'"
+              class="px-2 py-0.5 rounded-lg border font-bold text-[11px] transition cursor-pointer"
+              :class="filtroStatus === 'ABERTAS' ? 'bg-rose-600 text-white border-rose-700' : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'"
+              title="Filtrar por cotas abertas"
+            >
+              {{ minhasCotasPendentesCount }} aberta{{ minhasCotasPendentesCount !== 1 ? 's' : '' }}
+            </button>
+            <span v-if="minhasCotasIsentasCount > 0" class="px-2 py-0.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-300 font-bold text-[11px]">
+              {{ minhasCotasIsentasCount }} isenta{{ minhasCotasIsentasCount !== 1 ? 's' : '' }}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="cotasFiltradas.length === 0" class="p-8 text-center text-slate-400 text-xs">
+        Nenhuma cota encontrada para os filtros selecionados.
+      </div>
+
+      <div v-else class="overflow-x-auto">
+        <table class="w-full text-left border-collapse text-xs">
+          <thead class="bg-slate-100 text-slate-600 uppercase font-semibold">
+            <tr>
+              <th class="py-3 px-4">Unidade</th>
+              <th class="py-3 px-4">Período de Ref.</th>
+              <th class="py-3 px-4">Vencimento</th>
+              <th class="py-3 px-4">Valor Título</th>
+              <th class="py-3 px-4">Data Pagamento</th>
+              <th class="py-3 px-4">Valor Pago</th>
+              <th class="py-3 px-4">Status</th>
+              <th class="py-3 px-4 text-right">Situação</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-200">
+            <tr
+              v-for="cota in cotasFiltradas"
+              :key="cota.id"
+              class="hover:bg-slate-50 transition-colors"
+              :class="{
+                'bg-amber-50/40': cota.isento || cota.status === 'ISENTO',
+                'bg-emerald-50/20': cota.status === 'PAGO' && !cota.isento
+              }"
+            >
+              <td class="py-3 px-4 font-bold text-slate-800">
+                <div class="flex items-center gap-1.5">
+                  <span>{{ cota.unidade }}</span>
+                  <span
+                    v-if="cota.isento || cota.status === 'ISENTO'"
+                    class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300"
+                    title="Isenção pelo mandato de gestão condominial"
+                  >
+                    ISENTO
+                  </span>
+                </div>
+              </td>
+              <td class="py-3 px-4 text-slate-600 font-medium">{{ cota.periodo_rotulo }}</td>
+              <td class="py-3 px-4 text-slate-500">{{ formatDateCota(cota.data_vencimento) }}</td>
+              <td class="py-3 px-4 text-slate-700 font-mono">
+                <span v-if="cota.isento || cota.status === 'ISENTO'" class="text-amber-800 font-semibold" title="Titular isento pelo mandato">
+                  R$ {{ formatMoneyCota(cota.valor_titulo) }}
+                </span>
+                <span v-else>R$ {{ formatMoneyCota(cota.valor_titulo) }}</span>
+              </td>
+              <td class="py-3 px-4 text-slate-600">
+                <span v-if="cota.isento || cota.status === 'ISENTO'" class="text-amber-700 font-medium italic">Isento</span>
+                <span v-else>{{ formatDateCota(cota.data_pagamento) }}</span>
+              </td>
+              <td class="py-3 px-4 font-bold text-slate-800 font-mono">
+                <span v-if="cota.isento || cota.status === 'ISENTO'" class="text-amber-800 font-semibold">R$ 0,00</span>
+                <span v-else>{{ cota.valor_pago ? `R$ ${formatMoneyCota(cota.valor_pago)}` : '-' }}</span>
+              </td>
+              <td class="py-3 px-4">
+                <span
+                  v-if="cota.isento || cota.status === 'ISENTO'"
+                  class="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300"
+                >
+                  ISENTO
+                </span>
+                <span
+                  v-else-if="cota.status === 'PAGO'"
+                  class="px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-100 text-emerald-800"
+                >
+                  PAGO
+                </span>
+                <span
+                  v-else
+                  class="px-2 py-0.5 rounded text-[11px] font-bold bg-rose-100 text-rose-800"
+                >
+                  PENDENTE
+                </span>
+              </td>
+              <td class="py-3 px-4 text-right">
+                <span
+                  v-if="cota.isento || cota.status === 'ISENTO'"
+                  class="text-amber-700 font-semibold flex items-center justify-end gap-1"
+                >
+                  <span>★</span> Isento (Mandato)
+                </span>
+                <span v-else-if="cota.status === 'PAGO'" class="text-emerald-600 font-medium">Quitada</span>
+                <span v-else class="text-rose-600 font-medium">Aguardando Baixa</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </div>
   </div>
@@ -322,6 +470,80 @@ const temDebitoAberto = ref(false)
 const extratoMorador = ref(null)
 const baixandoPdfMorador = ref(false)
 const emitindoCertidao = ref(false)
+
+// Minhas Cotas Condominiais
+const carregandoCotas = ref(false)
+const minhasCotas = ref([])
+const minhasUnidadesCotas = ref([])
+const filtroUnidade = ref("TODAS")
+const filtroStatus = ref("TODAS")
+
+function isCotaIsenta(cota) {
+  return Boolean(cota.isento || cota.status === "ISENTO")
+}
+
+function isCotaPaga(cota) {
+  return !isCotaIsenta(cota) && (cota.status === "PAGO" || Boolean(cota.data_pagamento))
+}
+
+function isCotaAberta(cota) {
+  return !isCotaIsenta(cota) && !isCotaPaga(cota)
+}
+
+const cotasPorUnidade = computed(() => {
+  return minhasCotas.value.filter(cota => {
+    if (filtroUnidade.value === "TODAS") return true
+    return (
+      String(cota.unidade_id) === String(filtroUnidade.value) ||
+      cota.unidade === filtroUnidade.value
+    )
+  })
+})
+
+const cotasFiltradas = computed(() => {
+  return cotasPorUnidade.value.filter(cota => {
+    if (filtroStatus.value === "PAGAS") return isCotaPaga(cota)
+    if (filtroStatus.value === "ABERTAS") return isCotaAberta(cota)
+    return true
+  })
+})
+
+const minhasCotasPagasCount = computed(() => {
+  return cotasPorUnidade.value.filter(c => isCotaPaga(c)).length
+})
+
+const minhasCotasIsentasCount = computed(() => {
+  return cotasPorUnidade.value.filter(c => isCotaIsenta(c)).length
+})
+
+const minhasCotasPendentesCount = computed(() => {
+  return cotasPorUnidade.value.filter(c => isCotaAberta(c)).length
+})
+
+function formatDateCota(val) {
+  if (!val) return "-"
+  const d = new Date(val + "T00:00:00")
+  return d.toLocaleDateString("pt-BR")
+}
+
+function formatMoneyCota(val) {
+  if (val === undefined || val === null || val === "") return "0,00"
+  return Number(val).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+}
+
+const carregarMinhasCotas = async () => {
+  carregandoCotas.value = true
+  try {
+    const activeCondId = localStorage.getItem("active_condominio_id")
+    const res = await financeiroApi.getAreaMorador(activeCondId ? { condominio: activeCondId } : {})
+    minhasCotas.value = res.data.minhas_cotas || []
+    minhasUnidadesCotas.value = res.data.minhas_unidades || []
+  } catch (err) {
+    console.error("Erro ao carregar minhas cotas condominiais:", err)
+  } finally {
+    carregandoCotas.value = false
+  }
+}
 
 const isConsolidado = computed(() => unidadeSelecionadaId.value === "CONSOLIDADO")
 
@@ -464,5 +686,6 @@ const fetchMinhasUnidades = async () => {
 
 onMounted(() => {
   fetchMinhasUnidades()
+  carregarMinhasCotas()
 })
 </script>

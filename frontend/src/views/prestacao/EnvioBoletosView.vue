@@ -37,7 +37,7 @@
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
       <!-- Competência e Vencimento -->
       <div class="lg:col-span-5 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3.5">
-        <div class="flex items-center justify-between">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500">1. Competência e Vencimento</h3>
           <select
             v-if="periodos.length > 0"
@@ -51,7 +51,7 @@
           </select>
         </div>
 
-        <div class="grid grid-cols-2 gap-3 text-xs">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
           <div>
             <label class="block font-semibold text-slate-700 mb-1">Mês de Referência *</label>
             <input
@@ -207,7 +207,7 @@
     <!-- Barra de Busca e Filtros -->
     <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col md:flex-row gap-4 items-center justify-between">
       <div class="flex flex-1 flex-wrap items-center gap-3 w-full md:w-auto">
-        <div class="relative flex-1 min-w-[220px] max-w-sm">
+        <div class="relative flex-1 min-w-[200px] w-full sm:max-w-sm">
           <input
             v-model="filtroTexto"
             type="text"
@@ -221,7 +221,7 @@
 
         <select
           v-model="filtroStatus"
-          class="border border-slate-300 rounded-lg text-sm px-3 py-2 bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+          class="w-full sm:w-auto border border-slate-300 rounded-lg text-sm px-3 py-2 bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
         >
           <option value="TODOS">Todos os Proprietários</option>
           <option value="PRONTOS">Prontos para Envio (Com Boleto + E-mail)</option>
@@ -396,7 +396,7 @@
       class="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4"
     >
       <div class="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[92vh] flex flex-col overflow-hidden">
-        <div class="p-5 bg-slate-900 text-white flex items-center justify-between">
+        <div class="p-4 sm:p-5 bg-slate-900 text-white flex items-center justify-between">
           <div>
             <h2 class="text-base font-bold">Enviar Boleto — {{ grupoIndividual.unidades_rotulo }}</h2>
             <p class="text-xs text-slate-400">{{ grupoIndividual.responsavel.nome }}</p>
@@ -404,7 +404,7 @@
           <button @click="modalIndividualAberto = false" class="text-slate-400 hover:text-white text-xl font-bold">&times;</button>
         </div>
 
-        <form @submit.prevent="dispararIndividual" class="p-6 overflow-y-auto space-y-4 text-xs">
+        <form @submit.prevent="dispararIndividual" class="p-4 sm:p-6 overflow-y-auto space-y-4 text-xs">
           <div>
             <label class="block font-semibold text-slate-700 uppercase tracking-wider mb-1">Destinatário(s) *</label>
             <input
@@ -511,7 +511,7 @@
       class="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4"
     >
       <div class="bg-white rounded-2xl shadow-2xl max-w-3xl w-full max-h-[92vh] flex flex-col overflow-hidden">
-        <div class="p-5 bg-slate-900 text-white flex items-center justify-between">
+        <div class="p-4 sm:p-5 bg-slate-900 text-white flex items-center justify-between">
           <div>
             <h2 class="text-lg font-bold">Disparar Boletos em Lote ({{ prontosParaDisparoLote.length }} proprietários)</h2>
             <p class="text-xs text-slate-400">
@@ -521,7 +521,7 @@
           <button @click="modalLoteAberto = false" :disabled="enviandoLote" class="text-slate-400 hover:text-white text-xl font-bold">&times;</button>
         </div>
 
-        <div class="p-6 overflow-y-auto space-y-4 text-xs">
+        <div class="p-4 sm:p-6 overflow-y-auto space-y-4 text-xs">
           <!-- Barra de Progresso ao enviar -->
           <div v-if="enviandoLote || resultadoLote" class="space-y-3">
             <div class="p-4 rounded-xl border" :class="enviandoLote ? 'bg-blue-50 border-blue-200 text-blue-900' : 'bg-emerald-50 border-emerald-200 text-emerald-900'">
@@ -546,7 +546,8 @@
             </div>
 
             <div v-if="resultadoLote?.detalhes?.length" class="border border-slate-200 rounded-xl overflow-hidden max-h-64 overflow-y-auto">
-              <table class="w-full text-left text-xs border-collapse">
+              <div class="overflow-x-auto">
+                <table class="w-full text-left text-xs border-collapse">
                 <thead class="bg-slate-50 border-b text-slate-600 font-semibold sticky top-0">
                   <tr>
                     <th class="p-2.5">Unidade(s)</th>
@@ -575,13 +576,14 @@
                     </td>
                   </tr>
                 </tbody>
-              </table>
+                </table>
+              </div>
             </div>
           </div>
 
           <!-- Configuração dos Templates do Lote antes de iniciar -->
           <div v-else class="space-y-4">
-            <div class="grid grid-cols-3 gap-3">
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
                 <span class="text-[10px] font-bold uppercase text-emerald-700">Receberão Agora</span>
                 <div class="text-lg font-bold text-emerald-800">{{ prontosParaDisparoLote.length }} e-mail(s)</div>

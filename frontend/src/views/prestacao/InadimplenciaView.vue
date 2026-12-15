@@ -101,8 +101,8 @@
 
     <!-- Filtros e Barra de Ações -->
     <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col md:flex-row gap-4 items-center justify-between">
-      <div class="flex flex-1 items-center gap-3 w-full md:w-auto">
-        <div class="relative flex-1 max-w-sm">
+      <div class="flex flex-col sm:flex-row flex-1 sm:items-center gap-3 w-full md:w-auto">
+        <div class="relative flex-1 w-full sm:max-w-sm">
           <input
             v-model="filtroTexto"
             type="text"
@@ -116,7 +116,7 @@
 
         <select
           v-model="filtroCriticidade"
-          class="border border-slate-300 rounded-lg text-sm px-3 py-2 bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+          class="w-full sm:w-auto border border-slate-300 rounded-lg text-sm px-3 py-2 bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
         >
           <option value="TODOS">Todas as Unidades</option>
           <option value="AJUIZAMENTO">Sujeito a Ajuizamento (6+ parcelas)</option>
@@ -276,7 +276,7 @@
     >
       <div class="bg-white rounded-2xl shadow-2xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden animate-fadeIn">
         <!-- Topo da Ficha -->
-        <div class="p-6 bg-slate-800 text-white flex items-center justify-between">
+        <div class="p-4 sm:p-6 bg-slate-800 text-white flex flex-wrap items-center justify-between gap-3">
           <div>
             <span class="text-xs font-semibold uppercase tracking-wider text-blue-400">Aviso de Débito em Atraso</span>
             <h2 class="text-xl font-bold mt-0.5">{{ unidadeSelecionada.unidade.identificador }} - {{ unidadeSelecionada.responsavel.nome }}</h2>
@@ -304,14 +304,14 @@
         </div>
 
         <!-- Grade de Itens (Tabela Idêntica à Planilha) -->
-        <div class="p-6 overflow-y-auto space-y-4">
+        <div class="p-4 sm:p-6 overflow-y-auto space-y-4">
           <div class="text-xs text-slate-500 flex flex-wrap justify-between items-center gap-2 border-b pb-2">
             <span>Cálculo atualizado até: <b>{{ formatData(unidadeSelecionada.data_atualizacao) }}</b></span>
             <span>Regra de Juros: <b>0,24% ao dia</b> | Multa: <b>R$ 10,00</b></span>
           </div>
 
           <!-- Barra de Ações em Lote (quando há cotas marcadas) -->
-          <div v-if="cotasSelecionadasIds.length > 0" class="p-3 bg-blue-50 border border-blue-200 rounded-xl flex items-center justify-between animate-fadeIn">
+          <div v-if="cotasSelecionadasIds.length > 0" class="p-3 bg-blue-50 border border-blue-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 animate-fadeIn">
             <span class="text-xs font-semibold text-blue-900">
               ✓ <b>{{ cotasSelecionadasIds.length }}</b> cota(s) selecionada(s) (Total: <b>{{ formatMoeda(totalSelecionadasCalculado) }}</b>)
             </span>
@@ -326,9 +326,10 @@
             </button>
           </div>
 
-          <table class="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr class="bg-blue-900 text-white font-bold">
+          <div class="overflow-x-auto border border-slate-200 rounded-xl">
+            <table class="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr class="bg-blue-900 text-white font-bold">
                 <th class="p-2.5 text-center w-8">
                   <input
                     type="checkbox"
@@ -396,7 +397,8 @@
                 <td colspan="2"></td>
               </tr>
             </tfoot>
-          </table>
+            </table>
+          </div>
 
           <div class="p-4 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 space-y-1">
             <p><b>OBS.:</b> {{ unidadeSelecionada.parametro?.prazo_negociacao_info }}</p>
@@ -421,8 +423,8 @@
       v-if="modalEmailAberto && unidadeSelecionada"
       class="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4"
     >
-      <div class="bg-white rounded-2xl shadow-2xl max-w-2xl w-full overflow-hidden animate-fadeIn">
-        <div class="p-6 bg-slate-900 text-white flex items-center justify-between">
+      <div class="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[92vh] flex flex-col overflow-hidden animate-fadeIn">
+        <div class="p-4 sm:p-6 bg-slate-900 text-white flex items-center justify-between">
           <div class="flex items-center gap-3">
             <div class="w-10 h-10 rounded-xl bg-blue-600/30 flex items-center justify-center text-blue-400">
               <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -441,7 +443,7 @@
           </button>
         </div>
 
-        <form @submit.prevent="dispararEmailCobranca" class="p-6 space-y-4">
+        <form @submit.prevent="dispararEmailCobranca" class="p-4 sm:p-6 overflow-y-auto space-y-4">
           <div>
             <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">Destinatário(s)</label>
             <input
@@ -498,7 +500,7 @@
 
           <!-- Anexo opcional de Boleto PDF avulso -->
           <div class="p-3 bg-blue-50/50 border border-blue-200 rounded-lg space-y-2 text-xs">
-            <div class="flex items-center justify-between">
+            <div class="flex flex-wrap items-center justify-between gap-2">
               <span class="font-semibold text-blue-900">Anexar Boleto(s) PDF junto ao Aviso (Opcional)</span>
               <label class="cursor-pointer px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-semibold text-[11px] transition">
                 + Selecionar Boleto PDF
@@ -550,7 +552,7 @@
       class="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4"
     >
       <div class="bg-white rounded-2xl shadow-2xl max-w-3xl w-full max-h-[92vh] flex flex-col overflow-hidden animate-fadeIn">
-        <div class="p-6 bg-slate-900 text-white flex items-center justify-between">
+        <div class="p-4 sm:p-6 bg-slate-900 text-white flex items-center justify-between">
           <div class="flex items-center gap-3">
             <div class="w-10 h-10 rounded-xl bg-emerald-600/30 flex items-center justify-center text-emerald-400">
               <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -571,7 +573,7 @@
           </button>
         </div>
 
-        <div class="p-6 overflow-y-auto space-y-4">
+        <div class="p-4 sm:p-6 overflow-y-auto space-y-4">
           <!-- Resumo de Destinatários -->
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
@@ -624,7 +626,8 @@
             </div>
 
             <div v-if="resultadoEnvioLote.detalhes?.length" class="border border-slate-200 rounded-xl overflow-hidden max-h-60 overflow-y-auto">
-              <table class="w-full text-left text-xs border-collapse">
+              <div class="overflow-x-auto">
+                <table class="w-full text-left text-xs border-collapse">
                 <thead class="bg-slate-50 border-b text-slate-600 font-semibold sticky top-0">
                   <tr>
                     <th class="p-2.5">Unidade</th>
@@ -651,7 +654,8 @@
                     </td>
                   </tr>
                 </tbody>
-              </table>
+                </table>
+              </div>
             </div>
           </div>
 
@@ -769,7 +773,7 @@
       class="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4"
     >
       <div class="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden animate-fadeIn">
-        <div class="p-6 bg-slate-800 text-white flex items-center justify-between">
+        <div class="p-4 sm:p-6 bg-slate-800 text-white flex items-center justify-between">
           <div>
             <h2 class="text-lg font-bold">Parâmetros de Cobrança & Vigências</h2>
             <p class="text-xs text-slate-400 mt-0.5">Histórico de regras de multas e juros por período de vencimento</p>
@@ -781,15 +785,16 @@
           </button>
         </div>
 
-        <div class="p-6 overflow-y-auto space-y-6">
+        <div class="p-4 sm:p-6 overflow-y-auto space-y-6">
           <!-- Tabela de Histórico de Vigências Cadastradas -->
           <div>
-            <h3 class="text-xs font-bold text-slate-700 uppercase tracking-wider mb-2 flex items-center justify-between">
+            <h3 class="text-xs font-bold text-slate-700 uppercase tracking-wider mb-2 flex flex-wrap items-center justify-between gap-1">
               <span>📜 Histórico de Vigências Registradas</span>
               <span class="text-[11px] text-slate-400 font-normal">Cálculo pela data de vencimento da cota</span>
             </h3>
             <div class="border border-slate-200 rounded-xl overflow-hidden">
-              <table class="w-full text-left text-xs border-collapse">
+              <div class="overflow-x-auto">
+                <table class="w-full text-left text-xs border-collapse">
                 <thead class="bg-slate-50 text-slate-600 font-semibold border-b">
                   <tr>
                     <th class="p-2.5">Início Vigência</th>
@@ -817,7 +822,8 @@
                     </td>
                   </tr>
                 </tbody>
-              </table>
+                </table>
+              </div>
             </div>
           </div>
 
@@ -850,7 +856,7 @@
               </div>
             </div>
 
-            <div class="grid grid-cols-2 gap-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">Tipo de Multa</label>
                 <select
@@ -876,7 +882,7 @@
               </div>
             </div>
 
-            <div class="grid grid-cols-2 gap-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
                   Juros por Dia (Fator Decimal)
@@ -950,8 +956,8 @@
       v-if="modalBaixaAberto && unidadeSelecionada"
       class="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4"
     >
-      <div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden animate-fadeIn">
-        <div class="p-6 bg-slate-900 text-white flex items-center justify-between">
+      <div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[92vh] flex flex-col overflow-hidden animate-fadeIn">
+        <div class="p-4 sm:p-6 bg-slate-900 text-white flex items-center justify-between">
           <div class="flex items-center gap-3">
             <div class="w-10 h-10 rounded-xl bg-emerald-600/30 flex items-center justify-center text-emerald-400">
               <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -970,7 +976,7 @@
           </button>
         </div>
 
-        <form @submit.prevent="confirmarBaixa" class="p-6 space-y-4">
+        <form @submit.prevent="confirmarBaixa" class="p-4 sm:p-6 overflow-y-auto space-y-4">
           <!-- Resumo das Cotas que serão baixadas -->
           <div class="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2 text-xs">
             <div class="flex justify-between font-semibold text-slate-700">

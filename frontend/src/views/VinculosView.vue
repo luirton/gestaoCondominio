@@ -30,7 +30,7 @@
           @input="fetchVinculos"
           type="text"
           placeholder="Buscar por morador ou unidade..."
-          class="text-xs px-3 py-2 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 w-64"
+          class="text-xs px-3 py-2 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 w-full sm:w-64"
         />
 
         <label class="flex items-center space-x-2 text-xs text-slate-700 cursor-pointer">
@@ -125,7 +125,7 @@
 
     <!-- Modal Form (z-50 com mensagem de erro DENTRO do popup) -->
     <div v-if="showModal" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
-      <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+      <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md max-h-[90vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         <div class="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
           <h3 class="font-bold text-sm text-slate-800">
             {{ isEditing ? 'Editar Vínculo' : 'Novo Vínculo com Unidade' }}
@@ -133,7 +133,7 @@
           <button @click="showModal = false" class="text-slate-400 hover:text-slate-600 text-lg font-bold">&times;</button>
         </div>
 
-        <form @submit.prevent="saveVinculo" class="p-5 space-y-4 text-xs">
+        <form @submit.prevent="saveVinculo" class="p-5 space-y-4 text-xs overflow-y-auto">
           <!-- Alerta de Erro DENTRO do Modal -->
           <div v-if="modalErrorMessage" class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start justify-between">
             <div class="flex items-start">
@@ -144,13 +144,13 @@
           </div>
 
           <div>
-            <div class="flex items-center justify-between mb-1">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 mb-1">
               <label class="font-medium text-slate-700">Pessoa / Morador *</label>
               <input
                 v-model="filtroBuscaPessoa"
                 type="text"
                 placeholder="Filtrar por nome ou CPF..."
-                class="px-2 py-0.5 text-[11px] border rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500 w-44"
+                class="px-2 py-1 text-[11px] border rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500 w-full sm:w-44"
               />
             </div>
             <select v-model="form.pessoa" required class="w-full px-3 py-2 border rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none">
@@ -161,13 +161,13 @@
           </div>
 
           <div>
-            <div class="flex items-center justify-between mb-1">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 mb-1">
               <label class="font-medium text-slate-700">Unidade *</label>
               <input
                 v-model="filtroBuscaUnidade"
                 type="text"
                 placeholder="Filtrar unidades..."
-                class="px-2 py-0.5 text-[11px] border rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500 w-36"
+                class="px-2 py-1 text-[11px] border rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500 w-full sm:w-36"
               />
             </div>
             <select v-model="form.unidade" required class="w-full px-3 py-2 border rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none">
@@ -194,7 +194,7 @@
             <input v-model="form.descricao_outro" required placeholder="Ex: Procurador, Administrador judicial..." type="text" class="w-full px-3 py-2 border rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none" />
           </div>
 
-          <div class="grid grid-cols-2 gap-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label class="block font-medium text-slate-700 mb-1">Data Início *</label>
               <input v-model="form.data_inicio" required type="date" class="w-full px-3 py-2 border rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none" />

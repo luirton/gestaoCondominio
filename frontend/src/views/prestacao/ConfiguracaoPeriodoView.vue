@@ -38,7 +38,8 @@
         <p>Nenhum período cadastrado até o momento.</p>
       </div>
 
-      <table v-else class="w-full text-left border-collapse text-sm">
+      <div v-else class="overflow-x-auto">
+        <table class="w-full text-left border-collapse text-sm">
         <thead>
           <tr class="bg-slate-50 border-b border-slate-200 text-xs font-semibold uppercase tracking-wider text-slate-500">
             <th class="py-3 px-4">Referência</th>
@@ -87,7 +88,7 @@
                 {{ p.status }}
               </span>
             </td>
-            <td class="py-3.5 px-4 text-right space-x-1">
+            <td class="py-3.5 px-4 text-right whitespace-nowrap space-x-1">
               <button
                 v-if="p.status === 'ABERTO' && (p.qtd_cotas_unidades === 0 || (p.qtd_cotas_total === 0 && !p.qtd_cotas_isentas))"
                 @click="gerarCotas(p)"
@@ -129,13 +130,14 @@
             </td>
           </tr>
         </tbody>
-      </table>
+        </table>
+      </div>
     </div>
 
     <!-- Modal de Criação / Edição de Período (Aba PROPRIEDADES) -->
     <div v-if="showModal" class="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
       <div class="bg-white rounded-2xl max-w-4xl w-full shadow-2xl border border-slate-200 overflow-hidden transform transition-all my-8">
-        <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
+        <div class="px-4 sm:px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
           <h3 class="font-bold text-base flex items-center gap-2">
             <svg class="w-5 h-5 text-blue-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
@@ -150,7 +152,7 @@
           </button>
         </div>
 
-        <form @submit.prevent="savePeriodo" class="p-6 space-y-6 max-h-[82vh] overflow-y-auto">
+        <form @submit.prevent="savePeriodo" class="p-4 sm:p-6 space-y-6 max-h-[82vh] overflow-y-auto">
           <!-- Campo Condomínio Vinculado -->
           <div class="p-3 bg-slate-50 rounded-xl border border-slate-200">
             <label class="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
@@ -334,7 +336,7 @@
                   Saldos anteriores são carregados automaticamente da prestação anterior ao mês de referência.
                 </p>
               </div>
-              <div class="flex items-center gap-2">
+              <div class="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   @click="carregarSaldosPeriodoAnterior(true)"
@@ -366,7 +368,8 @@
             </div>
 
             <div class="border border-slate-200 rounded-xl overflow-hidden shadow-sm">
-              <table class="w-full text-xs text-left border-collapse">
+              <div class="overflow-x-auto">
+                <table class="w-full text-xs text-left border-collapse">
                 <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold uppercase tracking-wider">
                   <tr>
                     <th class="p-3">Conta / Instituição</th>
@@ -428,13 +431,14 @@
                     </td>
                   </tr>
                 </tfoot>
-              </table>
+                </table>
+              </div>
             </div>
           </div>
 
           <!-- Bloco 4: Responsável Síndico (Campos Bloqueados para Edição Manual) -->
           <div>
-            <div class="flex items-center justify-between mb-3 border-b pb-1">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3 border-b pb-1">
               <div>
                 <h4 class="text-xs font-bold uppercase tracking-wider text-blue-600">
                   4. Assinatura do Síndico
@@ -517,7 +521,7 @@
 
     <!-- Mini-Modal para Cadastro de Nova Conta Bancária -->
     <div v-if="showModalConta" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-      <div class="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200">
+      <div class="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 space-y-4 shadow-2xl border border-slate-200">
         <div class="flex items-center justify-between border-b pb-3">
           <h3 class="font-bold text-sm text-slate-800">
             Cadastrar Conta Bancária do Condomínio
@@ -559,7 +563,7 @@
             />
           </div>
 
-          <div class="grid grid-cols-2 gap-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label class="block font-medium text-slate-700 mb-1">Agência</label>
               <input

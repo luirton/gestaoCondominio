@@ -1,5 +1,5 @@
 <template>
-  <div class="min-h-screen bg-slate-900 flex flex-col justify-center py-12 sm:px-6 lg:px-8 relative overflow-hidden">
+  <div class="min-h-screen supports-[min-height:100dvh]:min-h-[100dvh] bg-slate-900 flex flex-col justify-center py-6 sm:py-12 sm:px-6 lg:px-8 relative overflow-hidden">
     <!-- Decorative background elements -->
     <div class="absolute -top-40 -right-40 w-96 h-96 bg-blue-600/20 rounded-full blur-3xl pointer-events-none"></div>
     <div class="absolute -bottom-40 -left-40 w-96 h-96 bg-indigo-600/20 rounded-full blur-3xl pointer-events-none"></div>
@@ -210,7 +210,7 @@
               <span class="text-[10px] text-slate-400">Enviaremos os dados de confirmação para esta caixa postal.</span>
             </div>
 
-            <div class="grid grid-cols-2 gap-3">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label class="block text-xs font-medium text-slate-200">Senha *</label>
                 <div class="mt-1">

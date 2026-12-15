@@ -14,9 +14,16 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <style>
-    body { font-family: 'Inter', sans-serif; }
+    body { font-family: 'Inter', sans-serif; -webkit-tap-highlight-color: transparent; }
     code, pre, .font-mono { font-family: 'JetBrains Mono', monospace; }
     [v-cloak] { display: none; }
+    .overflow-x-auto { -webkit-overflow-scrolling: touch; }
+    @media (max-width: 767px) {
+      .overflow-x-auto > table { min-width: 540px; }
+      input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="date"], select, textarea {
+        font-size: 16px;
+      }
+    }
   </style>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen">
@@ -24,7 +31,7 @@
     
     <!-- TELA DE LOGIN MASTER SE NÃO ESTIVER AUTENTICADO -->
     <div v-if="!token" class="flex-1 flex items-center justify-center p-4">
-      <div class="w-full max-w-md bg-slate-900 border border-slate-800 rounded-3xl p-8 shadow-2xl relative overflow-hidden">
+      <div class="w-full max-w-md bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl relative overflow-hidden">
         <div class="absolute -top-24 -right-24 w-48 h-48 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none"></div>
         <div class="flex items-center space-x-3 mb-6">
           <div class="w-12 h-12 rounded-2xl bg-emerald-600 flex items-center justify-center font-black text-xl text-white shadow-lg shadow-emerald-500/30">
@@ -65,45 +72,47 @@
     <!-- CONSOLE ADMINISTRATIVO GLOBAL QUANDO AUTENTICADO -->
     <div v-else class="flex-1 flex flex-col min-h-screen">
       <!-- HEADER GLOBAL -->
-      <header class="bg-slate-900 border-b border-slate-800 px-6 py-4 flex flex-wrap items-center justify-between gap-4 sticky top-0 z-40 backdrop-blur-md bg-slate-900/90">
+      <header class="bg-slate-900 border-b border-slate-800 px-4 sm:px-6 py-3.5 sm:py-4 flex flex-wrap items-center justify-between gap-3 sm:gap-4 sticky top-0 z-40 backdrop-blur-md bg-slate-900/90">
         <div class="flex items-center space-x-3">
-          <div class="w-9 h-9 rounded-xl bg-emerald-600 flex items-center justify-center font-bold text-white shadow-lg shadow-emerald-500/20">
+          <div class="w-9 h-9 rounded-xl bg-emerald-600 flex items-center justify-center font-bold text-white shadow-lg shadow-emerald-500/20 shrink-0">
             ⚡
           </div>
           <div>
-            <div class="flex items-center space-x-2">
+            <div class="flex flex-wrap items-center gap-2">
               <span class="font-extrabold text-base tracking-tight text-white">Super Painel Global</span>
               <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 uppercase tracking-wider">
                 Sem Restrição de Escopo
               </span>
             </div>
-            <p class="text-xs text-slate-400">Visão irrestrita de todos os condomínios, pessoas, unidades e segurança</p>
+            <p class="text-xs text-slate-400 hidden sm:block">Visão irrestrita de todos os condomínios, pessoas, unidades e segurança</p>
           </div>
         </div>
 
-        <div class="flex items-center space-x-4">
+        <div class="flex flex-wrap items-center justify-between sm:justify-end gap-3 w-full lg:w-auto">
           <!-- Filtro Opcional de Condomínio -->
-          <div class="flex items-center space-x-2 bg-slate-950 px-3 py-1.5 rounded-xl border border-slate-800">
-            <span class="text-xs text-slate-400">🏢 Filtrar por:</span>
-            <select v-model="filterCondominioId" @change="onFilterChange" class="bg-transparent text-xs text-slate-200 font-semibold focus:outline-none">
+          <div class="flex items-center space-x-2 bg-slate-950 px-3 py-1.5 rounded-xl border border-slate-800 flex-1 sm:flex-initial min-w-0">
+            <span class="text-xs text-slate-400 shrink-0">🏢 Filtrar:</span>
+            <select v-model="filterCondominioId" @change="onFilterChange" class="bg-transparent text-xs text-slate-200 font-semibold focus:outline-none w-full sm:w-auto truncate">
               <option value="" class="bg-slate-900">TODOS OS CONDOMÍNIOS (Global)</option>
               <option v-for="c in condominiosList" :key="c.id" :value="c.id" class="bg-slate-900">{{ c.nome }} (ID: {{ c.id }})</option>
             </select>
           </div>
 
-          <div class="text-right text-xs">
-            <span class="font-semibold text-white">{{ user?.username }}</span>
-            <span class="text-emerald-400 block font-mono text-[11px]">{{ user?.is_superuser ? 'ROOT / SUPERUSER' : 'USUÁRIO' }}</span>
-          </div>
+          <div class="flex items-center gap-3 ml-auto sm:ml-0">
+            <div class="text-right text-xs">
+              <span class="font-semibold text-white">{{ user?.username }}</span>
+              <span class="text-emerald-400 block font-mono text-[11px]">{{ user?.is_superuser ? 'ROOT / SUPERUSER' : 'USUÁRIO' }}</span>
+            </div>
 
-          <button @click="logout" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-rose-950 text-slate-300 hover:text-rose-300 border border-slate-700 text-xs font-semibold transition">
-            Sair
-          </button>
+            <button @click="logout" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-rose-950 text-slate-300 hover:text-rose-300 border border-slate-700 text-xs font-semibold transition">
+              Sair
+            </button>
+          </div>
         </div>
       </header>
 
       <!-- BARRA DE NAVEGAÇÃO DE MÓDULOS -->
-      <nav class="bg-slate-900/60 border-b border-slate-800/80 px-6 py-2.5 flex items-center space-x-2 overflow-x-auto text-xs">
+      <nav class="bg-slate-900/60 border-b border-slate-800/80 px-4 sm:px-6 py-2.5 flex items-center space-x-2 overflow-x-auto text-xs">
         <button 
           v-for="tab in tabs" 
           :key="tab.id"
@@ -120,7 +129,7 @@
       </nav>
 
       <!-- ÁREA DE CONTEÚDO PRINCIPAL -->
-      <main class="flex-1 p-6 max-w-7xl w-full mx-auto space-y-6">
+      <main class="flex-1 p-3.5 sm:p-6 max-w-7xl w-full mx-auto space-y-5 sm:space-y-6">
         
         <!-- Feedback Alertas -->
         <div v-if="globalMsg" :class="globalMsgType === 'error' ? 'bg-rose-950/80 border-rose-800 text-rose-300' : 'bg-emerald-950/80 border-emerald-800 text-emerald-300'" class="p-4 rounded-2xl border text-xs flex items-center justify-between shadow-lg">
@@ -146,7 +155,7 @@
             </button>
           </div>
 
-          <div class="flex items-center space-x-3">
+          <div class="flex items-center justify-between sm:justify-end space-x-3 w-full sm:w-auto">
             <span class="text-xs text-slate-400 font-mono">Total no módulo: {{ items.length }}</span>
             <button 
               @click="openModal()" 
@@ -206,7 +215,7 @@
                       <span :class="col.fontBold ? 'font-bold text-white' : ''">{{ item[col.key] ?? '—' }}</span>
                     </template>
                   </td>
-                  <td class="p-3.5 text-right space-x-2">
+                  <td class="p-3.5 text-right whitespace-nowrap space-x-2">
                     <button @click="openModal(item)" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-medium transition">
                       Editar
                     </button>
@@ -224,7 +233,7 @@
       <!-- MODAL DE CADASTRO/EDIÇÃO GENÉRICO DINÂMICO -->
       <div v-if="showModal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
         <div class="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
-          <div class="p-5 border-b border-slate-800 flex items-center justify-between bg-slate-950">
+          <div class="p-4 sm:p-5 border-b border-slate-800 flex items-center justify-between bg-slate-950">
             <h3 class="font-bold text-sm text-white">
               {{ isEditing ? 'Editar ' + currentTabName : 'Novo ' + currentTabName }} (Acesso Irrestrito)
             </h3>
@@ -236,7 +245,7 @@
             ⚠️ {{ modalError }}
           </div>
 
-          <form @submit.prevent="saveForm" class="p-5 space-y-4 text-xs overflow-y-auto flex-1">
+          <form @submit.prevent="saveForm" class="p-4 sm:p-5 space-y-4 text-xs overflow-y-auto flex-1">
             
             <!-- CAMPOS DINÂMICOS CONFORME A TAB ATIVA -->
             
@@ -246,7 +255,7 @@
                 <label class="block font-medium text-slate-300 mb-1">Nome do Condomínio *</label>
                 <input v-model="form.nome" required type="text" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white focus:outline-none focus:border-emerald-500" />
               </div>
-              <div class="grid grid-cols-2 gap-3">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label class="block font-medium text-slate-300 mb-1">CNPJ</label>
                   <input v-model="form.cnpj" type="text" placeholder="00.000.000/0000-00" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono" />
@@ -256,8 +265,8 @@
                   <input v-model="form.cep" type="text" placeholder="00000-000" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono" />
                 </div>
               </div>
-              <div class="grid grid-cols-3 gap-3">
-                <div class="col-span-2">
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div class="sm:col-span-2">
                   <label class="block font-medium text-slate-300 mb-1">Endereço *</label>
                   <input v-model="form.endereco" required type="text" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
                 </div>
@@ -266,7 +275,7 @@
                   <input v-model="form.numero" type="text" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
                 </div>
               </div>
-              <div class="grid grid-cols-3 gap-3">
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label class="block font-medium text-slate-300 mb-1">Complemento</label>
                   <input v-model="form.complemento" type="text" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
@@ -294,7 +303,7 @@
                   <option v-for="c in condominiosList" :key="c.id" :value="c.id">{{ c.nome }}</option>
                 </select>
               </div>
-              <div class="grid grid-cols-2 gap-3">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label class="block font-medium text-slate-300 mb-1">Identificador (ex: Apto 101) *</label>
                   <input v-model="form.identificador" required type="text" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white uppercase" />
@@ -304,7 +313,7 @@
                   <input v-model="form.bloco_torre" type="text" placeholder="Torre A" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white uppercase" />
                 </div>
               </div>
-              <div class="grid grid-cols-2 gap-3">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label class="block font-medium text-slate-300 mb-1">Fração Ideal (Rateio Financeiro)</label>
                   <input v-model="form.fracao_ideal" step="0.000001" type="number" placeholder="0.025000" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono" />
@@ -326,7 +335,7 @@
                 <label class="block font-medium text-slate-300 mb-1">Nome Completo *</label>
                 <input v-model="form.nome" required type="text" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
               </div>
-              <div class="grid grid-cols-2 gap-3">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label class="block font-medium text-slate-300 mb-1">CPF</label>
                   <input v-model="form.cpf" type="text" placeholder="000.000.000-00" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono" />
@@ -336,7 +345,7 @@
                   <input v-model="form.telefone" type="text" placeholder="(11) 99999-9999" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono" />
                 </div>
               </div>
-              <div class="grid grid-cols-2 gap-3">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label class="block font-medium text-slate-300 mb-1">E-mail</label>
                   <input v-model="form.email" type="email" placeholder="email@dominio.com" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
@@ -376,7 +385,7 @@
                   </div>
                 </div>
 
-                <div v-if="form.unidade_id" class="grid grid-cols-2 gap-3 pt-2 border-t border-slate-800">
+                <div v-if="form.unidade_id" class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-800">
                   <div>
                     <label class="block font-medium text-slate-300 mb-1">Tipo de Vínculo</label>
                     <select v-model="form.tipo_vinculo" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white">
@@ -387,7 +396,7 @@
                     </select>
                   </div>
 
-                  <div class="flex items-center space-x-2 pt-6">
+                  <div class="flex items-center space-x-2 pt-1 sm:pt-6">
                     <input id="pessoaResp" v-model="form.responsavel" type="checkbox" class="rounded border-slate-700 text-emerald-600 focus:ring-emerald-500" />
                     <label for="pessoaResp" class="text-amber-300 font-bold">Responsável Financeiro/Legal</label>
                   </div>
@@ -427,7 +436,7 @@
                   <option value="OUTRO">Outro</option>
                 </select>
               </div>
-              <div class="grid grid-cols-2 gap-3">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label class="block font-medium text-slate-300 mb-1">Data Início *</label>
                   <input v-model="form.data_inicio" required type="date" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
@@ -472,7 +481,7 @@
                 <label class="block font-medium text-slate-300 mb-1">Endereço Residencial Próprio *</label>
                 <textarea v-model="form.endereco_proprio" required rows="2" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white"></textarea>
               </div>
-              <div class="grid grid-cols-2 gap-3">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label class="block font-medium text-slate-300 mb-1">Data Admissão *</label>
                   <input v-model="form.data_admissao" required type="date" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
@@ -512,7 +521,7 @@
                   <option value="OUTRO">Outro</option>
                 </select>
               </div>
-              <div class="grid grid-cols-2 gap-3">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label class="block font-medium text-slate-300 mb-1">Início do Mandato *</label>
                   <input v-model="form.data_inicio" required type="date" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
@@ -534,7 +543,7 @@
 
             <!-- 7. USUÁRIOS E SEGURANÇA -->
             <template v-else-if="activeTab === 'usuarios'">
-              <div class="grid grid-cols-2 gap-3">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label class="block font-medium text-slate-300 mb-1">Login (Username) *</label>
                   <input v-model="form.username" required type="text" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
@@ -629,8 +638,8 @@
                 </div>
               </div>
 
-              <div class="grid grid-cols-4 gap-3">
-                <div class="col-span-2">
+              <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <div class="sm:col-span-2">
                   <label class="block font-medium text-slate-300 mb-1">Servidor SMTP (Host) *</label>
                   <input v-model="form.host" required type="text" placeholder="smtp.gmail.com" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono focus:outline-none focus:border-emerald-500" />
                 </div>
@@ -646,7 +655,7 @@
 
               <div>
                 <label class="block font-medium text-slate-300 mb-1">Protocolo de Segurança</label>
-                <div class="grid grid-cols-3 gap-2">
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <button
                     type="button"
                     @click="setSmtpSecurity('TLS')"
@@ -674,7 +683,7 @@
                 </div>
               </div>
 
-              <div class="grid grid-cols-2 gap-3">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label class="block font-medium text-slate-300 mb-1">Usuário / Login SMTP *</label>
                   <input v-model="form.usuario_smtp" required type="text" placeholder="condominio@gmail.com" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
@@ -693,7 +702,7 @@
                 </div>
               </div>
 
-              <div class="grid grid-cols-2 gap-3">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label class="block font-medium text-slate-300 mb-1">Nome de Exibição (Remetente)</label>
                   <input v-model="form.nome_exibicao_remetente" type="text" placeholder="Administração do Condomínio" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
@@ -719,7 +728,7 @@
                 <div class="flex items-center justify-between">
                   <span class="text-[11px] font-bold text-emerald-400 uppercase tracking-wider">✉️ Testar Conexão e Disparo</span>
                 </div>
-                <div class="flex gap-2">
+                <div class="flex flex-col sm:flex-row gap-2">
                   <input
                     v-model="smtpTestEmail"
                     type="email"

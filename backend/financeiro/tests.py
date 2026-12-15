@@ -701,6 +701,96 @@ class BaixaCotasAtrasadasTestCase(TestCase):
         nomes_anexos_dia = [att[0] for att in email_dia.attachments]
         self.assertEqual(nomes_anexos_dia, ["42_MORADOR_EM_DIA.pdf"])
 
+    def test_enviar_prestacao_contas_email_todos_condominos(self):
+        from django.core import mail
+        from rest_framework.test import APIClient
+
+        periodo_out = PeriodoPrestacao.objects.create(
+            condominio=self.condominio,
+            mes_referencia=date(2026, 10, 31),
+            mes_referencia_rotulo="OUTUBRO/2026",
+            data_vencimento=date(2026, 11, 5),
+            mes_prox_vencimento="NOVEMBRO",
+            data_prox_vencimento=date(2026, 12, 5),
+            data_inicio_prestacao=date(2026, 10, 1),
+            data_fim_prestacao=date(2026, 10, 31),
+            valor_cota_padrao=Decimal("380.00"),
+            status=PeriodoPrestacao.StatusPeriodo.PUBLICADO,
+        )
+
+        p1 = Pessoa.objects.create(nome="Ana Proprietária", cpf="222.333.444-55", email="ana@teste.com")
+        VinculoPessoaUnidade.objects.create(
+            pessoa=p1,
+            unidade=self.unidade,
+            tipo=VinculoPessoaUnidade.TipoVinculo.PROPRIETARIO,
+            data_inicio=date(2025, 1, 1),
+            responsavel=True,
+        )
+
+        casa20 = Unidade.objects.create(condominio=self.condominio, identificador="CASA 20")
+        p_morador = Pessoa.objects.create(nome="Carlos Morador", cpf="888.777.666-55", email="carlos@teste.com")
+        VinculoPessoaUnidade.objects.create(
+            pessoa=p_morador,
+            unidade=casa20,
+            tipo=VinculoPessoaUnidade.TipoVinculo.PROPRIETARIO,
+            data_inicio=date(2025, 1, 1),
+            responsavel=True,
+        )
+
+        client = APIClient()
+        client.force_authenticate(user=self.sindico_user)
+
+        # 1. GET preview com assunto e mensagem sugeridos com o mês/ano da prestação
+        resp_preview = client.get(
+            f"/api/financeiro/periodos/{periodo_out.id}/enviar-email-condominos/",
+            HTTP_X_CONDOMINIO_ID=str(self.condominio.id),
+        )
+        self.assertEqual(resp_preview.status_code, 200)
+        self.assertEqual(
+            resp_preview.data["assunto_sugerido"],
+            "PRESTAÇÃO DE CONTAS RESUMIDA - OUTUBRO/2026",
+        )
+        self.assertIn("OUTUBRO 2026", resp_preview.data["mensagem_sugerida"])
+        self.assertEqual(resp_preview.data["nome_arquivo"], "Prestacao_Contas_OUTUBRO_2026.pdf")
+        self.assertGreaterEqual(resp_preview.data["total_destinatarios"], 2)
+
+        # 2. POST disparo real com HTML formatado pelo editor de texto + PDF da prestação anexado
+        mail.outbox.clear()
+        html_formatado = (
+            "<p><strong>Boa noite</strong>, prezados condôminos.</p>"
+            "<p>Segue a prestação de <u>OUTUBRO 2026</u>.</p>"
+            "<script>alert(1)</script>"
+        )
+        resp_post = client.post(
+            f"/api/financeiro/periodos/{periodo_out.id}/enviar-email-condominos/",
+            data={
+                "assunto": resp_preview.data["assunto_sugerido"],
+                "mensagem": "",
+                "mensagem_html": html_formatado,
+            },
+            format="json",
+            HTTP_X_CONDOMINIO_ID=str(self.condominio.id),
+        )
+        self.assertEqual(resp_post.status_code, 200)
+        self.assertTrue(resp_post.data["sucesso"])
+        self.assertGreaterEqual(resp_post.data["enviados"], 2)
+        self.assertEqual(len(mail.outbox), resp_post.data["enviados"])
+
+        destinatarios_enviados = [m.to[0] for m in mail.outbox]
+        self.assertIn("ana@teste.com", destinatarios_enviados)
+        self.assertIn("carlos@teste.com", destinatarios_enviados)
+
+        msg_sample = mail.outbox[0]
+        self.assertEqual(msg_sample.subject, "PRESTAÇÃO DE CONTAS RESUMIDA - OUTUBRO/2026")
+        self.assertIn("OUTUBRO 2026", msg_sample.body)
+        self.assertEqual(len(msg_sample.alternatives), 1)
+        html_alt = msg_sample.alternatives[0][0]
+        self.assertIn("<strong>Boa noite</strong>", html_alt)
+        self.assertIn("<u>OUTUBRO 2026</u>", html_alt)
+        self.assertNotIn("<script>", html_alt)
+        self.assertEqual(len(msg_sample.attachments), 1)
+        self.assertEqual(msg_sample.attachments[0][0], "Prestacao_Contas_OUTUBRO_2026.pdf")
+
 
 
 

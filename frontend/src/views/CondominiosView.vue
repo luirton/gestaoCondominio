@@ -20,8 +20,8 @@
     </div>
 
     <!-- Search Input -->
-    <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-      <div class="w-full max-w-sm">
+    <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+      <div class="w-full sm:max-w-sm">
         <input
           v-model="searchQuery"
           @input="fetchCondominios"
@@ -86,7 +86,7 @@
 
     <!-- Modal Form (z-50 com mensagem de erro DENTRO do popup) -->
     <div v-if="showModal" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
-      <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+      <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         <div class="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
           <h3 class="font-bold text-sm text-slate-800">
             {{ isEditing ? 'Editar Condomínio' : 'Novo Condomínio' }}
@@ -94,7 +94,7 @@
           <button @click="showModal = false" class="text-slate-400 hover:text-slate-600 text-lg font-bold">&times;</button>
         </div>
 
-        <form @submit.prevent="saveCondominio" class="p-5 space-y-4 text-xs">
+        <form @submit.prevent="saveCondominio" class="p-5 space-y-4 text-xs overflow-y-auto">
           <!-- Alerta de Erro DENTRO do Modal -->
           <div v-if="modalErrorMessage" class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start justify-between">
             <div class="flex items-start">
@@ -109,7 +109,7 @@
             <input v-model="form.nome" required type="text" placeholder="Ex: Condomínio Residencial Jardins" class="w-full px-3 py-2 border rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none" />
           </div>
 
-          <div class="grid grid-cols-2 gap-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label class="block font-medium text-slate-700 mb-1">CNPJ</label>
               <input
@@ -134,8 +134,8 @@
             </div>
           </div>
 
-          <div class="grid grid-cols-3 gap-3">
-            <div class="col-span-2">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div class="sm:col-span-2">
               <label class="block font-medium text-slate-700 mb-1">Endereço / Logradouro *</label>
               <input v-model="form.endereco" required type="text" placeholder="Rua, Avenida..." class="w-full px-3 py-2 border rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none" />
             </div>
@@ -145,7 +145,7 @@
             </div>
           </div>
 
-          <div class="grid grid-cols-3 gap-3">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label class="block font-medium text-slate-700 mb-1">Complemento</label>
               <input v-model="form.complemento" type="text" placeholder="Bloco A, etc." class="w-full px-3 py-2 border rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none" />

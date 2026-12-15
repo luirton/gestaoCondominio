@@ -1,7 +1,7 @@
 <template>
   <div class="space-y-6">
     <!-- Header Banner -->
-    <div class="bg-gradient-to-r from-blue-700 via-blue-600 to-indigo-700 rounded-2xl p-6 text-white shadow-xl shadow-blue-900/10 flex flex-col md:flex-row md:items-center justify-between gap-4">
+    <div class="bg-gradient-to-r from-blue-700 via-blue-600 to-indigo-700 rounded-2xl p-4 sm:p-6 text-white shadow-xl shadow-blue-900/10 flex flex-col md:flex-row md:items-center justify-between gap-4">
       <div>
         <div class="flex items-center gap-2 mb-1">
           <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-white/20 text-blue-100 border border-white/20">
@@ -46,15 +46,15 @@
 
     <div v-else class="space-y-6">
       <!-- BLOCO 1: Informações da Última Prestação de Contas -->
-      <div v-if="stats.ultima_prestacao" class="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-5">
+      <div v-if="stats.ultima_prestacao" class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-sm space-y-5">
         <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 pb-4">
           <div class="flex items-center gap-3">
             <div class="w-12 h-12 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center font-black text-lg shadow-sm">
               📊
             </div>
             <div>
-              <div class="flex items-center gap-2">
-                <h3 class="text-lg font-bold text-slate-900">
+              <div class="flex flex-wrap items-center gap-2">
+                <h3 class="text-base sm:text-lg font-bold text-slate-900">
                   Última Prestação de Contas • {{ stats.ultima_prestacao.mes_referencia_rotulo }}
                 </h3>
                 <span
@@ -78,7 +78,7 @@
             </div>
           </div>
 
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
             <router-link
               :to="`/prestacao/relatorio/${stats.ultima_prestacao.id}`"
               class="inline-flex items-center px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-sm transition"

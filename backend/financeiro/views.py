@@ -39,6 +39,9 @@ from .services import (
     gerar_cotas_iniciais,
     exportar_relatorio_pdf,
     exportar_relatorio_excel,
+    extrair_mes_ano_prestacao,
+    obter_destinatarios_condominos_prestacao,
+    enviar_prestacao_email_condominos,
 )
 
 
@@ -228,6 +231,58 @@ class PeriodoPrestacaoViewSet(viewsets.ModelViewSet):
         )
         response["Content-Disposition"] = f'attachment; filename="{nome_arquivo}"'
         return response
+
+    @action(detail=True, methods=["get", "post"], url_path="enviar-email-condominos")
+    def enviar_email_condominos(self, request, pk=None):
+        """
+        GET: Retorna resumo dos condôminos destinatários com e-mail, nome do anexo PDF e modelo padrão.
+        POST: Dispara a prestação de contas resumida em PDF para todos os condôminos do condomínio.
+        """
+        periodo = self.get_object()
+        user_profiles = get_user_profiles(request.user, request=request)
+        if not request.user.is_superuser and "SINDICO" not in user_profiles and "SUBSINDICO" not in user_profiles:
+            raise PermissionDenied("Apenas o Síndico ou Subsíndico pode enviar a prestação de contas para os condôminos.")
+
+        rotulo_barra, rotulo_espaco = extrair_mes_ano_prestacao(periodo)
+        nome_arquivo = f"Prestacao_Contas_{rotulo_barra.replace('/', '_')}.pdf"
+
+        if request.method.lower() == "get":
+            destinatarios, sem_email = obter_destinatarios_condominos_prestacao(periodo.condominio)
+            return Response({
+                "periodo_id": periodo.id,
+                "condominio_nome": periodo.condominio.nome,
+                "mes_ano_barra": rotulo_barra,
+                "mes_ano_espaco": rotulo_espaco,
+                "nome_arquivo": nome_arquivo,
+                "assunto_sugerido": f"PRESTAÇÃO DE CONTAS RESUMIDA - {rotulo_barra}",
+                "mensagem_sugerida": (
+                    "Boa noite , prezados condôminos.\n"
+                    f"Estou encaminhando em anexo a prestação de contas resumida, referente ao mês de  {rotulo_espaco}.\n"
+                    "Atenciosamente, Administração"
+                ),
+                "mensagem_html_sugerida": (
+                    "<p>Boa noite , prezados condôminos.</p>"
+                    f"<p>Estou encaminhando em anexo a prestação de contas resumida, referente ao mês de  <strong>{rotulo_espaco}</strong>.</p>"
+                    "<p>Atenciosamente, Administração</p>"
+                ),
+                "total_destinatarios": len(destinatarios),
+                "total_sem_email": len(sem_email),
+                "destinatarios": destinatarios,
+            })
+
+        assunto = request.data.get("assunto") or ""
+        mensagem = request.data.get("mensagem") or ""
+        mensagem_html = request.data.get("mensagem_html") or ""
+        resultado = enviar_prestacao_email_condominos(
+            periodo,
+            assunto=assunto,
+            mensagem=mensagem,
+            mensagem_html=mensagem_html,
+            usuario=request.user,
+        )
+        if not resultado["sucesso"]:
+            return Response(resultado, status=status.HTTP_400_BAD_REQUEST)
+        return Response(resultado, status=status.HTTP_200_OK)
 
     @action(detail=False, methods=["get"], url_path="sindico-ativo")
     def sindico_ativo(self, request):

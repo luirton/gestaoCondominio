@@ -1,7 +1,7 @@
 <template>
   <div class="space-y-6">
     <!-- Cabeçalho -->
-    <div class="bg-gradient-to-r from-slate-900 to-slate-800 rounded-2xl p-6 text-white shadow-xl shadow-slate-950/20">
+    <div class="bg-gradient-to-r from-slate-900 to-slate-800 rounded-2xl p-4 sm:p-6 text-white shadow-xl shadow-slate-950/20">
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-white/20 text-slate-200 border border-white/20">
@@ -50,7 +50,7 @@
     <div v-else-if="extrato" class="space-y-6">
       <!-- Status Card Principal -->
       <div
-        class="p-6 rounded-2xl border shadow-sm flex flex-col md:flex-row items-center justify-between gap-6"
+        class="p-4 sm:p-6 rounded-2xl border shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-5"
         :class="extrato.esta_em_dia ? 'bg-emerald-50/70 border-emerald-200' : 'bg-rose-50/70 border-rose-200'"
       >
         <div class="flex items-start gap-4">
@@ -67,7 +67,7 @@
           </div>
 
           <div>
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
               <h2 class="text-lg font-bold" :class="extrato.esta_em_dia ? 'text-emerald-950' : 'text-rose-950'">
                 {{ extrato.unidade.identificador }} - {{ extrato.esta_em_dia ? 'Situação Regular (Adimplente)' : 'Débitos Pendentes em Atraso' }}
               </h2>

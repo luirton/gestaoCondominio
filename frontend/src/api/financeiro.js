@@ -70,6 +70,12 @@ export const financeiroApi = {
       responseType: "blob",
     })
   },
+  getPreviewEnvioPrestacao(periodoId) {
+    return apiClient.get(`/financeiro/periodos/${periodoId}/enviar-email-condominos/`)
+  },
+  enviarPrestacaoCondominos(periodoId, data) {
+    return apiClient.post(`/financeiro/periodos/${periodoId}/enviar-email-condominos/`, data)
+  },
 
   // Cotas
   getCotas(params = {}) {

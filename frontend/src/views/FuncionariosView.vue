@@ -23,8 +23,8 @@
     </div>
 
     <!-- Search & Filter -->
-    <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-      <div class="w-full max-w-sm">
+    <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+      <div class="w-full sm:max-w-sm">
         <input
           v-model="searchQuery"
           @input="fetchFuncionarios"
@@ -100,7 +100,7 @@
 
     <!-- Modal Form (z-50 com mensagem de erro DENTRO do popup) -->
     <div v-if="showModal" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
-      <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+      <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md max-h-[90vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         <div class="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
           <h3 class="font-bold text-sm text-slate-800">
             {{ isEditing ? 'Editar Funcionário' : 'Novo Funcionário' }}
@@ -108,7 +108,7 @@
           <button @click="showModal = false" class="text-slate-400 hover:text-slate-600 text-lg font-bold">&times;</button>
         </div>
 
-        <form @submit.prevent="saveFuncionario" class="p-5 space-y-4 text-xs">
+        <form @submit.prevent="saveFuncionario" class="p-5 space-y-4 text-xs overflow-y-auto">
           <!-- Alerta de Erro DENTRO do Modal -->
           <div v-if="modalErrorMessage" class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start justify-between">
             <div class="flex items-start">
@@ -155,7 +155,7 @@
             <textarea v-model="form.endereco_proprio" required rows="2" placeholder="Rua, número, bairro, cidade do funcionário..." class="w-full px-3 py-2 border rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none"></textarea>
           </div>
 
-          <div class="grid grid-cols-2 gap-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label class="block font-medium text-slate-700 mb-1">Data de Admissão *</label>
               <input v-model="form.data_admissao" required type="date" class="w-full px-3 py-2 border rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none" />
