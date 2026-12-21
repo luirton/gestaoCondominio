@@ -33,6 +33,13 @@
             <p class="text-xs text-emerald-200">Unidades</p>
             <p class="text-3xl font-black">{{ unidades.length }}</p>
           </div>
+          <router-link
+            to="/reservas"
+            class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-bold shadow-sm transition"
+          >
+            <span>📅</span>
+            <span>Reservar Deck</span>
+          </router-link>
         </div>
       </div>
     </div>

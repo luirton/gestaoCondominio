@@ -932,3 +932,86 @@ class HistoricoNotificacaoCobranca(TimeStampedModel):
     def __str__(self):
         return f"Notificação {self.unidade.identificador} em {self.created_at.strftime('%d/%m/%Y %H:%M')}"
 
+
+class BoletoTemporarioPublico(TimeStampedModel):
+    """
+    Armazena temporariamente o PDF de um boleto condominial vinculado a um token único e assinado,
+    permitindo download público sem login (ex: link enviado via WhatsApp pelo síndico) com validade expirável.
+    """
+    token = models.CharField(
+        max_length=64,
+        unique=True,
+        db_index=True,
+        verbose_name="Token Público Único",
+    )
+    condominio = models.ForeignKey(
+        "core.Condominio",
+        on_delete=models.CASCADE,
+        related_name="boletos_temporarios_publicos",
+        verbose_name="Condomínio",
+    )
+    unidade = models.ForeignKey(
+        "core.Unidade",
+        on_delete=models.CASCADE,
+        related_name="boletos_temporarios_publicos",
+        verbose_name="Unidade",
+    )
+    periodo = models.ForeignKey(
+        PeriodoPrestacao,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="boletos_temporarios_publicos",
+        verbose_name="Período de Referência",
+    )
+    mes_referencia = models.CharField(
+        max_length=60,
+        blank=True,
+        verbose_name="Mês de Referência",
+    )
+    data_vencimento = models.CharField(
+        max_length=30,
+        blank=True,
+        verbose_name="Data de Vencimento",
+    )
+    nome_arquivo_original = models.CharField(
+        max_length=255,
+        verbose_name="Nome Original do Arquivo PDF",
+    )
+    arquivo_pdf = models.FileField(
+        upload_to="boletos_publicos_temp/%Y/%m/",
+        null=True,
+        blank=True,
+        verbose_name="Arquivo PDF do Boleto (Disco Local)",
+    )
+    conteudo_pdf = models.BinaryField(
+        null=True,
+        blank=True,
+        verbose_name="Conteúdo PDF (Serverless / Turso)",
+    )
+    expira_em = models.DateTimeField(
+        db_index=True,
+        verbose_name="Expira em",
+    )
+    criado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="boletos_publicos_criados",
+        verbose_name="Criado por",
+    )
+    acessos = models.PositiveIntegerField(
+        default=0,
+        verbose_name="Quantidade de Downloads",
+    )
+
+    class Meta:
+        verbose_name = "Boleto Temporário Público (WhatsApp)"
+        verbose_name_plural = "Boletos Temporários Públicos (WhatsApp)"
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"Boleto {self.unidade.identificador} ({self.mes_referencia}) - Expira {self.expira_em.strftime('%d/%m/%Y')}"
+
+

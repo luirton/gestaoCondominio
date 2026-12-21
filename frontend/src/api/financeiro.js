@@ -177,6 +177,10 @@ export const financeiroApi = {
     const headers = formData instanceof FormData ? { "Content-Type": "multipart/form-data" } : {}
     return apiClient.post("/financeiro/boletos/enviar-lote/", formData, { headers })
   },
+  prepararLinksWhatsAppBoletos(formData) {
+    const headers = formData instanceof FormData ? { "Content-Type": "multipart/form-data" } : {}
+    return apiClient.post("/financeiro/boletos/preparar-links-whatsapp/", formData, { headers })
+  },
   getParametrosCobranca() {
     return apiClient.get("/financeiro/parametros-cobranca/atual/")
   },

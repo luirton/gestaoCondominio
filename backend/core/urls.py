@@ -4,6 +4,8 @@ from rest_framework.routers import DefaultRouter
 from .views import (
     CurrentUserView,
     RegisterCondominoView,
+    PasswordResetRequestView,
+    PasswordResetConfirmView,
     DashboardStatsView,
     CondominioViewSet,
     UnidadeViewSet,
@@ -15,6 +17,9 @@ from .views import (
     UsuarioViewSet,
     UsuarioCondominioViewSet,
     ConfiguracaoSMTPViewSet,
+    EspacoComumViewSet,
+    ReservaEspacoViewSet,
+    BloqueioEspacoViewSet,
 )
 
 router = DefaultRouter()
@@ -28,10 +33,15 @@ router.register(r"perfis", PerfilViewSet, basename="perfil")
 router.register(r"usuarios", UsuarioViewSet, basename="usuario")
 router.register(r"usuarios-condominios", UsuarioCondominioViewSet, basename="usuario-condominio")
 router.register(r"configuracoes-smtp", ConfiguracaoSMTPViewSet, basename="configuracao-smtp")
+router.register(r"espacos-comuns", EspacoComumViewSet, basename="espaco-comum")
+router.register(r"reservas-espacos", ReservaEspacoViewSet, basename="reserva-espaco")
+router.register(r"bloqueios-espacos", BloqueioEspacoViewSet, basename="bloqueio-espaco")
 
 urlpatterns = [
     path("auth/me/", CurrentUserView.as_view(), name="auth-me"),
     path("auth/register-condomino/", RegisterCondominoView.as_view(), name="auth-register-condomino"),
+    path("auth/password-reset/", PasswordResetRequestView.as_view(), name="auth-password-reset"),
+    path("auth/password-reset-confirm/", PasswordResetConfirmView.as_view(), name="auth-password-reset-confirm"),
     path("dashboard/stats/", DashboardStatsView.as_view(), name="dashboard-stats"),
     path("", include(router.urls)),
 ]

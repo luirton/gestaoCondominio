@@ -111,6 +111,19 @@
               ⚠️ <b>{{ arquivosNaoReconhecidos.length }}</b> PDF(s) na pasta sem unidade correspondente:
               <span class="font-mono">{{ arquivosNaoReconhecidos.slice(0, 4).join(", ") }}{{ arquivosNaoReconhecidos.length > 4 ? '...' : '' }}</span>
             </div>
+
+            <div v-if="sincronizandoLinksWhatsApp" class="text-[11px] text-blue-800 bg-blue-50 border border-blue-200 rounded-lg px-2.5 py-1.5 mt-2 inline-flex items-center gap-1.5">
+              <svg class="w-3.5 h-3.5 animate-spin text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+              </svg>
+              <span>Gerando links seguros temporários (15 dias) para disparo via WhatsApp...</span>
+            </div>
+            <div v-else-if="totalLinksWhatsAppGerados > 0" class="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5 mt-2">
+              ✅ <b>{{ totalLinksWhatsAppGerados }}</b> link(s) seguro(s) de boleto pronto(s) p/ WhatsApp (válidos por 15 dias sem login).
+            </div>
+            <div v-else-if="erroLinksWhatsApp" class="text-[11px] text-rose-800 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5 mt-2">
+              ⚠️ {{ erroLinksWhatsApp }}
+            </div>
           </div>
 
           <div class="flex flex-col gap-2 shrink-0">
@@ -225,9 +238,11 @@
         >
           <option value="TODOS">Todos os Proprietários</option>
           <option value="PRONTOS">Prontos para Envio (Com Boleto + E-mail)</option>
+          <option value="PRONTOS_WHATSAPP">Prontos para WhatsApp (Com Boleto + Telefone)</option>
           <option value="COM_INADIMPLENCIA">Com Inadimplência em Aberto</option>
           <option value="SEM_BOLETO">Sem Boleto na Pasta</option>
           <option value="SEM_EMAIL">Sem E-mail Cadastrado</option>
+          <option value="SEM_TELEFONE">Sem Telefone / WhatsApp</option>
         </select>
       </div>
 
@@ -263,7 +278,7 @@
                 />
               </th>
               <th class="p-3.5">Unidade(s)</th>
-              <th class="p-3.5">Proprietário / E-mail</th>
+              <th class="p-3.5">Proprietário / Contato</th>
               <th class="p-3.5">Boleto(s) Vinculado(s)</th>
               <th class="p-3.5">Inadimplência Anexa</th>
               <th class="p-3.5 text-center">Status</th>
@@ -301,16 +316,22 @@
                 </div>
               </td>
 
-              <!-- Proprietário & E-mail -->
+              <!-- Proprietário & E-mail / Telefone -->
               <td class="p-3.5">
                 <div class="font-semibold text-slate-800" :class="{ 'italic text-slate-400': grupo.sem_vinculo }">
                   {{ grupo.responsavel.nome }}
                 </div>
                 <div v-if="obterEmailsGrupo(grupo)" class="text-[11px] text-slate-500 mt-0.5">
-                  {{ obterEmailsGrupo(grupo) }}
+                  ✉️ {{ obterEmailsGrupo(grupo) }}
                 </div>
                 <div v-else class="text-[11px] text-amber-600 font-semibold mt-0.5">
                   Sem e-mail cadastrado
+                </div>
+                <div v-if="obterTelefoneGrupo(grupo)" class="text-[11px] text-emerald-700 font-medium mt-0.5">
+                  📱 {{ formatarTelefoneExibicao(obterTelefoneGrupo(grupo)) }}
+                </div>
+                <div v-else class="text-[10px] text-slate-400 mt-0.5">
+                  Sem telefone p/ WhatsApp
                 </div>
               </td>
 
@@ -352,37 +373,66 @@
 
               <!-- Status do Disparo na Sessão -->
               <td class="p-3.5 text-center">
-                <span
-                  v-if="statusEnvioPorGrupo[grupo.grupo_id]?.status === 'ENVIADO'"
-                  class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]"
-                >
-                  ✓ Enviado
-                </span>
-                <span
-                  v-else-if="statusEnvioPorGrupo[grupo.grupo_id]?.status === 'FALHA'"
-                  :title="statusEnvioPorGrupo[grupo.grupo_id]?.erro"
-                  class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 font-bold text-[10px] cursor-help"
-                >
-                  Falha
-                </span>
-                <span v-else class="text-[11px] text-slate-400">
-                  Pendente
-                </span>
+                <div class="flex flex-col items-center gap-1">
+                  <span
+                    v-if="statusEnvioPorGrupo[grupo.grupo_id]?.status === 'ENVIADO'"
+                    class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]"
+                  >
+                    ✓ E-mail Enviado
+                  </span>
+                  <span
+                    v-else-if="statusEnvioPorGrupo[grupo.grupo_id]?.status === 'FALHA'"
+                    :title="statusEnvioPorGrupo[grupo.grupo_id]?.erro"
+                    class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 font-bold text-[10px] cursor-help"
+                  >
+                    Falha E-mail
+                  </span>
+                  <span
+                    v-if="whatsappAbertoPorGrupo[grupo.grupo_id]"
+                    class="px-2 py-0.5 rounded-full bg-green-100 text-green-800 border border-green-200 font-bold text-[10px]"
+                  >
+                    ✓ WhatsApp Aberto
+                  </span>
+                  <span
+                    v-if="!statusEnvioPorGrupo[grupo.grupo_id]?.status && !whatsappAbertoPorGrupo[grupo.grupo_id]"
+                    class="text-[11px] text-slate-400"
+                  >
+                    Pendente
+                  </span>
+                </div>
               </td>
 
-              <!-- Botão Enviar Separado / Individual -->
+              <!-- Botões de Disparo (WhatsApp Direto 1-Clique + E-mail Individual) -->
               <td class="p-3.5 text-center">
-                <button
-                  type="button"
-                  @click="abrirModalIndividual(grupo)"
-                  class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-blue-600 text-slate-700 hover:text-white font-semibold text-[11px] transition inline-flex items-center gap-1.5"
-                  title="Revisar, editar mensagem ou anexar boleto e enviar para este proprietário"
-                >
-                  <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-                  </svg>
-                  Enviar
-                </button>
+                <div class="flex flex-wrap items-center justify-center gap-1.5">
+                  <button
+                    type="button"
+                    @click="enviarWhatsAppGrupo(grupo)"
+                    :disabled="!grupoPodeEnviarWhatsApp(grupo) || gerandoLinkGrupoId === grupo.grupo_id"
+                    class="px-2.5 py-1.5 rounded-lg bg-green-600 hover:bg-green-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-semibold text-[11px] transition inline-flex items-center gap-1.5 shadow-sm"
+                    :title="obterTooltipWhatsAppGrupo(grupo)"
+                  >
+                    <svg v-if="gerandoLinkGrupoId === grupo.grupo_id" class="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                    </svg>
+                    <svg v-else class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24">
+                      <path d="M12.031 6.172c-3.181 0-5.767 2.586-5.768 5.766-.001 1.298.38 2.27 1.019 3.287l-.582 2.128 2.182-.573c.978.58 1.911.928 3.145.929 3.178 0 5.767-2.587 5.768-5.766.001-3.187-2.575-5.77-5.764-5.771zm3.392 8.244c-.144.405-.837.774-1.17.824-.299.045-.677.063-1.092-.069-.252-.08-.575-.187-.988-.365-1.739-.751-2.874-2.502-2.961-2.617-.087-.116-.708-.94-.708-1.793s.448-1.273.607-1.446c.159-.173.346-.217.462-.217l.332.006c.106.005.249-.04.39.298.144.347.491 1.2.534 1.287.043.087.072.188.014.304-.058.116-.087.188-.173.289l-.26.304c-.087.086-.177.18-.076.354.101.174.449.741.964 1.201.662.591 1.221.774 1.394.86s.274.072.376-.043c.101-.116.433-.506.549-.68.116-.173.231-.145.39-.087s1.011.477 1.184.564.289.13.332.202c.045.072.045.419-.1.824zm-3.423-14.416c-6.627 0-12 5.373-12 12 0 2.125.554 4.189 1.604 6.007l-1.704 6.223 6.371-1.671c1.76.961 3.743 1.469 5.729 1.469 6.627 0 12-5.373 12-12s-5.373-11.999-12-11.999z"/>
+                    </svg>
+                    Enviar WhatsApp
+                  </button>
+
+                  <button
+                    type="button"
+                    @click="abrirModalIndividual(grupo)"
+                    class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-blue-600 text-slate-700 hover:text-white font-semibold text-[11px] transition inline-flex items-center gap-1.5"
+                    title="Revisar, editar mensagem ou anexar boleto e enviar por E-mail para este proprietário"
+                  >
+                    <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+                    </svg>
+                    E-mail
+                  </button>
+                </div>
               </td>
             </tr>
           </tbody>
@@ -670,6 +720,12 @@
 <script setup>
 import { ref, computed, onMounted } from "vue"
 import { financeiroApi } from "@/api/financeiro"
+import {
+  normalizarTelefoneWhatsApp,
+  formatarTelefoneExibicao,
+  primeiroNome,
+  montarUrlWaMe,
+} from "@/utils/whatsapp"
 
 const carregando = ref(false)
 const condominioInfo = ref({ id: null, nome: "" })
@@ -695,6 +751,14 @@ const filtroTexto = ref("")
 const filtroStatus = ref("TODOS")
 const gruposSelecionadosIds = ref([])
 const statusEnvioPorGrupo = ref({})
+
+// Links Públicos Seguros p/ WhatsApp (token único temporário por 15 dias)
+const linksBoletosPorUnidadeId = ref({})
+const linksAvisosPorUnidadeId = ref({})
+const sincronizandoLinksWhatsApp = ref(false)
+const erroLinksWhatsApp = ref("")
+const gerandoLinkGrupoId = ref(null)
+const whatsappAbertoPorGrupo = ref({})
 
 // Templates Padrão vindos do backend
 const templatesLote = ref({
@@ -782,9 +846,74 @@ const limparPastaBoletos = () => {
   boletosPorNumeroMap.value = {}
   arquivosNaoReconhecidos.value = []
   nomePastaSelecionada.value = ""
+  linksBoletosPorUnidadeId.value = {}
+  erroLinksWhatsApp.value = ""
 }
 
-const processarArquivosSelecionados = (event) => {
+const sincronizarLinksWhatsAppDaPasta = async () => {
+  const paresUnidadeArquivo = []
+  destinatarios.value.forEach((g) => {
+    ;(g.unidades || []).forEach((u) => {
+      const arqs = boletosPorNumeroMap.value[u.numero_unidade] || []
+      arqs.forEach((file) => {
+        paresUnidadeArquivo.push({ unidadeId: u.id, file })
+      })
+    })
+  })
+
+  if (paresUnidadeArquivo.length === 0) return
+
+  sincronizandoLinksWhatsApp.value = true
+  erroLinksWhatsApp.value = ""
+
+  try {
+    const TAMANHO_CHUNK = 12
+    const novosBoletosLinks = { ...linksBoletosPorUnidadeId.value }
+    const novosAvisosLinks = { ...linksAvisosPorUnidadeId.value }
+
+    for (let i = 0; i < paresUnidadeArquivo.length; i += TAMANHO_CHUNK) {
+      const fatia = paresUnidadeArquivo.slice(i, i + TAMANHO_CHUNK)
+      const fd = new FormData()
+      fd.append(
+        "payload",
+        JSON.stringify({
+          periodo_id: periodoSelecionadoId.value,
+          mes_referencia: mesReferencia.value,
+          data_vencimento: dataVencimentoTexto.value,
+          dias_validade: 15,
+          unidades_inadimplentes_ids: fatia.map((x) => x.unidadeId),
+        })
+      )
+      fatia.forEach(({ unidadeId, file }) => {
+        fd.append(`boleto_unidade_${unidadeId}`, file, file.name)
+      })
+
+      const res = await financeiroApi.prepararLinksWhatsAppBoletos(fd)
+      Object.entries(res.data?.boletos_por_unidade || {}).forEach(([uid, arr]) => {
+        novosBoletosLinks[uid] = arr
+      })
+      Object.entries(res.data?.avisos_por_unidade || {}).forEach(([uid, obj]) => {
+        novosAvisosLinks[uid] = obj
+      })
+    }
+
+    linksBoletosPorUnidadeId.value = novosBoletosLinks
+    linksAvisosPorUnidadeId.value = novosAvisosLinks
+  } catch (err) {
+    console.error("Erro ao preparar links públicos p/ WhatsApp:", err)
+    erroLinksWhatsApp.value =
+      err.response?.data?.detail ||
+      "Não foi possível pré-gerar os links temporários de PDF. O link será gerado sob demanda ao clicar em Enviar WhatsApp."
+  } finally {
+    sincronizandoLinksWhatsApp.value = false
+  }
+}
+
+const totalLinksWhatsAppGerados = computed(() => {
+  return Object.values(linksBoletosPorUnidadeId.value).reduce((acc, arr) => acc + (arr?.length || 0), 0)
+})
+
+const processarArquivosSelecionados = async (event) => {
   const files = Array.from(event.target.files || []).filter((f) =>
     f.name.toLowerCase().endsWith(".pdf")
   )
@@ -808,6 +937,8 @@ const processarArquivosSelecionados = (event) => {
 
   boletosPorNumeroMap.value = novoMapa
   arquivosNaoReconhecidos.value = naoReconhecidos
+  linksBoletosPorUnidadeId.value = {}
+  await sincronizarLinksWhatsAppDaPasta()
 }
 
 const obterBoletosDoGrupo = (grupo) => {
@@ -825,6 +956,148 @@ const obterEmailsGrupo = (grupo) => {
   const todos = (grupo.responsavel?.emails_todos || []).filter((e) => e && e.trim())
   if (todos.length > 0) return todos.join(", ")
   return (grupo.responsavel?.email || "").trim()
+}
+
+const obterTelefoneGrupo = (grupo) => {
+  const tel = (grupo.responsavel?.telefone || "").trim()
+  if (tel) return tel
+  const todos = (grupo.responsavel?.telefones_todos || []).filter((t) => t && t.trim())
+  return todos[0] || ""
+}
+
+const grupoPossuiWhatsAppValido = (grupo) => {
+  return !!normalizarTelefoneWhatsApp(obterTelefoneGrupo(grupo))
+}
+
+const grupoPodeEnviarWhatsApp = (grupo) => {
+  if (!grupoPossuiWhatsAppValido(grupo)) return false
+  const temBoleto = obterBoletosDoGrupo(grupo).length > 0
+  const temAviso = anexarInadimplenciaGlobal.value && grupo.possui_inadimplencia
+  return temBoleto || temAviso
+}
+
+const obterTooltipWhatsAppGrupo = (grupo) => {
+  if (!grupoPossuiWhatsAppValido(grupo)) {
+    return "Morador não possui telefone celular/WhatsApp válido cadastrado em Pessoa"
+  }
+  if (!grupoPodeEnviarWhatsApp(grupo)) {
+    return "Selecione a pasta de boletos acima para gerar o link do PDF deste morador"
+  }
+  return `Abrir WhatsApp Web/App para ${grupo.responsavel.nome} (${formatarTelefoneExibicao(obterTelefoneGrupo(grupo))})`
+}
+
+const enviarWhatsAppGrupo = async (grupo) => {
+  if (!grupoPodeEnviarWhatsApp(grupo)) return
+
+  const foneRaw = obterTelefoneGrupo(grupo)
+  const boletosGrupo = obterBoletosDoGrupo(grupo)
+
+  // Verifica se algum boleto vinculado a este grupo ainda não tem URL pública temporária
+  const precisaUploadSobDemanda = boletosGrupo.some(
+    ({ unidadeId }) => !(linksBoletosPorUnidadeId.value[String(unidadeId)]?.length > 0)
+  )
+
+  let winRef = null
+  if (precisaUploadSobDemanda) {
+    // Abre janela síncrona no clique do usuário para evitar bloqueador de pop-ups após await
+    winRef = window.open("about:blank", "_blank")
+    gerandoLinkGrupoId.value = grupo.grupo_id
+    try {
+      const fd = new FormData()
+      fd.append(
+        "payload",
+        JSON.stringify({
+          periodo_id: periodoSelecionadoId.value,
+          mes_referencia: mesReferencia.value,
+          data_vencimento: dataVencimentoTexto.value,
+          dias_validade: 15,
+          unidades_inadimplentes_ids: (grupo.unidades || []).map((u) => u.id),
+        })
+      )
+      boletosGrupo.forEach(({ unidadeId, file }) => {
+        fd.append(`boleto_unidade_${unidadeId}`, file, file.name)
+      })
+      const res = await financeiroApi.prepararLinksWhatsAppBoletos(fd)
+      linksBoletosPorUnidadeId.value = {
+        ...linksBoletosPorUnidadeId.value,
+        ...(res.data?.boletos_por_unidade || {}),
+      }
+      linksAvisosPorUnidadeId.value = {
+        ...linksAvisosPorUnidadeId.value,
+        ...(res.data?.avisos_por_unidade || {}),
+      }
+    } catch (err) {
+      if (winRef) winRef.close()
+      alert(err.response?.data?.detail || "Falha ao gerar o link seguro do boleto para WhatsApp.")
+      gerandoLinkGrupoId.value = null
+      return
+    } finally {
+      gerandoLinkGrupoId.value = null
+    }
+  }
+
+  // Coleta links de boletos das unidades do grupo
+  const linhasBoletos = []
+  ;(grupo.unidades || []).forEach((u) => {
+    const arr = linksBoletosPorUnidadeId.value[String(u.id)] || []
+    arr.forEach((item) => {
+      if ((grupo.unidades || []).length > 1) {
+        linhasBoletos.push(`📄 Baixar Boleto (${u.identificador}): ${item.url}`)
+      } else {
+        linhasBoletos.push(`📄 Baixar Boleto: ${item.url}`)
+      }
+    })
+  })
+
+  // Coleta links de Aviso de Débito (quando houver atraso e opção ativa)
+  const linhasAvisos = []
+  if (anexarInadimplenciaGlobal.value && grupo.possui_inadimplencia) {
+    ;(grupo.unidades || [])
+      .filter((u) => u.inadimplente)
+      .forEach((u) => {
+        const urlAviso =
+          linksAvisosPorUnidadeId.value[String(u.id)]?.url || u.aviso_debito_public_url || ""
+        if (urlAviso) {
+          if (grupo.qtd_unidades_inadimplentes > 1 || (grupo.unidades || []).length > 1) {
+            linhasAvisos.push(`⚠️ Demonstrativo de débitos em aberto (${u.identificador}): ${urlAviso}`)
+          } else {
+            linhasAvisos.push(`⚠️ Demonstrativo de débitos em aberto: ${urlAviso}`)
+          }
+        }
+      })
+  }
+
+  const nomeCurto = primeiroNome(grupo.responsavel?.nome)
+  const refMes = (mesReferencia.value || "").toUpperCase()
+  const venc = dataVencimentoTexto.value || ""
+
+  const partesMensagem = []
+  if (linhasBoletos.length > 0) {
+    partesMensagem.push(
+      `Olá, ${nomeCurto}! Segue o boleto da cota condominial referente a ${refMes} (${grupo.unidades_rotulo}), com vencimento em ${venc}:`
+    )
+    partesMensagem.push(linhasBoletos.join("\n"))
+  } else {
+    partesMensagem.push(
+      `Olá, ${nomeCurto}! Segue o demonstrativo atualizado referente a ${grupo.unidades_rotulo}:`
+    )
+  }
+
+  if (linhasAvisos.length > 0) {
+    partesMensagem.push(linhasAvisos.join("\n"))
+  }
+
+  const mensagemFinal = partesMensagem.join("\n\n")
+  const waUrl = montarUrlWaMe(foneRaw, mensagemFinal)
+  if (!waUrl) return
+
+  whatsappAbertoPorGrupo.value[grupo.grupo_id] = true
+
+  if (winRef) {
+    winRef.location.href = waUrl
+  } else {
+    window.open(waUrl, "_blank", "noopener,noreferrer")
+  }
 }
 
 const grupoEstaPronto = (grupo) => {
@@ -851,18 +1124,22 @@ const destinatariosFiltrados = computed(() => {
   const busca = filtroTexto.value.toLowerCase().trim()
   return destinatarios.value.filter((g) => {
     const emails = obterEmailsGrupo(g).toLowerCase()
+    const fone = obterTelefoneGrupo(g).toLowerCase()
     const matchTexto =
       !busca ||
       g.unidades_rotulo.toLowerCase().includes(busca) ||
       (g.responsavel?.nome || "").toLowerCase().includes(busca) ||
-      emails.includes(busca)
+      emails.includes(busca) ||
+      fone.includes(busca)
 
     if (!matchTexto) return false
 
     if (filtroStatus.value === "PRONTOS") return grupoEstaPronto(g)
+    if (filtroStatus.value === "PRONTOS_WHATSAPP") return grupoPodeEnviarWhatsApp(g) && obterBoletosDoGrupo(g).length > 0
     if (filtroStatus.value === "COM_INADIMPLENCIA") return g.possui_inadimplencia
     if (filtroStatus.value === "SEM_BOLETO") return obterBoletosDoGrupo(g).length === 0 && !g.todos_isentos
     if (filtroStatus.value === "SEM_EMAIL") return !obterEmailsGrupo(g)
+    if (filtroStatus.value === "SEM_TELEFONE") return !grupoPossuiWhatsAppValido(g)
     return true
   })
 })

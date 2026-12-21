@@ -163,18 +163,21 @@ def obter_responsaveis_unidade(unidade):
     pessoa = principal.pessoa
 
     emails = [v.pessoa.email for v in vinculos if v.pessoa.email]
+    telefones = [v.pessoa.telefone.strip() for v in vinculos if v.pessoa.telefone and v.pessoa.telefone.strip()]
     
     return {
         "nome": pessoa.nome,
         "cpf": pessoa.cpf or "",
         "email": pessoa.email or (emails[0] if emails else ""),
         "emails_todos": list(set(emails)),
-        "telefone": pessoa.telefone or "",
+        "telefone": (pessoa.telefone or "").strip() or (telefones[0] if telefones else ""),
+        "telefones_todos": list(dict.fromkeys(telefones)),
         "vinculos": [
             {
                 "nome": v.pessoa.nome,
                 "cpf": v.pessoa.cpf or "",
                 "email": v.pessoa.email or "",
+                "telefone": v.pessoa.telefone or "",
                 "tipo": v.get_tipo_display(),
                 "responsavel": v.responsavel,
             }

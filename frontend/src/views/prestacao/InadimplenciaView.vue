@@ -207,6 +207,12 @@
               <td class="p-4">
                 <div class="font-medium text-slate-800">{{ dev.responsavel.nome }}</div>
                 <div class="text-xs text-slate-400">{{ dev.responsavel.email || 'Sem e-mail cadastrado' }}</div>
+                <div v-if="obterTelefoneDevedor(dev)" class="text-xs text-emerald-700 font-medium mt-0.5">
+                  📱 {{ formatarTelefoneExibicao(obterTelefoneDevedor(dev)) }}
+                </div>
+                <div v-else class="text-[11px] text-slate-400 mt-0.5">
+                  Sem telefone p/ WhatsApp
+                </div>
               </td>
               <td class="p-4 text-center font-semibold text-slate-700">
                 <span class="inline-block px-2.5 py-1 rounded-full text-xs font-semibold" :class="dev.qtd_titulos >= 6 ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'">
@@ -224,6 +230,19 @@
               </td>
               <td class="p-4 text-center">
                 <div class="flex items-center justify-center gap-2">
+                  <!-- Botão Verde Enviar WhatsApp Direto (1 Clique com link seguro do Aviso de Débito) -->
+                  <button
+                    @click="enviarWhatsAppInadimplencia(dev)"
+                    :disabled="!devedorPossuiWhatsAppValido(dev)"
+                    :title="devedorPossuiWhatsAppValido(dev) ? `Enviar Aviso de Débito via WhatsApp para ${dev.responsavel.nome}` : 'Morador não possui telefone celular/WhatsApp válido cadastrado'"
+                    class="px-2.5 py-1.5 rounded-lg bg-green-600 hover:bg-green-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-semibold text-xs transition inline-flex items-center gap-1.5 shadow-sm"
+                  >
+                    <svg class="w-3.5 h-3.5 fill-current shrink-0" viewBox="0 0 24 24">
+                      <path d="M12.031 6.172c-3.181 0-5.767 2.586-5.768 5.766-.001 1.298.38 2.27 1.019 3.287l-.582 2.128 2.182-.573c.978.58 1.911.928 3.145.929 3.178 0 5.767-2.587 5.768-5.766.001-3.187-2.575-5.77-5.764-5.771zm3.392 8.244c-.144.405-.837.774-1.17.824-.299.045-.677.063-1.092-.069-.252-.08-.575-.187-.988-.365-1.739-.751-2.874-2.502-2.961-2.617-.087-.116-.708-.94-.708-1.793s.448-1.273.607-1.446c.159-.173.346-.217.462-.217l.332.006c.106.005.249-.04.39.298.144.347.491 1.2.534 1.287.043.087.072.188.014.304-.058.116-.087.188-.173.289l-.26.304c-.087.086-.177.18-.076.354.101.174.449.741.964 1.201.662.591 1.221.774 1.394.86s.274.072.376-.043c.101-.116.433-.506.549-.68.116-.173.231-.145.39-.087s1.011.477 1.184.564.289.13.332.202c.045.072.045.419-.1.824zm-3.423-14.416c-6.627 0-12 5.373-12 12 0 2.125.554 4.189 1.604 6.007l-1.704 6.223 6.371-1.671c1.76.961 3.743 1.469 5.729 1.469 6.627 0 12-5.373 12-12s-5.373-11.999-12-11.999z"/>
+                    </svg>
+                    <span>{{ whatsappAbertoPorUnidade[dev.unidade.id] ? '✓ WhatsApp' : 'Enviar WhatsApp' }}</span>
+                  </button>
+
                   <!-- Botão Detalhes / Ver Espelho da Planilha -->
                   <button
                     @click="abrirModalDetalhes(dev)"
@@ -281,7 +300,17 @@
             <span class="text-xs font-semibold uppercase tracking-wider text-blue-400">Aviso de Débito em Atraso</span>
             <h2 class="text-xl font-bold mt-0.5">{{ unidadeSelecionada.unidade.identificador }} - {{ unidadeSelecionada.responsavel.nome }}</h2>
           </div>
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              v-if="devedorPossuiWhatsAppValido(unidadeSelecionada)"
+              @click="enviarWhatsAppInadimplencia(unidadeSelecionada)"
+              class="px-3 py-1.5 bg-green-600 hover:bg-green-700 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition"
+            >
+              <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24">
+                <path d="M12.031 6.172c-3.181 0-5.767 2.586-5.768 5.766-.001 1.298.38 2.27 1.019 3.287l-.582 2.128 2.182-.573c.978.58 1.911.928 3.145.929 3.178 0 5.767-2.587 5.768-5.766.001-3.187-2.575-5.77-5.764-5.771zm3.392 8.244c-.144.405-.837.774-1.17.824-.299.045-.677.063-1.092-.069-.252-.08-.575-.187-.988-.365-1.739-.751-2.874-2.502-2.961-2.617-.087-.116-.708-.94-.708-1.793s.448-1.273.607-1.446c.159-.173.346-.217.462-.217l.332.006c.106.005.249-.04.39.298.144.347.491 1.2.534 1.287.043.087.072.188.014.304-.058.116-.087.188-.173.289l-.26.304c-.087.086-.177.18-.076.354.101.174.449.741.964 1.201.662.591 1.221.774 1.394.86s.274.072.376-.043c.101-.116.433-.506.549-.68.116-.173.231-.145.39-.087s1.011.477 1.184.564.289.13.332.202c.045.072.045.419-.1.824zm-3.423-14.416c-6.627 0-12 5.373-12 12 0 2.125.554 4.189 1.604 6.007l-1.704 6.223 6.371-1.671c1.76.961 3.743 1.469 5.729 1.469 6.627 0 12-5.373 12-12s-5.373-11.999-12-11.999z"/>
+              </svg>
+              Enviar WhatsApp
+            </button>
             <button
               @click="baixarPdf(unidadeSelecionada)"
               :disabled="baixandoPdfId === unidadeSelecionada.unidade.id"
@@ -1089,8 +1118,15 @@
 <script setup>
 import { ref, computed, onMounted } from "vue"
 import { financeiroApi } from "@/api/financeiro"
+import {
+  normalizarTelefoneWhatsApp,
+  formatarTelefoneExibicao,
+  primeiroNome,
+  montarUrlWaMe,
+} from "@/utils/whatsapp"
 
 const relatorio = ref(null)
+const whatsappAbertoPorUnidade = ref({})
 const carregando = ref(false)
 const filtroTexto = ref("")
 const filtroCriticidade = ref("TODOS")
@@ -1223,6 +1259,42 @@ const alvosLote = computed(() => {
 const unidadePossuiEmail = (dev) => {
   const todos = (dev.responsavel?.emails_todos || []).filter((e) => e && e.trim())
   return todos.length > 0 || !!(dev.responsavel?.email && dev.responsavel.email.trim())
+}
+
+const obterTelefoneDevedor = (dev) => {
+  const tel = (dev?.responsavel?.telefone || "").trim()
+  if (tel) return tel
+  const todos = (dev?.responsavel?.telefones_todos || []).filter((t) => t && t.trim())
+  return todos[0] || ""
+}
+
+const devedorPossuiWhatsAppValido = (dev) => {
+  return !!normalizarTelefoneWhatsApp(obterTelefoneDevedor(dev))
+}
+
+const enviarWhatsAppInadimplencia = (dev) => {
+  if (!dev || !devedorPossuiWhatsAppValido(dev)) return
+  const foneRaw = obterTelefoneDevedor(dev)
+  const nomeCurto = primeiroNome(dev.responsavel?.nome)
+  const urlAviso = dev.aviso_debito_public_url || ""
+  const totalFormatado = formatMoeda(dev.totais?.total_geral)
+  const condNome = dev.condominio?.nome || relatorio.value?.condominio?.nome || "Condomínio"
+
+  const linhas = [
+    `Olá, ${nomeCurto}! Constatamos em nosso sistema ${dev.qtd_titulos} cota(s) condominial(is) pendente(s) referente(s) à ${dev.unidade.identificador} (${condNome}), com saldo atualizado de ${totalFormatado}.`,
+  ]
+  if (urlAviso) {
+    linhas.push(`⚠️ Demonstrativo de débitos em aberto: ${urlAviso}`)
+  }
+  linhas.push(
+    "Caso o pagamento já tenha sido efetuado recentemente, por favor nos envie o comprovante para regularização cadastral."
+  )
+
+  const waUrl = montarUrlWaMe(foneRaw, linhas.join("\n\n"))
+  if (!waUrl) return
+
+  whatsappAbertoPorUnidade.value[dev.unidade.id] = true
+  window.open(waUrl, "_blank", "noopener,noreferrer")
 }
 
 const alvosLoteComEmail = computed(() => alvosLote.value.filter(unidadePossuiEmail))

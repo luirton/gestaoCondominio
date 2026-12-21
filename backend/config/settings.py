@@ -74,10 +74,24 @@ WSGI_APPLICATION = "config.wsgi.application"
 # Custom User Model
 AUTH_USER_MODEL = "core.Usuario"
 
-# Database: SQLite por padrão no desenvolvimento, compatível com PostgreSQL via env vars
+# Database: Turso (libSQL HTTP) quando TURSO_DATABASE_URL/TURSO_DB_URL estiver definido,
+# PostgreSQL via DB_ENGINE=postgresql, ou SQLite local por padrão no desenvolvimento.
 DB_ENGINE = os.getenv("DB_ENGINE", "sqlite3")
+TURSO_DATABASE_URL = (os.getenv("TURSO_DATABASE_URL") or os.getenv("TURSO_DB_URL") or "").strip()
+TURSO_AUTH_TOKEN = (os.getenv("TURSO_AUTH_TOKEN") or "").strip()
 
-if DB_ENGINE == "postgresql":
+if TURSO_DATABASE_URL or DB_ENGINE in ("turso", "libsql"):
+    DATABASES = {
+        "default": {
+            "ENGINE": "django_libsql",
+            "NAME": TURSO_DATABASE_URL or str(BASE_DIR / "db.sqlite3"),
+            "AUTH_TOKEN": TURSO_AUTH_TOKEN,
+            "OPTIONS": {
+                "timeout": int(os.getenv("TURSO_TIMEOUT", "30")),
+            },
+        }
+    }
+elif DB_ENGINE == "postgresql":
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.postgresql",
@@ -147,6 +161,12 @@ EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "condominiohortenciasiii@gmail.co
 EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
 DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", f"Condomínio Hortências III <{os.getenv('EMAIL_HOST_USER', 'condominiohortenciasiii@gmail.com')}>")
 EMAIL_TIMEOUT = int(os.getenv("EMAIL_TIMEOUT", "15"))
+
+# URL Pública do Frontend e Path de Recuperação de Senha (fácil alteração para Produção via .env)
+# Em produção, defina FRONTEND_BASE_URL=https://seudominio.com.br no arquivo .env
+FRONTEND_BASE_URL = os.getenv("FRONTEND_BASE_URL", "http://localhost:5173").rstrip("/")
+PASSWORD_RESET_PATH = "/" + os.getenv("PASSWORD_RESET_PATH", "/redefinir-senha").strip("/")
+PASSWORD_RESET_TIMEOUT = int(os.getenv("PASSWORD_RESET_TIMEOUT", "3600"))  # Validade do link em segundos (padrão: 1 hora)
 
 # SimpleJWT Settings
 SIMPLE_JWT = {

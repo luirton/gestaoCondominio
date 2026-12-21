@@ -3,7 +3,7 @@ from django.contrib.auth import get_user_model
 from rest_framework.test import APIClient
 from rest_framework import status
 from decimal import Decimal
-from datetime import date
+from datetime import date, timedelta
 
 from .models import (
     Perfil,
@@ -13,6 +13,9 @@ from .models import (
     VinculoPessoaUnidade,
     UsuarioCondominio,
     ConfiguracaoSMTP,
+    EspacoComum,
+    ReservaEspaco,
+    BloqueioEspaco,
 )
 
 Usuario = get_user_model()
@@ -175,31 +178,43 @@ class CondominioAPITestCase(TestCase):
         # 2. Cadastro sem CPF pré-existente falha
         resp_fail = self.client.post("/api/auth/register-condomino/", {
             "cpf": "000.000.000-99",
-            "username": "carlos",
             "email": "carlos@email.com",
             "password": "senha123password"
         })
         self.assertEqual(resp_fail.status_code, status.HTTP_404_NOT_FOUND)
 
-        # 3. Cadastro com CPF existente tem sucesso e envia e-mail
+        # 3. Cadastro com CPF existente (sem username) define o CPF como login e envia e-mail
         resp_success = self.client.post("/api/auth/register-condomino/", {
             "cpf": "123.456.789-00",
-            "username": "carlos_login",
             "email": "carlos@email.com",
             "password": "senha123password"
         })
         self.assertEqual(resp_success.status_code, status.HTTP_201_CREATED)
-        self.assertIn("carlos_login", resp_success.data["username"])
+        self.assertEqual(resp_success.data["username"], "12345678900")
+        self.assertEqual(resp_success.data["cpf"], "123.456.789-00")
 
         # Verifica se o e-mail foi disparado para a outbox
         self.assertEqual(len(mail.outbox), 1)
         self.assertIn("Confirmação de Cadastro", mail.outbox[0].subject)
         self.assertIn("carlos@email.com", mail.outbox[0].to)
 
+        # 3.1. Login JWT funciona tanto com CPF formatado quanto apenas dígitos
+        resp_login_fmt = self.client.post("/api/token/", {
+            "username": "123.456.789-00",
+            "password": "senha123password",
+        })
+        self.assertEqual(resp_login_fmt.status_code, status.HTTP_200_OK)
+        self.assertIn("access", resp_login_fmt.data)
+
+        resp_login_digits = self.client.post("/api/token/", {
+            "username": "12345678900",
+            "password": "senha123password",
+        })
+        self.assertEqual(resp_login_digits.status_code, status.HTTP_200_OK)
+
         # 4. Novo cadastro com o mesmo CPF agora deve ser bloqueado
         resp_dup = self.client.post("/api/auth/register-condomino/", {
             "cpf": "123.456.789-00",
-            "username": "carlos_outro",
             "email": "carlos@email.com",
             "password": "senha123password"
         })
@@ -375,4 +390,202 @@ class CondominioAPITestCase(TestCase):
         resp_list = self.client.get("/api/configuracoes-smtp/")
         self.assertEqual(resp_list.status_code, status.HTTP_200_OK)
         self.assertEqual(len(resp_list.data["results"]), 1)
+
+    def test_recuperar_e_redefinir_senha_via_cpf(self):
+        import re
+        from urllib.parse import urlparse, parse_qs
+        from django.core import mail
+        from django.test import override_settings
+
+        pessoa = Pessoa.objects.create(
+            nome="Fernanda Moradora",
+            cpf="321.654.987-00",
+            email="fernanda@condominio.com.br",
+        )
+        VinculoPessoaUnidade.objects.create(
+            pessoa=pessoa,
+            unidade=self.unidade,
+            tipo=VinculoPessoaUnidade.TipoVinculo.PROPRIETARIO,
+            data_inicio=date.today(),
+            responsavel=True,
+        )
+
+        # 1. Cadastra acesso inicial da moradora
+        resp_reg = self.client.post("/api/auth/register-condomino/", {
+            "cpf": "321.654.987-00",
+            "email": "fernanda@condominio.com.br",
+            "password": "senhaAntiga123",
+        })
+        self.assertEqual(resp_reg.status_code, status.HTTP_201_CREATED)
+
+        # 2. Solicita recuperação de senha testando URL/path customizados de produção
+        mail.outbox.clear()
+        with override_settings(
+            FRONTEND_BASE_URL="https://portal.condominiohortencias.com.br",
+            PASSWORD_RESET_PATH="/nova-senha",
+        ):
+            resp_req = self.client.post("/api/auth/password-reset/", {
+                "cpf": "321.654.987-00",
+            })
+
+        self.assertEqual(resp_req.status_code, status.HTTP_200_OK)
+        self.assertTrue(resp_req.data["success"])
+        self.assertEqual(len(mail.outbox), 1)
+
+        msg = mail.outbox[0]
+        self.assertEqual(msg.to, ["fernanda@condominio.com.br"])
+        match_url = re.search(r"https://portal\.condominiohortencias\.com\.br/nova-senha\?[^\s\"<]+", msg.body)
+        self.assertIsNotNone(match_url)
+
+        parsed = urlparse(match_url.group(0))
+        qs = parse_qs(parsed.query)
+        uid = qs["uid"][0]
+        token = qs["token"][0]
+
+        # 3. Valida token via GET antes de exibir formulário
+        resp_check = self.client.get("/api/auth/password-reset-confirm/", {"uid": uid, "token": token})
+        self.assertEqual(resp_check.status_code, status.HTTP_200_OK)
+        self.assertTrue(resp_check.data["valid"])
+        self.assertEqual(resp_check.data["cpf"], "321.654.987-00")
+
+        # 4. Redefine a senha via POST
+        resp_confirm = self.client.post("/api/auth/password-reset-confirm/", {
+            "uid": uid,
+            "token": token,
+            "password": "novaSenhaForte456",
+        })
+        self.assertEqual(resp_confirm.status_code, status.HTTP_200_OK)
+        self.assertTrue(resp_confirm.data["success"])
+
+        # 5. O mesmo link/token não pode ser reutilizado
+        resp_reuse = self.client.get("/api/auth/password-reset-confirm/", {"uid": uid, "token": token})
+        self.assertEqual(resp_reuse.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 6. Login com a nova senha e CPF funciona normalmente
+        resp_login = self.client.post("/api/token/", {
+            "username": "321.654.987-00",
+            "password": "novaSenhaForte456",
+        })
+        self.assertEqual(resp_login.status_code, status.HTTP_200_OK)
+        self.assertIn("access", resp_login.data)
+
+    def test_fluxo_completo_reserva_deck_reagendamento_cancelamento_e_controle_gestao(self):
+        # Cria duas unidades e dois moradores + um subsíndico
+        unidade_2 = Unidade.objects.create(
+            condominio=self.condominio,
+            bloco_torre="A",
+            identificador="102",
+            fracao_ideal=Decimal("0.050000"),
+            area_privativa=Decimal("70.00"),
+        )
+        p1 = Pessoa.objects.create(nome="Morador Casa 101", cpf="101.101.101-01", email="m101@teste.com", telefone="85999990101")
+        p2 = Pessoa.objects.create(nome="Morador Casa 102", cpf="102.102.102-02", email="m102@teste.com", telefone="85999990102")
+        VinculoPessoaUnidade.objects.create(pessoa=p1, unidade=self.unidade, tipo="MORADOR", data_inicio=date.today(), responsavel=True)
+        VinculoPessoaUnidade.objects.create(pessoa=p2, unidade=unidade_2, tipo="MORADOR", data_inicio=date.today(), responsavel=True)
+
+        u_m1 = Usuario.objects.create_user(username="10110110101", email="m101@teste.com", password="password123", pessoa=p1)
+        u_m2 = Usuario.objects.create_user(username="10210210202", email="m102@teste.com", password="password123", pessoa=p2)
+        UsuarioCondominio.objects.create(usuario=u_m1, condominio=self.condominio, perfil=self.perfil_condomino)
+        UsuarioCondominio.objects.create(usuario=u_m2, condominio=self.condominio, perfil=self.perfil_condomino)
+
+        perfil_sub, _ = Perfil.objects.get_or_create(
+            codigo=Perfil.CodigoPerfil.SUBSINDICO,
+            defaults={"nome": "Subsíndico", "descricao": "Sub"},
+        )
+        u_sub = Usuario.objects.create_user(username="sub_deck", email="sub_deck@teste.com", password="password123")
+        UsuarioCondominio.objects.create(usuario=u_sub, condominio=self.condominio, perfil=perfil_sub)
+
+        # 1. Ao listar espaços pela primeira vez, o Deck padrão é provisionado automaticamente
+        self.client.force_authenticate(user=u_m1)
+        resp_espacos = self.client.get("/api/espacos-comuns/")
+        self.assertEqual(resp_espacos.status_code, status.HTTP_200_OK)
+        lista_espacos = resp_espacos.data["results"]
+        self.assertEqual(len(lista_espacos), 1)
+        deck_id = lista_espacos[0]["id"]
+
+        data_1 = date.today() + timedelta(days=10)
+        data_2 = date.today() + timedelta(days=15)
+
+        # 2. Morador 1 tenta reservar para a unidade do vizinho (deve ser negado 403)
+        resp_invalida = self.client.post("/api/reservas-espacos/", {
+            "espaco": deck_id,
+            "unidade": unidade_2.id,
+            "data_reserva": data_1.isoformat(),
+            "aceitou_termo": True,
+        })
+        self.assertEqual(resp_invalida.status_code, status.HTTP_403_FORBIDDEN)
+
+        # 3. Morador 1 reserva para sua própria unidade
+        resp_cria = self.client.post("/api/reservas-espacos/", {
+            "espaco": deck_id,
+            "unidade": self.unidade.id,
+            "data_reserva": data_1.isoformat(),
+            "titulo_evento": "Aniversário Privado",
+            "quantidade_convidados": 20,
+            "aceitou_termo": True,
+        })
+        self.assertEqual(resp_cria.status_code, status.HTTP_201_CREATED)
+        reserva_id = resp_cria.data["id"]
+        self.assertEqual(resp_cria.data["status"], "CONFIRMADA")
+
+        # 4. Morador 2 enxerga a ocupação no calendário, mas sem dados privados do vizinho, e não consegue reservar a mesma data
+        self.client.force_authenticate(user=u_m2)
+        resp_cal = self.client.get("/api/reservas-espacos/")
+        item_cal = resp_cal.data["results"][0]
+        self.assertEqual(item_cal["unidade_identificador"], "101")
+        self.assertEqual(item_cal["titulo_evento"], "")
+        self.assertEqual(item_cal["responsavel_telefone"], "")
+        self.assertFalse(item_cal["pode_gerenciar"])
+
+        resp_colisao = self.client.post("/api/reservas-espacos/", {
+            "espaco": deck_id,
+            "unidade": unidade_2.id,
+            "data_reserva": data_1.isoformat(),
+            "aceitou_termo": True,
+        })
+        self.assertEqual(resp_colisao.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 5. Morador 1 reagenda sua reserva para data_2 -> libera data_1 automaticamente
+        self.client.force_authenticate(user=u_m1)
+        resp_reag = self.client.post(f"/api/reservas-espacos/{reserva_id}/reagendar/", {
+            "nova_data": data_2.isoformat(),
+            "motivo": "Mudança de data",
+        })
+        self.assertEqual(resp_reag.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp_reag.data["data_reserva"], data_2.isoformat())
+        self.assertEqual(resp_reag.data["data_anterior"], data_1.isoformat())
+        self.assertEqual(resp_reag.data["total_reagendamentos"], 1)
+
+        # Agora data_1 está livre para Morador 2 reservar
+        self.client.force_authenticate(user=u_m2)
+        resp_m2_ok = self.client.post("/api/reservas-espacos/", {
+            "espaco": deck_id,
+            "unidade": unidade_2.id,
+            "data_reserva": data_1.isoformat(),
+            "aceitou_termo": True,
+        })
+        self.assertEqual(resp_m2_ok.status_code, status.HTTP_201_CREATED)
+
+        # 6. Subsíndico tem controle geral: vê dados completos, bloqueia data livre e cancela qualquer reserva
+        self.client.force_authenticate(user=u_sub)
+        resp_sub_list = self.client.get("/api/reservas-espacos/")
+        reserva_m1_visao_sub = next(r for r in resp_sub_list.data["results"] if r["id"] == reserva_id)
+        self.assertEqual(reserva_m1_visao_sub["responsavel_nome"], "Morador Casa 101")
+        self.assertEqual(reserva_m1_visao_sub["responsavel_telefone"], "85999990101")
+        self.assertTrue(reserva_m1_visao_sub["pode_gerenciar"])
+
+        data_manutencao = date.today() + timedelta(days=20)
+        resp_bloq = self.client.post("/api/bloqueios-espacos/", {
+            "espaco": deck_id,
+            "data_bloqueio": data_manutencao.isoformat(),
+            "motivo": "Manutenção Elétrica do Deck",
+        })
+        self.assertEqual(resp_bloq.status_code, status.HTTP_201_CREATED)
+
+        resp_cancel_sub = self.client.post(f"/api/reservas-espacos/{reserva_id}/cancelar/", {
+            "motivo": "Interdição emergencial",
+        })
+        self.assertEqual(resp_cancel_sub.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp_cancel_sub.data["status"], "CANCELADA")
+
 

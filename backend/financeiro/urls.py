@@ -30,6 +30,7 @@ from .cobranca_views import (
     HistoricoNotificacaoCobrancaViewSet,
     BaixaCotaAtrasadaView,
     BaixaCotasAtrasadasLoteView,
+    PrepararLinksWhatsAppBoletosView,
 )
 
 router = DefaultRouter()
@@ -59,6 +60,7 @@ urlpatterns = [
     path("inadimplencia/avisos-lote/pdf/", DownloadAvisosDebitoLotePdfView.as_view(), name="inadimplencia-avisos-lote-pdf"),
     path("boletos/destinatarios/", DestinatariosBoletosView.as_view(), name="boletos-destinatarios"),
     path("boletos/enviar-lote/", EnviarBoletosLoteView.as_view(), name="boletos-enviar-lote"),
+    path("boletos/preparar-links-whatsapp/", PrepararLinksWhatsAppBoletosView.as_view(), name="boletos-preparar-links-whatsapp"),
     path("nada-consta/emitir/", EmitirNadaConstaView.as_view(), name="nada-consta-emitir"),
     path("nada-consta/morador/consolidado/", EmitirNadaConstaConsolidadoMoradorView.as_view(), name="nada-consta-consolidado-morador"),
     path("nada-consta/morador/consolidado/pdf/", DownloadCertidaoNadaConstaConsolidadoPdfView.as_view(), name="nada-consta-consolidado-pdf"),

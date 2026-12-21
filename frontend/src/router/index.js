@@ -3,6 +3,8 @@ import { useAuthStore } from "@/stores/auth"
 
 import AppLayout from "@/layouts/AppLayout.vue"
 import LoginView from "@/views/LoginView.vue"
+import RedefinirSenhaView from "@/views/RedefinirSenhaView.vue"
+import { PASSWORD_RESET_PATH } from "@/config/appPaths"
 import DashboardView from "@/views/DashboardView.vue"
 import CondominiosView from "@/views/CondominiosView.vue"
 import UnidadesView from "@/views/UnidadesView.vue"
@@ -22,6 +24,7 @@ import AreaMoradorPrestacaoView from "@/views/prestacao/AreaMoradorPrestacaoView
 import InadimplenciaView from "@/views/prestacao/InadimplenciaView.vue"
 import EnvioBoletosView from "@/views/prestacao/EnvioBoletosView.vue"
 import MinhaInadimplenciaView from "@/views/MinhaInadimplenciaView.vue"
+import ReservasDeckView from "@/views/ReservasDeckView.vue"
 
 const routes = [
   {
@@ -29,6 +32,11 @@ const routes = [
     name: "Login",
     component: LoginView,
     meta: { guestOnly: true },
+  },
+  {
+    path: PASSWORD_RESET_PATH,
+    name: "RedefinirSenha",
+    component: RedefinirSenhaView,
   },
   {
     path: "/",
@@ -93,6 +101,12 @@ const routes = [
         name: "MeuEspaco",
         component: MeuEspacoView,
         meta: { allowedRoles: ["CONDOMINO", "SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
+      },
+      {
+        path: "reservas",
+        name: "ReservasDeck",
+        component: ReservasDeckView,
+        meta: { allowedRoles: ["CONDOMINO", "SINDICO", "SUBSINDICO", "CONSELHEIRO", "FUNCIONARIO"] },
       },
       {
         path: "minhas-financas",

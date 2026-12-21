@@ -13,7 +13,11 @@ from .models import (
     Perfil,
     UsuarioCondominio,
     ConfiguracaoSMTP,
+    EspacoComum,
+    ReservaEspaco,
+    BloqueioEspaco,
 )
+from .permissions import get_user_profiles
 
 Usuario = get_user_model()
 
@@ -48,6 +52,27 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
         return token
 
     def validate(self, attrs):
+        login_input = (attrs.get(self.username_field) or "").strip()
+        if login_input and not Usuario.objects.filter(**{self.username_field: login_input}).exists():
+            apenas_digitos = "".join(filter(str.isdigit, login_input))
+            # Se o usuário digitou um CPF (com ou sem máscara), localiza o usuário pelo CPF ou pela Pessoa vinculada
+            if len(apenas_digitos) == 11 and all(c.isdigit() or c in ".- " for c in login_input):
+                cpf_fmt = f"{apenas_digitos[:3]}.{apenas_digitos[3:6]}.{apenas_digitos[6:9]}-{apenas_digitos[9:]}"
+                candidato = (
+                    Usuario.objects.filter(username=apenas_digitos).first()
+                    or Usuario.objects.filter(username=cpf_fmt).first()
+                    or Usuario.objects.filter(pessoa__cpf=cpf_fmt).first()
+                    or Usuario.objects.filter(pessoa__cpf=apenas_digitos).first()
+                )
+                if not candidato:
+                    for u_cand in Usuario.objects.filter(pessoa__isnull=False).select_related("pessoa"):
+                        if "".join(filter(str.isdigit, u_cand.pessoa.cpf or "")) == apenas_digitos:
+                            candidato = u_cand
+                            break
+                if candidato:
+                    attrs = dict(attrs)
+                    attrs[self.username_field] = getattr(candidato, self.username_field)
+
         data = super().validate(attrs)
         user = self.user
 
@@ -633,4 +658,218 @@ class ConfiguracaoSMTPSerializer(serializers.ModelSerializer):
 
         instance.save()
         return instance
+
+
+# ---------------------------------------------------------------------------
+# Espaço Comum (Deck / Áreas Reserváveis) Serializer
+# ---------------------------------------------------------------------------
+class EspacoComumSerializer(serializers.ModelSerializer):
+    condominio_nome = serializers.CharField(source="condominio.nome", read_only=True)
+
+    class Meta:
+        model = EspacoComum
+        fields = [
+            "id",
+            "condominio",
+            "condominio_nome",
+            "nome",
+            "descricao",
+            "capacidade_pessoas",
+            "taxa_reserva",
+            "antecedencia_minima_dias",
+            "antecedencia_maxima_dias",
+            "prazo_cancelamento_dias",
+            "limite_reservas_mes_unidade",
+            "exigir_aprovacao",
+            "bloquear_inadimplentes",
+            "permite_turnos",
+            "termo_uso",
+            "ativo",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["created_at", "updated_at"]
+
+
+# ---------------------------------------------------------------------------
+# Bloqueio de Espaço Serializer
+# ---------------------------------------------------------------------------
+class BloqueioEspacoSerializer(serializers.ModelSerializer):
+    condominio_nome = serializers.CharField(source="condominio.nome", read_only=True)
+    espaco_nome = serializers.CharField(source="espaco.nome", read_only=True)
+    turno_display = serializers.CharField(source="get_turno_display", read_only=True)
+    criado_por_nome = serializers.SerializerMethodField()
+
+    class Meta:
+        model = BloqueioEspaco
+        fields = [
+            "id",
+            "condominio",
+            "condominio_nome",
+            "espaco",
+            "espaco_nome",
+            "data_bloqueio",
+            "turno",
+            "turno_display",
+            "motivo",
+            "criado_por",
+            "criado_por_nome",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["condominio", "criado_por", "created_at", "updated_at"]
+
+    def get_criado_por_nome(self, obj):
+        if not obj.criado_por:
+            return "Administração"
+        if getattr(obj.criado_por, "pessoa", None):
+            return obj.criado_por.pessoa.nome
+        return obj.criado_por.get_full_name() or obj.criado_por.username
+
+
+# ---------------------------------------------------------------------------
+# Reserva de Espaço (Deck) Serializer com Controle de Privacidade por Perfil
+# ---------------------------------------------------------------------------
+class ReservaEspacoSerializer(serializers.ModelSerializer):
+    condominio_nome = serializers.CharField(source="condominio.nome", read_only=True)
+    espaco_nome = serializers.CharField(source="espaco.nome", read_only=True)
+    unidade_identificador = serializers.CharField(source="unidade.identificador", read_only=True)
+    unidade_bloco = serializers.CharField(source="unidade.bloco_torre", read_only=True)
+    status_display = serializers.CharField(source="get_status_display", read_only=True)
+    turno_display = serializers.CharField(source="get_turno_display", read_only=True)
+    minha_reserva = serializers.SerializerMethodField()
+    pode_gerenciar = serializers.SerializerMethodField()
+    responsavel_nome = serializers.SerializerMethodField()
+    responsavel_telefone = serializers.SerializerMethodField()
+    responsavel_email = serializers.SerializerMethodField()
+    atualizado_por_nome = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ReservaEspaco
+        fields = [
+            "id",
+            "condominio",
+            "condominio_nome",
+            "espaco",
+            "espaco_nome",
+            "unidade",
+            "unidade_identificador",
+            "unidade_bloco",
+            "solicitante",
+            "pessoa_responsavel",
+            "responsavel_nome",
+            "responsavel_telefone",
+            "responsavel_email",
+            "data_reserva",
+            "turno",
+            "turno_display",
+            "status",
+            "status_display",
+            "titulo_evento",
+            "quantidade_convidados",
+            "observacoes",
+            "valor_taxa",
+            "aceitou_termo",
+            "data_anterior",
+            "turno_anterior",
+            "total_reagendamentos",
+            "motivo_cancelamento",
+            "atualizado_por",
+            "atualizado_por_nome",
+            "cancelado_em",
+            "minha_reserva",
+            "pode_gerenciar",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "condominio",
+            "solicitante",
+            "valor_taxa",
+            "data_anterior",
+            "turno_anterior",
+            "total_reagendamentos",
+            "atualizado_por",
+            "cancelado_em",
+            "created_at",
+            "updated_at",
+        ]
+
+    def _context_access(self, obj):
+        request = self.context.get("request")
+        if not request or not request.user or not request.user.is_authenticated:
+            return False, False, False
+        user = request.user
+        profiles = get_user_profiles(user, request=request, condominio_id=obj.condominio_id)
+        is_gestor = user.is_superuser or any(p in profiles for p in ["SINDICO", "SUBSINDICO"])
+        is_equipe_leitura = is_gestor or any(p in profiles for p in ["CONSELHEIRO", "FUNCIONARIO"])
+
+        user_unidades = self.context.get("user_unidades_ids")
+        if user_unidades is None:
+            if getattr(user, "pessoa", None):
+                user_unidades = set(
+                    user.pessoa.vinculos_unidade.filter(data_fim__isnull=True).values_list("unidade_id", flat=True)
+                )
+            else:
+                user_unidades = set()
+
+        is_owner = (obj.solicitante_id == user.id) or (obj.unidade_id in user_unidades)
+        return is_gestor, is_equipe_leitura, is_owner
+
+    def get_minha_reserva(self, obj):
+        _is_gestor, _is_equipe, is_owner = self._context_access(obj)
+        return bool(is_owner)
+
+    def get_pode_gerenciar(self, obj):
+        is_gestor, _is_equipe, is_owner = self._context_access(obj)
+        return bool(is_gestor or is_owner)
+
+    def get_responsavel_nome(self, obj):
+        is_gestor, is_equipe, is_owner = self._context_access(obj)
+        if not (is_gestor or is_equipe or is_owner):
+            return ""
+        if obj.pessoa_responsavel:
+            return obj.pessoa_responsavel.nome
+        if obj.solicitante:
+            return obj.solicitante.get_full_name() or obj.solicitante.username
+        return ""
+
+    def get_responsavel_telefone(self, obj):
+        is_gestor, _is_equipe, is_owner = self._context_access(obj)
+        if not (is_gestor or is_owner):
+            return ""
+        if obj.pessoa_responsavel:
+            return obj.pessoa_responsavel.telefone or ""
+        return ""
+
+    def get_responsavel_email(self, obj):
+        is_gestor, _is_equipe, is_owner = self._context_access(obj)
+        if not (is_gestor or is_owner):
+            return ""
+        if obj.pessoa_responsavel and obj.pessoa_responsavel.email:
+            return obj.pessoa_responsavel.email
+        if obj.solicitante and obj.solicitante.email:
+            return obj.solicitante.email
+        return ""
+
+    def get_atualizado_por_nome(self, obj):
+        is_gestor, _is_equipe, is_owner = self._context_access(obj)
+        if not (is_gestor or is_owner) or not obj.atualizado_por:
+            return ""
+        if getattr(obj.atualizado_por, "pessoa", None):
+            return obj.atualizado_por.pessoa.nome
+        return obj.atualizado_por.get_full_name() or obj.atualizado_por.username
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        is_gestor, _is_equipe, is_owner = self._context_access(instance)
+        if not (is_gestor or is_owner):
+            # Oculta detalhes privados de vizinhos no calendário compartilhado
+            data["titulo_evento"] = ""
+            data["observacoes"] = ""
+            data["motivo_cancelamento"] = ""
+            data["solicitante"] = None
+            data["pessoa_responsavel"] = None
+        return data
+
 

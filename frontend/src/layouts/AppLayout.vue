@@ -717,6 +717,31 @@
         </router-link>
 
         <router-link
+          to="/reservas"
+          title="Reserva de Deck"
+          :class="[
+            $route.path.startsWith('/reservas')
+              ? 'bg-gradient-to-r from-blue-600 to-blue-500 text-white shadow-md shadow-blue-600/20 border border-blue-400/25'
+              : 'text-slate-300 hover:bg-slate-800/70 hover:text-white border border-transparent',
+            sidebarCollapsed ? 'lg:justify-center lg:px-0' : 'px-3'
+          ]"
+          class="group flex items-center py-2 rounded-xl text-xs font-semibold transition-all"
+        >
+          <span
+            :class="[
+              sidebarCollapsed ? 'lg:mr-0 mr-2.5' : 'mr-2.5',
+              $route.path.startsWith('/reservas') ? 'bg-white/20 text-white' : 'bg-slate-800/90 text-cyan-400 group-hover:bg-slate-700/80 group-hover:text-cyan-300'
+            ]"
+            class="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-colors"
+          >
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+            </svg>
+          </span>
+          <span :class="sidebarCollapsed ? 'lg:hidden' : ''" class="truncate">Reserva de Deck</span>
+        </router-link>
+
+        <router-link
           to="/prestacao/morador"
           title="Prestações Publicadas"
           :class="[

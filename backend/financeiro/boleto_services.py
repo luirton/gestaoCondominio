@@ -215,22 +215,29 @@ def obter_destinatarios_boletos(condominio, periodo=None, data_corte=None):
         pessoa = principal.pessoa if principal else None
 
         emails_unidade = []
+        telefones_unidade = []
         for v in vinculos_ativos:
             if v.pessoa and v.pessoa.email and v.pessoa.email.strip():
                 em = v.pessoa.email.strip()
                 if em not in emails_unidade:
                     emails_unidade.append(em)
+            if v.pessoa and v.pessoa.telefone and v.pessoa.telefone.strip():
+                tel = v.pessoa.telefone.strip()
+                if tel not in telefones_unidade:
+                    telefones_unidade.append(tel)
 
         if pessoa:
             chave_grupo = f"pessoa_{pessoa.id}"
             nome_resp = pessoa.nome
             cpf_resp = pessoa.cpf or ""
             email_principal = (pessoa.email or "").strip() or (emails_unidade[0] if emails_unidade else "")
+            telefone_principal = (pessoa.telefone or "").strip() or (telefones_unidade[0] if telefones_unidade else "")
         else:
             chave_grupo = f"unidade_{u.id}"
             nome_resp = f"Responsável não vinculado ({u.identificador})"
             cpf_resp = ""
             email_principal = ""
+            telefone_principal = ""
 
         isento_unidade = (u.id in cotas_isentas_unidades_ids) or (
             pessoa is not None and pessoa.id in pessoas_isentas_ids
@@ -250,6 +257,8 @@ def obter_destinatarios_boletos(condominio, periodo=None, data_corte=None):
                     "cpf": cpf_resp,
                     "email": email_principal,
                     "emails_todos": list(emails_unidade),
+                    "telefone": telefone_principal,
+                    "telefones_todos": list(telefones_unidade),
                 },
                 "unidades": [],
             }
@@ -260,6 +269,11 @@ def obter_destinatarios_boletos(condominio, periodo=None, data_corte=None):
                     grupos_map[chave_grupo]["responsavel"]["emails_todos"].append(em)
             if not grupos_map[chave_grupo]["responsavel"]["email"] and email_principal:
                 grupos_map[chave_grupo]["responsavel"]["email"] = email_principal
+            for tel in telefones_unidade:
+                if tel not in grupos_map[chave_grupo]["responsavel"]["telefones_todos"]:
+                    grupos_map[chave_grupo]["responsavel"]["telefones_todos"].append(tel)
+            if not grupos_map[chave_grupo]["responsavel"]["telefone"] and telefone_principal:
+                grupos_map[chave_grupo]["responsavel"]["telefone"] = telefone_principal
 
         grupos_map[chave_grupo]["unidades"].append(
             {

@@ -791,6 +791,143 @@ class BaixaCotasAtrasadasTestCase(TestCase):
         self.assertEqual(len(msg_sample.attachments), 1)
         self.assertEqual(msg_sample.attachments[0][0], "Prestacao_Contas_OUTUBRO_2026.pdf")
 
+    def test_links_publicos_assinados_whatsapp_boleto_e_aviso_debito(self):
+        import json
+        from datetime import timedelta
+        from django.utils import timezone
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from rest_framework.test import APIClient
+        from financeiro.models import BoletoTemporarioPublico
+
+        casa42 = Unidade.objects.create(condominio=self.condominio, identificador="CASA 42")
+        prop42 = Pessoa.objects.create(
+            nome="Luirton Gurgel",
+            cpf="555.666.777-88",
+            email="luirton42@teste.com",
+            telefone="(85) 99988-7766",
+        )
+        VinculoPessoaUnidade.objects.create(
+            pessoa=prop42,
+            unidade=casa42,
+            tipo=VinculoPessoaUnidade.TipoVinculo.PROPRIETARIO,
+            data_inicio=date(2025, 1, 1),
+            responsavel=True,
+        )
+        # Cota vencida para CASA 42 gerar Aviso de Débito
+        ReceitaCota.objects.create(
+            periodo=self.periodo_fechado,
+            unidade=casa42,
+            mes_referencia=date(2026, 1, 1),
+            data_vencimento=date(2026, 1, 5),
+            valor_titulo=Decimal("380.00"),
+            status=ReceitaCota.StatusCota.PENDENTE,
+        )
+
+        auth_client = APIClient()
+        auth_client.force_authenticate(user=self.sindico_user)
+
+        # 1. Endpoint de destinatários deve retornar telefone e aviso_debito_public_url assinado
+        resp_dest = auth_client.get(
+            "/api/financeiro/boletos/destinatarios/",
+            HTTP_X_CONDOMINIO_ID=str(self.condominio.id),
+        )
+        self.assertEqual(resp_dest.status_code, 200)
+        grupos = {g["grupo_id"]: g for g in resp_dest.data["destinatarios"]}
+        g42 = grupos[f"pessoa_{prop42.id}"]
+        self.assertEqual(g42["responsavel"]["telefone"], "(85) 99988-7766")
+        unid42_info = g42["unidades"][0]
+        self.assertTrue(unid42_info["inadimplente"])
+        self.assertIn("/api/publico/aviso-debito/", unid42_info["aviso_debito_public_url"])
+        token_aviso = unid42_info["aviso_debito_token"]
+
+        # 2. Endpoint de inadimplência geral também deve incluir aviso_debito_public_url e telefone
+        resp_inad = auth_client.get(
+            "/api/financeiro/inadimplencia/",
+            HTTP_X_CONDOMINIO_ID=str(self.condominio.id),
+        )
+        self.assertEqual(resp_inad.status_code, 200)
+        dev42 = next(d for d in resp_inad.data["devedores"] if d["unidade"]["id"] == casa42.id)
+        self.assertEqual(dev42["responsavel"]["telefone"], "(85) 99988-7766")
+        self.assertIn("/api/publico/aviso-debito/", dev42["aviso_debito_public_url"])
+
+        # 3. Preparar link público temporário (15 dias) para o PDF do boleto
+        conteudo_boleto = b"%PDF-1.4 conteudo_boleto_casa_42"
+        resp_prep = auth_client.post(
+            "/api/financeiro/boletos/preparar-links-whatsapp/",
+            data={
+                "payload": json.dumps(
+                    {
+                        "mes_referencia": "OUTUBRO/2026",
+                        "data_vencimento": "05/11/2026",
+                        "dias_validade": 15,
+                        "unidades_inadimplentes_ids": [casa42.id],
+                    }
+                ),
+                f"boleto_unidade_{casa42.id}": SimpleUploadedFile(
+                    "42_LUIRTON.pdf", conteudo_boleto, content_type="application/pdf"
+                ),
+            },
+            format="multipart",
+            HTTP_X_CONDOMINIO_ID=str(self.condominio.id),
+        )
+        self.assertEqual(resp_prep.status_code, 200)
+        self.assertEqual(resp_prep.data["total_boletos_salvos"], 1)
+        info_boleto = resp_prep.data["boletos_por_unidade"][str(casa42.id)][0]
+        token_boleto = info_boleto["token"]
+        self.assertIn(f"/api/publico/boleto/{token_boleto}/", info_boleto["url"])
+
+        # 4. Cliente ANÔNIMO (sem login / sem JWT) baixa ambos os PDFs pelas URLs públicas curtas!
+        anon_client = APIClient()
+
+        resp_pub_boleto = anon_client.get(f"/api/publico/boleto/{token_boleto}/")
+        self.assertEqual(resp_pub_boleto.status_code, 200)
+        self.assertEqual(resp_pub_boleto["Content-Type"], "application/pdf")
+        self.assertEqual(resp_pub_boleto.content, conteudo_boleto)
+
+        # 4b. Modo Serverless (VERCEL/Turso): salva e serve o PDF direto do banco sem usar pasta media/
+        import os
+        from unittest.mock import patch
+        with patch.dict(os.environ, {"VERCEL": "1"}):
+            resp_prep_db = auth_client.post(
+                "/api/financeiro/boletos/preparar-links-whatsapp/",
+                data={
+                    "payload": json.dumps({"mes_referencia": "NOVEMBRO/2026", "data_vencimento": "05/12/2026"}),
+                    f"boleto_unidade_{casa42.id}": SimpleUploadedFile(
+                        "42_SERVERLESS.pdf", b"%PDF-1.4 boleto_turso_blob", content_type="application/pdf"
+                    ),
+                },
+                format="multipart",
+                HTTP_X_CONDOMINIO_ID=str(self.condominio.id),
+            )
+            self.assertEqual(resp_prep_db.status_code, 200)
+            tk_db = resp_prep_db.data["boletos_por_unidade"][str(casa42.id)][0]["token"]
+            reg_serverless = BoletoTemporarioPublico.objects.get(token=tk_db)
+            self.assertFalse(bool(reg_serverless.arquivo_pdf))
+            self.assertEqual(bytes(reg_serverless.conteudo_pdf), b"%PDF-1.4 boleto_turso_blob")
+
+            resp_dl_db = anon_client.get(f"/api/publico/boleto/{tk_db}/")
+            self.assertEqual(resp_dl_db.status_code, 200)
+            self.assertEqual(resp_dl_db.content, b"%PDF-1.4 boleto_turso_blob")
+
+        reg_db = BoletoTemporarioPublico.objects.get(token=token_boleto)
+        self.assertEqual(reg_db.acessos, 1)
+
+        resp_pub_aviso = anon_client.get(f"/api/publico/aviso-debito/{token_aviso}/")
+        self.assertEqual(resp_pub_aviso.status_code, 200)
+        self.assertEqual(resp_pub_aviso["Content-Type"], "application/pdf")
+        self.assertTrue(resp_pub_aviso.content.startswith(b"%PDF"))
+
+        # 5. Token adulterado ou expirado deve ser recusado com segurança
+        resp_adulterado = anon_client.get(f"/api/publico/aviso-debito/{token_aviso}XYZ/")
+        self.assertEqual(resp_adulterado.status_code, 400)
+
+        reg_db.expira_em = timezone.now() - timedelta(hours=1)
+        reg_db.save(update_fields=["expira_em"])
+        resp_expirado = anon_client.get(f"/api/publico/boleto/{token_boleto}/")
+        self.assertEqual(resp_expirado.status_code, 410)
+        self.assertFalse(BoletoTemporarioPublico.objects.filter(token=token_boleto).exists())
+
+
 
 
 
