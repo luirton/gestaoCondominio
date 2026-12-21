@@ -17,9 +17,13 @@
     </div>
 
     <!-- Subsíndico Protection Notice -->
-    <div v-if="authStore.isSubSindico" class="p-3 bg-amber-50 rounded-xl border border-amber-200 text-amber-900 text-xs flex items-center gap-2">
+    <div v-if="authStore.isSubSindico && !authStore.hasFullSindicoAccess" class="p-3 bg-amber-50 rounded-xl border border-amber-200 text-amber-900 text-xs flex items-center gap-2">
       <span class="text-base">ℹ️</span>
-      <span>Como <strong>Subsíndico</strong>, você possui acesso de visualização aos usuários e perfis do condomínio. A criação, edição e exclusão de contas de usuário é reservada exclusivamente ao <strong>Síndico</strong>.</span>
+      <span>Como <strong>Subsíndico</strong>, você possui acesso de visualização aos usuários e perfis do condomínio. A criação, edição e exclusão de contas de usuário é reservada ao <strong>Síndico</strong> (ou Subsíndico com acesso total autorizado).</span>
+    </div>
+    <div v-else-if="authStore.isSubSindico && authStore.hasFullSindicoAccess" class="p-3 bg-indigo-50 rounded-xl border border-indigo-200 text-indigo-900 text-xs flex items-center gap-2">
+      <span class="text-base">🛡️</span>
+      <span>Você está atuando como <strong>Subsíndico</strong> com <strong>mesmo acesso do Síndico</strong> autorizado pela gestão.</span>
     </div>
 
     <!-- Alert -->
@@ -83,6 +87,9 @@
                     class="inline-flex items-center gap-1 mr-2 px-2 py-0.5 rounded-md text-[11px] bg-blue-50 text-blue-800 border border-blue-200"
                   >
                     <span>{{ v.perfil_nome }}</span>
+                    <span v-if="v.perfil === 'SUBSINDICO' && v.acesso_total_sindico" class="px-1.5 py-0.2 rounded bg-indigo-600 text-white text-[10px] font-bold" title="Subsíndico com mesmo acesso do Síndico">
+                      Acesso Total
+                    </span>
                     <span class="text-slate-400">@ {{ v.condominio_nome }}</span>
                   </div>
                 </div>
@@ -210,6 +217,24 @@
                 </select>
               </div>
             </div>
+
+            <div v-if="perfilForm.perfil === 'SUBSINDICO'" class="flex items-start space-x-2 p-2.5 bg-indigo-50/80 border border-indigo-200 rounded-xl mt-2">
+              <input
+                id="subAcessoTotal"
+                v-model="perfilForm.acesso_total_sindico"
+                type="checkbox"
+                class="mt-0.5 rounded border-indigo-300 text-indigo-600 focus:ring-indigo-500"
+              />
+              <label for="subAcessoTotal" class="text-indigo-950 font-medium cursor-pointer">
+                <span class="block font-bold">Conceder mesmo acesso do Síndico</span>
+                <span class="text-[11px] text-indigo-700 font-normal">
+                  O usuário mantém o nome e cargo de <strong>Subsíndico</strong>, mas passa a ter todas as permissões do Síndico (incluindo gestão de usuários, contas bancárias e exclusões).
+                </span>
+              </label>
+            </div>
+            <p v-else-if="perfilForm.perfil === 'SINDICO'" class="text-[11px] text-blue-700 font-medium">
+              💡 O condomínio pode ter mais de um usuário com perfil de Síndico simultaneamente.
+            </p>
           </div>
 
           <div class="flex items-center space-x-2 pt-1">
@@ -289,6 +314,7 @@ const form = ref({
 const perfilForm = ref({
   condominio: "",
   perfil: "CONDOMINO",
+  acesso_total_sindico: false,
 })
 
 const fetchAuxiliaryData = async () => {
@@ -348,11 +374,13 @@ const openModal = (item = null) => {
     if (vinculoAtual) {
       perfilForm.value.condominio = vinculoAtual.condominio
       perfilForm.value.perfil = vinculoAtual.perfil
+      perfilForm.value.acesso_total_sindico = !!vinculoAtual.acesso_total_sindico
     } else {
       const defaultCondoId = activeCondoId || (condominios.value[0]?.id || "")
       perfilForm.value = {
         condominio: defaultCondoId,
         perfil: "CONDOMINO",
+        acesso_total_sindico: false,
       }
     }
   } else {
@@ -373,6 +401,7 @@ const openModal = (item = null) => {
     perfilForm.value = {
       condominio: defaultCondoId,
       perfil: "CONDOMINO",
+      acesso_total_sindico: false,
     }
   }
   showModal.value = true
@@ -383,10 +412,12 @@ const saveUsuario = async () => {
   modalErrorMessage.value = ""
   try {
     let userId = selectedId.value
+    const acessoTotal = perfilForm.value.perfil === "SUBSINDICO" ? !!perfilForm.value.acesso_total_sindico : false
     const payload = {
       ...form.value,
       condominio_id: perfilForm.value.condominio,
       perfil: perfilForm.value.perfil,
+      acesso_total_sindico: acessoTotal,
     }
 
     if (isEditing.value) {
@@ -405,8 +436,13 @@ const saveUsuario = async () => {
         usuario: userId,
         condominio: perfilForm.value.condominio,
         perfil: perfilForm.value.perfil,
+        acesso_total_sindico: acessoTotal,
         ativo: true,
       })
+    }
+
+    if (userId && Number(userId) === Number(authStore.user?.id)) {
+      await authStore.fetchCurrentUser()
     }
 
     showModal.value = false

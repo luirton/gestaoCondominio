@@ -47,6 +47,8 @@ from .permissions import (
     CondominioGlobalPermission,
     UserManagementPermission,
     get_user_profiles,
+    has_sindico_full_access,
+    subsindico_has_full_access,
 )
 
 Usuario = get_user_model()
@@ -536,6 +538,16 @@ class CurrentUserView(APIView):
     def get(self, request):
         user = request.user
         vinculos_qs = user.condominios.filter(ativo=True).select_related("condominio", "perfil")
+        cargos_acesso_total_condos = set()
+        if hasattr(user, "pessoa") and user.pessoa:
+            cargos_acesso_total_condos = set(
+                user.pessoa.cargos_gestao.filter(
+                    ativo=True,
+                    cargo="SUBSINDICO",
+                    acesso_total_sindico=True,
+                ).values_list("condominio_id", flat=True)
+            )
+
         vinculos_data = [
             {
                 "id": v.id,
@@ -543,6 +555,11 @@ class CurrentUserView(APIView):
                 "condominio_nome": v.condominio.nome,
                 "perfil_codigo": v.perfil.codigo,
                 "perfil_nome": v.perfil.nome,
+                "acesso_total_sindico": bool(
+                    v.perfil.codigo == "SINDICO"
+                    or v.acesso_total_sindico
+                    or (v.perfil.codigo == "SUBSINDICO" and v.condominio_id in cargos_acesso_total_condos)
+                ),
             }
             for v in vinculos_qs
         ]
@@ -551,12 +568,14 @@ class CurrentUserView(APIView):
         if hasattr(user, "pessoa") and user.pessoa:
             for cg in user.pessoa.cargos_gestao.filter(ativo=True).select_related("condominio"):
                 if cg.condominio_id not in condos_adicionados:
+                    codigo_cargo = "CONSELHEIRO" if cg.cargo in ["CONSELHEIRO_FISCAL", "CONSELHEIRO_CONSULTIVO"] else cg.cargo
                     vinculos_data.append({
                         "id": f"cargo_{cg.id}",
                         "condominio_id": cg.condominio.id,
                         "condominio_nome": cg.condominio.nome,
-                        "perfil_codigo": cg.cargo,
+                        "perfil_codigo": codigo_cargo,
                         "perfil_nome": cg.get_cargo_display(),
+                        "acesso_total_sindico": bool(codigo_cargo == "SINDICO" or (codigo_cargo == "SUBSINDICO" and cg.acesso_total_sindico)),
                     })
                     condos_adicionados.add(cg.condominio_id)
             for vu in user.pessoa.vinculos_unidade.filter(data_fim__isnull=True).select_related("unidade__condominio"):
@@ -567,6 +586,7 @@ class CurrentUserView(APIView):
                         "condominio_nome": vu.unidade.condominio.nome,
                         "perfil_codigo": "CONDOMINO",
                         "perfil_nome": "Condômino",
+                        "acesso_total_sindico": False,
                     })
                     condos_adicionados.add(vu.unidade.condominio_id)
 
@@ -608,6 +628,7 @@ class CurrentUserView(APIView):
             "pessoa_nome": user.pessoa.nome if hasattr(user, "pessoa") and user.pessoa else None,
             "perfis": perfis,
             "perfil_principal": perfil_principal,
+            "subsindico_acesso_total": subsindico_has_full_access(user),
             "vinculos_condominios": vinculos_data,
             "unidades_vinculadas": unidades_vinculadas,
         })
@@ -663,6 +684,7 @@ class DashboardStatsView(APIView):
                 "data_inicio": m.data_inicio,
                 "data_fim": m.data_fim,
                 "isento_condominio": m.isento_condominio,
+                "acesso_total_sindico": m.acesso_total_sindico,
                 "unidade": get_unidade_str(m.pessoa, m.condominio_id),
                 "condominio_nome": m.condominio.nome,
             }
@@ -691,14 +713,14 @@ class DashboardStatsView(APIView):
                 "condominio_nome": f.condominio.nome,
             })
 
+        active_condo_id = active_condo.id if active_condo else None
+        is_sindico = has_sindico_full_access(user, request=request, condominio_id=active_condo_id)
         active_role = request.headers.get("X-Active-Role") or request.query_params.get("active_role")
         if active_role:
-            is_sindico = (active_role == "SINDICO")
-            is_gestao = is_sindico or active_role in ["SUBSINDICO", "CONSELHEIRO"]
+            is_gestao = is_sindico or active_role in ["SINDICO", "SUBSINDICO", "CONSELHEIRO"]
         else:
             perfis = get_user_profiles(user, request=request)
-            is_sindico = user.is_superuser or "SINDICO" in perfis
-            is_gestao = is_sindico or any(p in ["SUBSINDICO", "CONSELHEIRO"] for p in perfis)
+            is_gestao = is_sindico or any(p in ["SINDICO", "SUBSINDICO", "CONSELHEIRO"] for p in perfis)
 
         # 3. Informações da Última Prestação de Contas
         ultima_prestacao = None
@@ -709,8 +731,9 @@ class DashboardStatsView(APIView):
             if condos is not None:
                 periodos_qs = periodos_qs.filter(condominio_id__in=condos)
 
-            # Para os outros perfis (Condômino, SubSíndico, Conselheiro), carregar SOMENTE prestação PUBLICADA
-            if not is_sindico:
+            # Gestores (Síndico e Subsíndico) visualizam períodos em qualquer status; demais apenas PUBLICADA
+            pode_ver_nao_publicada = is_sindico or (active_role == "SUBSINDICO" if active_role else "SUBSINDICO" in get_user_profiles(user, request=request))
+            if not pode_ver_nao_publicada:
                 periodos_qs = periodos_qs.filter(status=PeriodoPrestacao.StatusPeriodo.PUBLICADO)
 
             p = periodos_qs.order_by("-data_inicio_prestacao").first()
@@ -742,11 +765,11 @@ class DashboardStatsView(APIView):
                         "diferenca_saldo": float(t["diferenca_saldo"]),
                         "observacao_diferenca": t.get("observacao_diferenca", ""),
                     },
-                    "cotas_pagas": p.cotas.filter(data_pagamento__isnull=False, isento=False).count() if is_sindico else None,
-                    "cotas_pendentes": p.cotas.filter(data_pagamento__isnull=True, isento=False).count() if is_sindico else None,
-                    "cotas_isentas": p.cotas.filter(isento=True).count() if is_sindico else None,
-                    "cotas_total": p.cotas.filter(isento=False).count() if is_sindico else None,
-                    "unidades_total": p.cotas.count() if is_sindico else None,
+                    "cotas_pagas": p.cotas.filter(data_pagamento__isnull=False, isento=False).count() if pode_ver_nao_publicada else None,
+                    "cotas_pendentes": p.cotas.filter(data_pagamento__isnull=True, isento=False).count() if pode_ver_nao_publicada else None,
+                    "cotas_isentas": p.cotas.filter(isento=True).count() if pode_ver_nao_publicada else None,
+                    "cotas_total": p.cotas.filter(isento=False).count() if pode_ver_nao_publicada else None,
+                    "unidades_total": p.cotas.count() if pode_ver_nao_publicada else None,
                 }
         except Exception:
             pass
@@ -929,6 +952,19 @@ class CargoCondominialViewSet(viewsets.ModelViewSet):
         condos = get_request_condominios(self.request)
         if condos is not None and condominio.id not in condos:
             raise PermissionDenied("Você não tem permissão para cadastrar mandatos neste condomínio.")
+        if serializer.validated_data.get("acesso_total_sindico") and not has_sindico_full_access(
+            self.request.user, request=self.request, condominio_id=condominio.id
+        ):
+            raise PermissionDenied("Apenas o Síndico pode conceder acesso total de Síndico a um Subsíndico.")
+        serializer.save()
+
+    def perform_update(self, serializer):
+        instance = self.get_object()
+        novo_acesso_total = serializer.validated_data.get("acesso_total_sindico", instance.acesso_total_sindico)
+        if novo_acesso_total != instance.acesso_total_sindico and not has_sindico_full_access(
+            self.request.user, request=self.request, condominio_id=instance.condominio_id
+        ):
+            raise PermissionDenied("Apenas o Síndico pode conceder ou revogar o acesso total de Síndico de um Subsíndico.")
         serializer.save()
 
 
@@ -986,6 +1022,8 @@ class UsuarioCondominioViewSet(viewsets.ModelViewSet):
         condominio_id = request.data.get("condominio")
         perfil_codigo = request.data.get("perfil")
         ativo = request.data.get("ativo", True)
+        acesso_total_enviado = "acesso_total_sindico" in request.data
+        acesso_total_sindico = bool(request.data.get("acesso_total_sindico", False))
 
         if usuario_id and condominio_id:
             vinculo = UsuarioCondominio.objects.filter(usuario_id=usuario_id, condominio_id=condominio_id).first()
@@ -995,8 +1033,19 @@ class UsuarioCondominioViewSet(viewsets.ModelViewSet):
                         vinculo.perfil = Perfil.objects.get(codigo=perfil_codigo)
                     except Perfil.DoesNotExist:
                         return Response({"perfil": ["Perfil informado não existe."]}, status=status.HTTP_400_BAD_REQUEST)
+                if vinculo.perfil.codigo != "SUBSINDICO":
+                    vinculo.acesso_total_sindico = False
+                elif acesso_total_enviado:
+                    vinculo.acesso_total_sindico = acesso_total_sindico
                 vinculo.ativo = ativo
                 vinculo.save()
+                if vinculo.usuario.pessoa_id and vinculo.perfil.codigo == "SUBSINDICO":
+                    CargoCondominial.objects.filter(
+                        pessoa_id=vinculo.usuario.pessoa_id,
+                        condominio_id=condominio_id,
+                        cargo=CargoCondominial.TipoCargo.SUBSINDICO,
+                        ativo=True,
+                    ).update(acesso_total_sindico=vinculo.acesso_total_sindico)
                 serializer = self.get_serializer(vinculo)
                 return Response(serializer.data, status=status.HTTP_200_OK)
 
@@ -1393,7 +1442,7 @@ class EspacoComumPermission(permissions.BasePermission):
             return True
         profiles = get_user_profiles(request.user, request=request)
         if request.method == "DELETE":
-            return "SINDICO" in profiles
+            return has_sindico_full_access(request.user, request=request)
         return any(p in profiles for p in ["SINDICO", "SUBSINDICO"])
 
 
@@ -1786,8 +1835,8 @@ class ReservaEspacoViewSet(viewsets.ModelViewSet):
 
     def destroy(self, request, *args, **kwargs):
         reserva = self.get_object()
-        if not (request.user.is_superuser or "SINDICO" in get_user_profiles(request.user, request, reserva.condominio_id)):
-            raise PermissionDenied("Apenas o Síndico pode excluir permanentemente registros do histórico. Utilize Cancelar.")
+        if not has_sindico_full_access(request.user, request=request, condominio_id=reserva.condominio_id):
+            raise PermissionDenied("Apenas o Síndico (ou Subsíndico com acesso total) pode excluir permanentemente registros do histórico. Utilize Cancelar.")
         return super().destroy(request, *args, **kwargs)
 
     @action(detail=True, methods=["post"], url_path="reagendar")

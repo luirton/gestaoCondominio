@@ -31,7 +31,7 @@ class Command(BaseCommand):
             {
                 "codigo": Perfil.CodigoPerfil.SUBSINDICO,
                 "nome": "Subsíndico",
-                "descricao": "Acesso total operacional, exceto exclusão de usuários e configurações críticas.",
+                "descricao": "Acesso operacional de gestão, podendo receber acesso total equivalente ao Síndico quando autorizado.",
             },
             {
                 "codigo": Perfil.CodigoPerfil.CONSELHEIRO,

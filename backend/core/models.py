@@ -319,17 +319,23 @@ class CargoCondominial(TimeStampedModel):
         verbose_name="Isento de Condomínio",
         help_text="Se marcado, o titular deste cargo tem isenção da taxa de cota condominial da sua unidade.",
     )
+    acesso_total_sindico = models.BooleanField(
+        default=False,
+        verbose_name="Acesso Total de Síndico",
+        help_text="Se marcado para um Subsíndico(a), concede exatamente as mesmas permissões do Síndico mantendo o cargo/nome de Subsíndico.",
+    )
 
     class Meta:
         verbose_name = "Cargo Condominial / Mandato"
         verbose_name_plural = "Cargos Condominiais / Mandatos"
         ordering = ["-data_inicio"]
         constraints = [
-            # Só um mandato ativo por cargo/condomínio
+            # Evita duplicar o mesmo cargo ativo para a mesma pessoa no mesmo condomínio,
+            # permitindo múltiplos Síndicos, Subsíndicos ou Conselheiros ativos simultaneamente.
             models.UniqueConstraint(
-                fields=["condominio", "cargo"],
+                fields=["condominio", "pessoa", "cargo"],
                 condition=models.Q(ativo=True, data_fim__isnull=True),
-                name="unique_cargo_ativo_por_condominio",
+                name="unique_pessoa_cargo_ativo_por_condominio",
             ),
         ]
 
@@ -408,6 +414,11 @@ class UsuarioCondominio(TimeStampedModel):
         on_delete=models.PROTECT,
         related_name="vinculos",
         verbose_name="Perfil de Acesso",
+    )
+    acesso_total_sindico = models.BooleanField(
+        default=False,
+        verbose_name="Mesmo Acesso do Síndico",
+        help_text="Quando ativo para o perfil Subsíndico, concede todas as permissões de Síndico mantendo o nome de Subsíndico.",
     )
     ativo = models.BooleanField(default=True, verbose_name="Ativo")
 

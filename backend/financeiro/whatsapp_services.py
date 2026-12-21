@@ -25,6 +25,13 @@ def _usar_banco_serverless_para_pdf() -> bool:
     temporários do PDF diretamente no banco (coluna BinaryField `conteudo_pdf`), que também é
     limpo automaticamente após a expiração de 15 dias.
     """
+    try:
+        from config.db_switcher import get_active_target_name
+
+        if get_active_target_name() == "turso":
+            return True
+    except Exception:
+        pass
     if os.getenv("VERCEL") or os.getenv("TURSO_DATABASE_URL") or os.getenv("TURSO_DB_URL"):
         return True
     modo = os.getenv("PUBLIC_PDF_STORAGE_MODE", "").strip().lower()

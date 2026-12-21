@@ -270,9 +270,12 @@
                   🛡️
                 </div>
                 <div>
-                  <div class="flex items-center gap-2">
+                  <div class="flex items-center gap-2 flex-wrap">
                     <span class="px-2 py-0.5 bg-indigo-100 text-indigo-800 text-[10px] font-extrabold uppercase rounded-full">
                       Subsíndico(a)
+                    </span>
+                    <span v-if="sub.acesso_total_sindico && (authStore.isSindico || authStore.isSubSindico)" class="px-2 py-0.5 bg-emerald-100 text-emerald-800 text-[10px] font-bold rounded-full">
+                      Acesso Total
                     </span>
                     <span v-if="sub.unidade" class="text-xs text-slate-500 font-medium">
                       Unidade: <strong class="text-slate-800">{{ sub.unidade }}</strong>
@@ -429,7 +432,7 @@ const stats = ref({})
 const roleTitle = computed(() => {
   const map = {
     SINDICO: "Síndico (Acesso Total)",
-    SUBSINDICO: "Subsíndico (Operacional)",
+    SUBSINDICO: authStore.isSubSindicoAcessoTotal ? "Subsíndico (Acesso Total)" : "Subsíndico (Operacional)",
     CONSELHEIRO: "Conselheiro Fiscal/Consultivo (Auditoria)",
     CONDOMINO: "Condômino",
     FUNCIONARIO: "Funcionário / Operacional",

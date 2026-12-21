@@ -12,9 +12,9 @@
     "semantic_hash": "dc1d14b8620f0bbfd17c2192a70c25da"
   },
   "backend/config/settings.py": {
-    "mtime": 1797629356.1262739,
-    "seen": 1797629506.2884946,
-    "ast_hash": "5d501af5968f8491d15040b10af86fe3",
+    "mtime": 1797856145.7084842,
+    "seen": 1797856395.0556138,
+    "ast_hash": "1f1f03f9298a1e927055c124c4feea7b",
     "semantic_hash": ""
   },
   "backend/config/urls.py": {
@@ -36,9 +36,9 @@
     "semantic_hash": "d41d8cd98f00b204e9800998ecf8427e"
   },
   "backend/core/admin.py": {
-    "mtime": 1797544064.3308947,
-    "seen": 1797544503.039301,
-    "ast_hash": "c4fc333c147aa5eee622bd61098ae637",
+    "mtime": 1797856719.5117364,
+    "seen": 1797857146.956419,
+    "ast_hash": "eac4ed57e79bf160d829bc624121a0dd",
     "semantic_hash": ""
   },
   "backend/core/apps.py": {
@@ -54,10 +54,10 @@
     "semantic_hash": "d41d8cd98f00b204e9800998ecf8427e"
   },
   "backend/core/management/commands/seed_initial_data.py": {
-    "mtime": 1793315615.0557687,
-    "seen": 1796848223.0212705,
-    "ast_hash": "b6caf76ae1b213e3c0cfbadb5b8cea5d",
-    "semantic_hash": "b6caf76ae1b213e3c0cfbadb5b8cea5d"
+    "mtime": 1797856869.5928895,
+    "seen": 1797857146.956439,
+    "ast_hash": "4f941f21a6e1f95ce8016d38dd8baa67",
+    "semantic_hash": ""
   },
   "backend/core/migrations/0001_initial.py": {
     "mtime": 1793315576.6501706,
@@ -78,9 +78,9 @@
     "semantic_hash": "d41d8cd98f00b204e9800998ecf8427e"
   },
   "backend/core/models.py": {
-    "mtime": 1797544045.1206298,
-    "seen": 1797544503.0393264,
-    "ast_hash": "981e47b6276e461fdad17e3dbb4ccffc",
+    "mtime": 1797856719.473354,
+    "seen": 1797857146.956462,
+    "ast_hash": "8e976c23544146ff76a06f6514a65f23",
     "semantic_hash": ""
   },
   "backend/core/pagination.py": {
@@ -90,33 +90,33 @@
     "semantic_hash": "07e2270d21cf64d28ed3cdb773cead12"
   },
   "backend/core/permissions.py": {
-    "mtime": 1793638505.7149599,
-    "seen": 1796848223.0212836,
-    "ast_hash": "6e130e766c3a9f5d6606dd13365d3516",
-    "semantic_hash": "6e130e766c3a9f5d6606dd13365d3516"
+    "mtime": 1797856776.781905,
+    "seen": 1797857146.9564686,
+    "ast_hash": "ff4e494026ca1059866e8cc28e75eeb8",
+    "semantic_hash": ""
   },
   "backend/core/serializers.py": {
-    "mtime": 1797544112.6023257,
-    "seen": 1797544503.0393333,
-    "ast_hash": "ea2f6e7506a5a812a69aca3e7d8fa548",
+    "mtime": 1797857082.9371505,
+    "seen": 1797857146.9564714,
+    "ast_hash": "40981604372a274754fd0156b9e1b30b",
     "semantic_hash": ""
   },
   "backend/core/tests.py": {
-    "mtime": 1797544456.0520504,
-    "seen": 1797544503.0393357,
-    "ast_hash": "91bd6fb0b31ff0c9162c16e2f1cbd669",
+    "mtime": 1797856964.1870096,
+    "seen": 1797857146.9564743,
+    "ast_hash": "ef1f29c6b920590ae70fb972e6dd2d31",
     "semantic_hash": ""
   },
   "backend/core/urls.py": {
-    "mtime": 1797544202.1963367,
-    "seen": 1797544503.0393379,
-    "ast_hash": "903a9bc7f341d0fbf3d048f1e8bac73e",
+    "mtime": 1797856120.4078095,
+    "seen": 1797856395.0556746,
+    "ast_hash": "bc79db58ac04c79e8a2885fe57dd1ecd",
     "semantic_hash": ""
   },
   "backend/core/views.py": {
-    "mtime": 1797544193.079839,
-    "seen": 1797544503.0393403,
-    "ast_hash": "d8d0ac84681518ef869903d0e9009de1",
+    "mtime": 1797856869.4745514,
+    "seen": 1797857146.95648,
+    "ast_hash": "69ef302d6d4c6bd47c5f1c6e1239197e",
     "semantic_hash": ""
   },
   "backend/financeiro/__init__.py": {
@@ -252,9 +252,9 @@
     "semantic_hash": ""
   },
   "backend/financeiro/views.py": {
-    "mtime": 1797369747.5142276,
-    "seen": 1797369859.8788555,
-    "ast_hash": "785b7473d175e8ebefc279da5a08636e",
+    "mtime": 1797856869.5436454,
+    "seen": 1797857146.9565606,
+    "ast_hash": "424f6d2f220c7e717d8901b1938ada1e",
     "semantic_hash": ""
   },
   "backend/manage.py": {
@@ -294,9 +294,9 @@
     "semantic_hash": ""
   },
   "frontend/src/layouts/AppLayout.vue": {
-    "mtime": 1797544416.9890418,
-    "seen": 1797544503.0394351,
-    "ast_hash": "b801a8e34b38e534f031518587871cfd",
+    "mtime": 1797856932.8460007,
+    "seen": 1797857146.9565916,
+    "ast_hash": "a2f76be5ca09ff8981fd502c43612096",
     "semantic_hash": ""
   },
   "frontend/src/main.js": {
@@ -312,9 +312,9 @@
     "semantic_hash": ""
   },
   "frontend/src/stores/auth.js": {
-    "mtime": 1797175803.502383,
-    "seen": 1797176016.2686567,
-    "ast_hash": "ce5ad1392522031be5128b44efc1d932",
+    "mtime": 1797856932.7939515,
+    "seen": 1797857146.9566004,
+    "ast_hash": "ba0c5ed602850f7716605b98a3a8030b",
     "semantic_hash": ""
   },
   "frontend/src/style.css": {
@@ -342,9 +342,9 @@
     "semantic_hash": "2e5b68184900ff8a50a0c58eb05364c9"
   },
   "frontend/src/views/CargosView.vue": {
-    "mtime": 1797283499.7268596,
-    "seen": 1797283780.7569582,
-    "ast_hash": "bbdd2062feb6cf8d276313202d08c4cd",
+    "mtime": 1797856932.9513762,
+    "seen": 1797857146.9566185,
+    "ast_hash": "8fc9d24b18bd0932630f6778ea6d774d",
     "semantic_hash": ""
   },
   "frontend/src/views/CondominiosView.vue": {
@@ -354,9 +354,9 @@
     "semantic_hash": ""
   },
   "frontend/src/views/DashboardView.vue": {
-    "mtime": 1797283499.18234,
-    "seen": 1797283780.7569673,
-    "ast_hash": "72047c9fa380e937ef2b8012ef6ce930",
+    "mtime": 1797856932.987806,
+    "seen": 1797857146.9566274,
+    "ast_hash": "f813e3079df3366800b519b8b98af406",
     "semantic_hash": ""
   },
   "frontend/src/views/FuncionariosView.vue": {
@@ -396,9 +396,9 @@
     "semantic_hash": ""
   },
   "frontend/src/views/UsuariosView.vue": {
-    "mtime": 1797283499.8179321,
-    "seen": 1797283780.756988,
-    "ast_hash": "7fae6ff3d85d28d5b5e8d21d714a7af7",
+    "mtime": 1797856932.9121933,
+    "seen": 1797857146.956654,
+    "ast_hash": "b421ccac219ce91704cf4a9b92d242e8",
     "semantic_hash": ""
   },
   "frontend/src/views/VinculosView.vue": {
@@ -414,9 +414,9 @@
     "semantic_hash": ""
   },
   "frontend/src/views/prestacao/ConfiguracaoPeriodoView.vue": {
-    "mtime": 1797283791.2578797,
-    "seen": 1797283823.6287405,
-    "ast_hash": "9099630de400c595458853451e6159ab",
+    "mtime": 1797856933.0288322,
+    "seen": 1797857146.9566631,
+    "ast_hash": "c053cde1ba6d1f0fd5c6b351391987ec",
     "semantic_hash": ""
   },
   "frontend/src/views/prestacao/DashboardFinanceiroView.vue": {
@@ -474,9 +474,9 @@
     "semantic_hash": "41b9a81a281972b963138679cff93b8f"
   },
   "admin-painel/index.html": {
-    "mtime": 1797283799.2186377,
-    "seen": 1797283823.628771,
-    "ast_hash": "a75afb34429e3efaebe03bfc8e250655",
+    "mtime": 1797856241.2158885,
+    "seen": 1797856395.0558693,
+    "ast_hash": "dcd152aa984b9da9864b6a13e3ad8b13",
     "semantic_hash": ""
   },
   "backend/requirements.txt": {
@@ -558,9 +558,9 @@
     "semantic_hash": ""
   },
   "backend/financeiro/whatsapp_services.py": {
-    "mtime": 1797629382.6518588,
-    "seen": 1797629506.288653,
-    "ast_hash": "157bda2fd6578966b8900457bcb06f1e",
+    "mtime": 1797856060.3213887,
+    "seen": 1797856395.0557523,
+    "ast_hash": "08d14eb4752865419236fe0c989240a2",
     "semantic_hash": ""
   },
   "frontend/src/utils/whatsapp.js": {
@@ -579,6 +579,30 @@
     "mtime": 1797629435.1693559,
     "seen": 1797629506.2887955,
     "ast_hash": "0de99a477d70490ebfa30576daecff34",
+    "semantic_hash": ""
+  },
+  "backend/config/db_switcher.py": {
+    "mtime": 1797857006.570825,
+    "seen": 1797857146.9564,
+    "ast_hash": "df71c996f24a4ee1d112fdc699c61fc3",
+    "semantic_hash": ""
+  },
+  "backend/core/authentication.py": {
+    "mtime": 1797856145.6749043,
+    "seen": 1797856395.0556319,
+    "ast_hash": "001a7103e0de572800b3cb94cff53323",
+    "semantic_hash": ""
+  },
+  "backend/core/db_admin_views.py": {
+    "mtime": 1797856299.329519,
+    "seen": 1797856395.0556347,
+    "ast_hash": "52874efc2674360c0b3f77f208affe61",
+    "semantic_hash": ""
+  },
+  "backend/core/migrations/0005_remove_cargocondominial_unique_cargo_ativo_por_condominio_and_more.py": {
+    "mtime": 1797856731.874014,
+    "seen": 1797857146.9564555,
+    "ast_hash": "8e0d157b52c36e71398b7f2bf308cd8e",
     "semantic_hash": ""
   },
   "frontend/package-lock.json": {

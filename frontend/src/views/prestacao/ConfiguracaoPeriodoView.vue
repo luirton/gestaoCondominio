@@ -444,20 +444,36 @@
                   4. Assinatura do Síndico
                 </h4>
                 <p class="text-[11px] text-slate-500">
-                  Preenchimento automático do síndico ativo. Bloqueado para edição direta.
+                  Preenchimento automático do síndico ativo. Caso exista mais de um síndico, selecione o responsável pela assinatura.
                 </p>
               </div>
-              <button
-                type="button"
-                @click="carregarSindicoAtivo"
-                class="text-[11px] px-2.5 py-1 rounded-md bg-blue-50 text-blue-700 hover:bg-blue-100 font-semibold border border-blue-200 transition flex items-center gap-1 shadow-xs"
-                title="Sincroniza automaticamente o nome e CPF do síndico ativo no condomínio"
-              >
-                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                </svg>
-                Sincronizar Síndico Ativo
-              </button>
+              <div class="flex flex-wrap items-center gap-2">
+                <select
+                  v-if="sindicosAtivos.length > 1"
+                  @change="selecionarSindicoAssinatura($event.target.value)"
+                  class="text-[11px] px-2.5 py-1 rounded-md bg-white text-slate-700 font-semibold border border-blue-200 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                >
+                  <option
+                    v-for="s in sindicosAtivos"
+                    :key="s.id"
+                    :value="s.id"
+                    :selected="s.nome === form.sindico_nome"
+                  >
+                    {{ s.nome }}
+                  </option>
+                </select>
+                <button
+                  type="button"
+                  @click="carregarSindicoAtivo"
+                  class="text-[11px] px-2.5 py-1 rounded-md bg-blue-50 text-blue-700 hover:bg-blue-100 font-semibold border border-blue-200 transition flex items-center gap-1 shadow-xs"
+                  title="Sincroniza automaticamente o nome e CPF do síndico ativo no condomínio"
+                >
+                  <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                  </svg>
+                  Sincronizar Síndico Ativo
+                </button>
+              </div>
             </div>
             <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div>
@@ -823,11 +839,22 @@ async function onCondominioChange() {
   }
 }
 
+const sindicosAtivos = ref([])
+
+function selecionarSindicoAssinatura(mandatoId) {
+  const escolhido = sindicosAtivos.value.find((s) => String(s.id) === String(mandatoId))
+  if (escolhido) {
+    form.value.sindico_nome = escolhido.nome
+    form.value.sindico_cpf = escolhido.cpf || ""
+  }
+}
+
 async function carregarSindicoAtivo() {
   const condId = form.value.condominio || localStorage.getItem("active_condominio_id")
   if (!condId) return
   try {
     const res = await financeiroApi.getSindicoAtivo(condId)
+    sindicosAtivos.value = res.data?.sindicos || []
     if (res.data?.nome) {
       form.value.sindico_nome = res.data.nome
       form.value.sindico_cpf = res.data.cpf || ""
@@ -898,6 +925,12 @@ async function openModal(periodo = null) {
       seletorMesAno.value = periodo.mes_referencia.substring(0, 7)
     }
     inicializarSaldosContasForm(periodo)
+    try {
+      const resSind = await financeiroApi.getSindicoAtivo(condId)
+      sindicosAtivos.value = resSind.data?.sindicos || []
+    } catch (_) {
+      sindicosAtivos.value = []
+    }
   } else {
     editingId.value = null
 

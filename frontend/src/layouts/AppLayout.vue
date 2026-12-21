@@ -226,7 +226,7 @@
             class="w-full text-xs bg-slate-950/90 border border-slate-700/80 rounded-xl px-2.5 py-1.5 text-slate-200 focus:outline-none focus:border-blue-500"
           >
             <option value="SINDICO">Síndico (Total)</option>
-            <option value="SUBSINDICO">Subsíndico</option>
+            <option value="SUBSINDICO">{{ authStore.isSubSindicoAcessoTotal ? 'Subsíndico (Acesso Total)' : 'Subsíndico' }}</option>
             <option value="CONSELHEIRO">Conselheiro</option>
             <option value="CONDOMINO">Condômino</option>
             <option value="FUNCIONARIO">Funcionário</option>

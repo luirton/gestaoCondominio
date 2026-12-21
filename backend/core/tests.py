@@ -11,6 +11,7 @@ from .models import (
     Unidade,
     Pessoa,
     VinculoPessoaUnidade,
+    CargoCondominial,
     UsuarioCondominio,
     ConfiguracaoSMTP,
     EspacoComum,
@@ -587,5 +588,158 @@ class CondominioAPITestCase(TestCase):
         })
         self.assertEqual(resp_cancel_sub.status_code, status.HTTP_200_OK)
         self.assertEqual(resp_cancel_sub.data["status"], "CANCELADA")
+
+    def test_multiplos_sindicos_ativos_no_mesmo_condominio(self):
+        p_sind1 = Pessoa.objects.create(nome="Síndico Principal", cpf="701.701.701-01", email="s1@condo.com")
+        p_sind2 = Pessoa.objects.create(nome="Co-Síndica Geral", cpf="702.702.702-02", email="s2@condo.com")
+
+        self.client.force_authenticate(user=self.user_sindico)
+
+        # Cadastra o primeiro mandato ativo de SINDICO sem data_fim
+        r1 = self.client.post("/api/cargos-condominiais/", {
+            "condominio": self.condominio.id,
+            "pessoa": p_sind1.id,
+            "cargo": "SINDICO",
+            "data_inicio": date.today().isoformat(),
+            "ativo": True,
+        })
+        self.assertEqual(r1.status_code, status.HTTP_201_CREATED)
+
+        # Cadastra o segundo mandato ativo de SINDICO sem data_fim no mesmo condomínio (deve ser permitido)
+        r2 = self.client.post("/api/cargos-condominiais/", {
+            "condominio": self.condominio.id,
+            "pessoa": p_sind2.id,
+            "cargo": "SINDICO",
+            "data_inicio": date.today().isoformat(),
+            "ativo": True,
+        })
+        self.assertEqual(r2.status_code, status.HTTP_201_CREATED)
+
+        # Tentar duplicar a MESMA pessoa no mesmo cargo ativo deve falhar
+        r_dup = self.client.post("/api/cargos-condominiais/", {
+            "condominio": self.condominio.id,
+            "pessoa": p_sind1.id,
+            "cargo": "SINDICO",
+            "data_inicio": date.today().isoformat(),
+            "ativo": True,
+        })
+        self.assertEqual(r_dup.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Endpoint sindico-ativo retorna a lista de síndicos ativos
+        resp_ativos = self.client.get(f"/api/financeiro/periodos/sindico-ativo/?condominio={self.condominio.id}")
+        self.assertEqual(resp_ativos.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(resp_ativos.data["sindicos"]), 2)
+
+        # Dois usuários distintos com perfil SINDICO no mesmo condomínio também funcionam normalmente
+        u_s1 = Usuario.objects.create_user(username="sindico_1", password="password123", pessoa=p_sind1)
+        u_s2 = Usuario.objects.create_user(username="sindico_2", password="password123", pessoa=p_sind2)
+        UsuarioCondominio.objects.create(usuario=u_s1, condominio=self.condominio, perfil=self.perfil_sindico, ativo=True)
+        UsuarioCondominio.objects.create(usuario=u_s2, condominio=self.condominio, perfil=self.perfil_sindico, ativo=True)
+        self.assertEqual(
+            UsuarioCondominio.objects.filter(condominio=self.condominio, perfil=self.perfil_sindico, ativo=True).count(),
+            3,  # user_sindico do setUp + u_s1 + u_s2
+        )
+
+    def test_subsindico_com_acesso_total_mantendo_nome_subsindico(self):
+        perfil_sub, _ = Perfil.objects.get_or_create(
+            codigo=Perfil.CodigoPerfil.SUBSINDICO,
+            defaults={"nome": "Subsíndico", "descricao": "Subsíndico"},
+        )
+        p_sub = Pessoa.objects.create(nome="Roberto Subsíndico", cpf="808.808.808-08", email="roberto@condo.com")
+        user_sub = Usuario.objects.create_user(
+            username="roberto_sub",
+            email="roberto@condo.com",
+            password="password123",
+            pessoa=p_sub,
+        )
+        vinculo = UsuarioCondominio.objects.create(
+            usuario=user_sub,
+            condominio=self.condominio,
+            perfil=perfil_sub,
+            acesso_total_sindico=False,
+            ativo=True,
+        )
+        mandato = CargoCondominial.objects.create(
+            condominio=self.condominio,
+            pessoa=p_sub,
+            cargo=CargoCondominial.TipoCargo.SUBSINDICO,
+            data_inicio=date.today(),
+            ativo=True,
+            acesso_total_sindico=False,
+        )
+
+        # 1. Sem autorização do Síndico, o Subsíndico não pode criar usuários, nem contas bancárias, nem auto-elevar seu mandato
+        self.client.force_authenticate(user=user_sub)
+        resp_negado = self.client.post("/api/usuarios/", {
+            "username": "teste_bloqueado",
+            "password": "password123",
+        })
+        self.assertEqual(resp_negado.status_code, status.HTTP_403_FORBIDDEN)
+
+        resp_auto_elevacao = self.client.patch(f"/api/cargos-condominiais/{mandato.id}/", {
+            "acesso_total_sindico": True,
+        })
+        self.assertEqual(resp_auto_elevacao.status_code, status.HTTP_403_FORBIDDEN)
+
+        # 2. O Síndico concede o mesmo acesso que ele ao Subsíndico mantendo o perfil SUBSINDICO
+        self.client.force_authenticate(user=self.user_sindico)
+        resp_concede = self.client.put(f"/api/usuarios/{user_sub.id}/", {
+            "username": "roberto_sub",
+            "email": "roberto@condo.com",
+            "condominio_id": self.condominio.id,
+            "perfil": "SUBSINDICO",
+            "acesso_total_sindico": True,
+            "is_active": True,
+        })
+        self.assertEqual(resp_concede.status_code, status.HTTP_200_OK)
+
+        vinculo.refresh_from_db()
+        mandato.refresh_from_db()
+        self.assertEqual(vinculo.perfil.codigo, "SUBSINDICO")
+        self.assertTrue(vinculo.acesso_total_sindico)
+        self.assertTrue(mandato.acesso_total_sindico)
+
+        # 3. /api/auth/me/ mantém perfil_principal == SUBSINDICO e informa subsindico_acesso_total == True
+        self.client.force_authenticate(user=user_sub)
+        resp_me = self.client.get("/api/auth/me/")
+        self.assertEqual(resp_me.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp_me.data["perfil_principal"], "SUBSINDICO")
+        self.assertTrue(resp_me.data["subsindico_acesso_total"])
+        self.assertEqual(resp_me.data["vinculos_condominios"][0]["perfil_nome"], "Subsíndico")
+        self.assertTrue(resp_me.data["vinculos_condominios"][0]["acesso_total_sindico"])
+
+        # 4. Agora, atuando como SUBSINDICO (mesmo enviando X-Active-Role: SUBSINDICO), possui acesso total de Síndico:
+        # pode criar/excluir usuários e criar/excluir contas bancárias
+        resp_cria_user = self.client.post(
+            "/api/usuarios/",
+            {
+                "username": "morador_criado_pelo_sub",
+                "email": "m_sub@condo.com",
+                "password": "password123",
+                "condominio_id": self.condominio.id,
+                "perfil": "CONDOMINO",
+            },
+            HTTP_X_ACTIVE_ROLE="SUBSINDICO",
+        )
+        self.assertEqual(resp_cria_user.status_code, status.HTTP_201_CREATED)
+
+        resp_cria_conta = self.client.post(
+            "/api/financeiro/contas-bancarias/",
+            {
+                "condominio": self.condominio.id,
+                "banco_nome": "Banco Inter",
+                "tipo_conta": "CORRENTE",
+                "descricao": "Conta Principal",
+                "conta": "99887-6",
+            },
+            HTTP_X_ACTIVE_ROLE="SUBSINDICO",
+        )
+        self.assertEqual(resp_cria_conta.status_code, status.HTTP_201_CREATED)
+
+        resp_del_user = self.client.delete(
+            f"/api/usuarios/{resp_cria_user.data['id']}/",
+            HTTP_X_ACTIVE_ROLE="SUBSINDICO",
+        )
+        self.assertEqual(resp_del_user.status_code, status.HTTP_204_NO_CONTENT)
 
 

@@ -43,6 +43,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "corsheaders.middleware.CorsMiddleware",  # Deve ficar no topo
+    "config.db_switcher.DatabaseSwitchMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -74,11 +75,34 @@ WSGI_APPLICATION = "config.wsgi.application"
 # Custom User Model
 AUTH_USER_MODEL = "core.Usuario"
 
-# Database: Turso (libSQL HTTP) quando TURSO_DATABASE_URL/TURSO_DB_URL estiver definido,
-# PostgreSQL via DB_ENGINE=postgresql, ou SQLite local por padrão no desenvolvimento.
+# Database: Suporte simultâneo a SQLite Local e Turso (libSQL HTTP), permitindo
+# alternar facilmente pelo Super Painel Administrativo Local sem reiniciar o servidor.
 DB_ENGINE = os.getenv("DB_ENGINE", "sqlite3")
 TURSO_DATABASE_URL = (os.getenv("TURSO_DATABASE_URL") or os.getenv("TURSO_DB_URL") or "").strip()
 TURSO_AUTH_TOKEN = (os.getenv("TURSO_AUTH_TOKEN") or "").strip()
+
+# Carrega eventual configuração local do Turso salva pelo Super Painel (`backend/.turso_local.json`)
+_LOCAL_TURSO_CFG_FILE = BASE_DIR / ".turso_local.json"
+_LOCAL_TURSO_URL = ""
+_LOCAL_TURSO_TOKEN = ""
+if _LOCAL_TURSO_CFG_FILE.exists():
+    try:
+        import json as _json
+
+        _saved_cfg = _json.loads(_LOCAL_TURSO_CFG_FILE.read_text(encoding="utf-8"))
+        if isinstance(_saved_cfg, dict):
+            _LOCAL_TURSO_URL = (_saved_cfg.get("turso_url") or "").strip()
+            _LOCAL_TURSO_TOKEN = (_saved_cfg.get("turso_auth_token") or "").strip()
+    except Exception:
+        pass
+
+_EFFECTIVE_TURSO_URL = _LOCAL_TURSO_URL or TURSO_DATABASE_URL
+_EFFECTIVE_TURSO_TOKEN = _LOCAL_TURSO_TOKEN or TURSO_AUTH_TOKEN
+
+_SQLITE_LOCAL_DB = {
+    "ENGINE": "django.db.backends.sqlite3",
+    "NAME": BASE_DIR / "db.sqlite3",
+}
 
 if TURSO_DATABASE_URL or DB_ENGINE in ("turso", "libsql"):
     DATABASES = {
@@ -89,7 +113,8 @@ if TURSO_DATABASE_URL or DB_ENGINE in ("turso", "libsql"):
             "OPTIONS": {
                 "timeout": int(os.getenv("TURSO_TIMEOUT", "30")),
             },
-        }
+        },
+        "local": _SQLITE_LOCAL_DB,
     }
 elif DB_ENGINE == "postgresql":
     DATABASES = {
@@ -100,15 +125,26 @@ elif DB_ENGINE == "postgresql":
             "PASSWORD": os.getenv("DB_PASSWORD", "postgres"),
             "HOST": os.getenv("DB_HOST", "localhost"),
             "PORT": os.getenv("DB_PORT", "5432"),
-        }
+        },
+        "local": _SQLITE_LOCAL_DB,
     }
 else:
     DATABASES = {
-        "default": {
-            "ENGINE": "django.db.backends.sqlite3",
-            "NAME": BASE_DIR / "db.sqlite3",
-        }
+        "default": _SQLITE_LOCAL_DB,
+        "local": _SQLITE_LOCAL_DB,
     }
+
+if _EFFECTIVE_TURSO_URL:
+    DATABASES["turso"] = {
+        "ENGINE": "django_libsql",
+        "NAME": _EFFECTIVE_TURSO_URL,
+        "AUTH_TOKEN": _EFFECTIVE_TURSO_TOKEN,
+        "OPTIONS": {
+            "timeout": int(os.getenv("TURSO_TIMEOUT", "30")),
+        },
+    }
+
+DATABASE_ROUTERS = ["config.db_switcher.DynamicDatabaseRouter"]
 
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
@@ -137,7 +173,7 @@ FILE_UPLOAD_MAX_MEMORY_SIZE = 52428800
 # Django REST Framework
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "core.authentication.SwitchableDBJWTAuthentication",
     ),
     "DEFAULT_PERMISSION_CLASSES": (
         "rest_framework.permissions.IsAuthenticated",
@@ -184,4 +220,8 @@ CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOW_HEADERS = list(default_headers) + [
     "x-condominio-id",
     "x-active-role",
+    "x-database-target",
+]
+CORS_EXPOSE_HEADERS = [
+    "X-Active-Database",
 ]

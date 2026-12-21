@@ -53,9 +53,9 @@ class FuncionarioAdmin(admin.ModelAdmin):
 
 @admin.register(CargoCondominial)
 class CargoCondominialAdmin(admin.ModelAdmin):
-    list_display = ["pessoa", "condominio", "cargo", "data_inicio", "data_fim", "ativo"]
+    list_display = ["pessoa", "condominio", "cargo", "acesso_total_sindico", "isento_condominio", "data_inicio", "data_fim", "ativo"]
     search_fields = ["pessoa__nome", "condominio__nome"]
-    list_filter = ["cargo", "ativo", "condominio"]
+    list_filter = ["cargo", "acesso_total_sindico", "ativo", "condominio"]
 
 
 @admin.register(Perfil)
@@ -80,9 +80,9 @@ class CustomUserAdmin(UserAdmin):
 
 @admin.register(UsuarioCondominio)
 class UsuarioCondominioAdmin(admin.ModelAdmin):
-    list_display = ["usuario", "condominio", "perfil", "ativo"]
+    list_display = ["usuario", "condominio", "perfil", "acesso_total_sindico", "ativo"]
     search_fields = ["usuario__username", "condominio__nome", "perfil__nome"]
-    list_filter = ["perfil", "ativo", "condominio"]
+    list_filter = ["perfil", "acesso_total_sindico", "ativo", "condominio"]
 
 
 @admin.register(ConfiguracaoSMTP)

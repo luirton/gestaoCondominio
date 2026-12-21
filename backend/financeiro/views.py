@@ -12,7 +12,13 @@ from decimal import Decimal
 
 from core.models import CargoCondominial
 from core.views import get_request_condominios
-from core.permissions import IsSindico, IsSindicoOrSubSindico, ContaBancariaPermission, get_user_profiles
+from core.permissions import (
+    IsSindico,
+    IsSindicoOrSubSindico,
+    ContaBancariaPermission,
+    get_user_profiles,
+    has_sindico_full_access,
+)
 from .models import (
     ContaBancaria,
     PeriodoPrestacao,
@@ -121,9 +127,8 @@ class PeriodoPrestacaoViewSet(viewsets.ModelViewSet):
         )
 
     def perform_destroy(self, instance):
-        user_profiles = get_user_profiles(self.request.user)
-        if not self.request.user.is_superuser and "SINDICO" not in user_profiles:
-            raise PermissionDenied("Apenas o Síndico ou Administrador pode excluir um período de prestação.")
+        if not has_sindico_full_access(self.request.user, request=self.request, condominio_id=instance.condominio_id):
+            raise PermissionDenied("Apenas o Síndico (ou Subsíndico com acesso total) pode excluir um período de prestação.")
         if instance.status == PeriodoPrestacao.StatusPeriodo.PUBLICADO and not self.request.user.is_superuser:
             raise ValidationError("Período publicado não pode ser excluído diretamente. Reabra-o primeiro.")
 
@@ -296,21 +301,41 @@ class PeriodoPrestacaoViewSet(viewsets.ModelViewSet):
                 condominio_id = conds[0]
 
         if not condominio_id:
-            return Response({"nome": "", "cpf": "", "cargo": ""})
+            return Response({"nome": "", "cpf": "", "cargo": "", "sindicos": []})
 
-        cargo = CargoCondominial.objects.filter(
+        cargos_qs = CargoCondominial.objects.filter(
             condominio_id=condominio_id,
             cargo=CargoCondominial.TipoCargo.SINDICO,
             ativo=True,
-        ).select_related("pessoa").first()
+        ).select_related("pessoa").order_by("data_inicio", "id")
 
-        if cargo and cargo.pessoa:
+        sindicos_lista = [
+            {
+                "id": c.id,
+                "pessoa_id": c.pessoa_id,
+                "nome": c.pessoa.nome,
+                "cpf": c.pessoa.cpf or "",
+                "cargo": c.get_cargo_display(),
+            }
+            for c in cargos_qs
+            if c.pessoa
+        ]
+
+        # Se o usuário logado for um dos síndicos ativos, prioriza o próprio para assinatura padrão
+        preferido = None
+        if getattr(request.user, "pessoa_id", None):
+            preferido = next((s for s in sindicos_lista if s["pessoa_id"] == request.user.pessoa_id), None)
+        if not preferido and sindicos_lista:
+            preferido = sindicos_lista[0]
+
+        if preferido:
             return Response({
-                "nome": cargo.pessoa.nome,
-                "cpf": cargo.pessoa.cpf or "",
-                "cargo": cargo.get_cargo_display(),
+                "nome": preferido["nome"],
+                "cpf": preferido["cpf"],
+                "cargo": preferido["cargo"],
+                "sindicos": sindicos_lista,
             })
-        return Response({"nome": "", "cpf": "", "cargo": ""})
+        return Response({"nome": "", "cpf": "", "cargo": "", "sindicos": []})
 
     @action(detail=True, methods=["post"], url_path="gerar-despesas-fixas")
     def gerar_despesas_fixas(self, request, pk=None):
@@ -583,13 +608,15 @@ class DespesaViewSet(viewsets.ModelViewSet):
         if conds is not None:
             qs = qs.filter(periodo__condominio_id__in=conds)
 
-        # Se não for síndico, despesas só podem ser consultadas se o período for PUBLICADO
+        # Se não for síndico ou subsíndico, despesas só podem ser consultadas se o período for PUBLICADO
         active_role = self.request.headers.get("X-Active-Role") or self.request.query_params.get("active_role")
         if active_role:
-            if active_role != "SINDICO":
+            if active_role not in ["SINDICO", "SUBSINDICO"]:
                 qs = qs.filter(periodo__status=PeriodoPrestacao.StatusPeriodo.PUBLICADO)
-        elif not self.request.user.is_superuser and "SINDICO" not in get_user_profiles(self.request.user, request=self.request):
-            qs = qs.filter(periodo__status=PeriodoPrestacao.StatusPeriodo.PUBLICADO)
+        else:
+            user_profiles = get_user_profiles(self.request.user, request=self.request)
+            if not self.request.user.is_superuser and "SINDICO" not in user_profiles and "SUBSINDICO" not in user_profiles:
+                qs = qs.filter(periodo__status=PeriodoPrestacao.StatusPeriodo.PUBLICADO)
 
         return qs
 
