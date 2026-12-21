@@ -29,7 +29,9 @@ def _config_file_path() -> Path:
 
 
 def load_local_db_config() -> dict[str, Any]:
-    """Lê a configuração local salva pelo Super Painel (se existir)."""
+    """Lê a configuração local salva pelo Super Painel (se existir). Nunca usada no Vercel."""
+    if os.getenv("VERCEL"):
+        return {}
     path = _config_file_path()
     if not path.exists():
         return {}
@@ -55,6 +57,9 @@ def get_effective_turso_credentials() -> tuple[str, str, str]:
     1. Credenciais salvas no painel local (`.turso_local.json`), se preenchidas.
     2. Caso contrário, variáveis de ambiente (`TURSO_DATABASE_URL` / `TURSO_DB_URL` e `TURSO_AUTH_TOKEN`).
     """
+    if os.getenv("VERCEL"):
+        return "turso"
+
     cfg = load_local_db_config()
     file_url = (cfg.get("turso_url") or "").strip()
     file_token = (cfg.get("turso_auth_token") or "").strip()
@@ -154,6 +159,9 @@ def get_global_default_target() -> str:
     - Localmente, respeita `default_target` salvo em `.turso_local.json` (se `turso` e configurado),
       ou o que foi definido no `.env`.
     """
+    if os.getenv("VERCEL"):
+        return "turso"
+
     cfg = load_local_db_config()
     pref = (cfg.get("default_target") or "").strip().lower()
     if pref == "turso" and is_turso_configured():
@@ -174,6 +182,9 @@ def resolve_alias_for_target(target: str | None) -> str:
     """
     Traduz o alvo lógico (`local` ou `turso`) para o alias real em `settings.DATABASES`.
     """
+    if os.getenv("VERCEL"):
+        return "default"
+
     t = (target or "").strip().lower()
     if t == "turso":
         if sync_turso_connection_settings():

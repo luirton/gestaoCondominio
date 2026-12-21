@@ -82,10 +82,11 @@ TURSO_DATABASE_URL = (os.getenv("TURSO_DATABASE_URL") or os.getenv("TURSO_DB_URL
 TURSO_AUTH_TOKEN = (os.getenv("TURSO_AUTH_TOKEN") or "").strip()
 
 # Carrega eventual configuração local do Turso salva pelo Super Painel (`backend/.turso_local.json`)
+# Em produção/Vercel (`VERCEL` definido), usa exclusivamente as variáveis de ambiente.
 _LOCAL_TURSO_CFG_FILE = BASE_DIR / ".turso_local.json"
 _LOCAL_TURSO_URL = ""
 _LOCAL_TURSO_TOKEN = ""
-if _LOCAL_TURSO_CFG_FILE.exists():
+if not os.getenv("VERCEL") and _LOCAL_TURSO_CFG_FILE.exists():
     try:
         import json as _json
 
