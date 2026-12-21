@@ -387,6 +387,10 @@ class DatabaseMigrateTursoView(APIView):
         try:
             call_command("migrate", database="turso", interactive=False, verbosity=1, stdout=out, stderr=out)
 
+            # Garante que todos os perfis padrão (SINDICO, SUBSINDICO, CONSELHEIRO, CONDOMINO, FUNCIONARIO) existam no Turso
+            from core.serializers import ensure_default_perfis
+            ensure_default_perfis(using="turso")
+
             # Se não houver nenhum superuser no Turso ainda, replica o superuser atual do banco local
             created_admin = False
             if not Usuario.objects.using("turso").filter(is_superuser=True).exists():

@@ -39,6 +39,8 @@ from .serializers import (
     EspacoComumSerializer,
     ReservaEspacoSerializer,
     BloqueioEspacoSerializer,
+    ensure_default_perfis,
+    get_or_create_perfil_by_codigo,
 )
 from .permissions import (
     IsSindico,
@@ -976,6 +978,10 @@ class PerfilViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = PerfilSerializer
     permission_classes = [permissions.IsAuthenticated]
 
+    def get_queryset(self):
+        ensure_default_perfis()
+        return Perfil.objects.all()
+
 
 # ---------------------------------------------------------------------------
 # ViewSet: Usuário (Scoped)
@@ -1026,11 +1032,13 @@ class UsuarioCondominioViewSet(viewsets.ModelViewSet):
         acesso_total_sindico = bool(request.data.get("acesso_total_sindico", False))
 
         if usuario_id and condominio_id:
+            if perfil_codigo in ["SINDICO", "SUBSINDICO", "CONSELHEIRO", "CONDOMINO", "FUNCIONARIO"]:
+                get_or_create_perfil_by_codigo(perfil_codigo)
             vinculo = UsuarioCondominio.objects.filter(usuario_id=usuario_id, condominio_id=condominio_id).first()
             if vinculo:
                 if perfil_codigo:
                     try:
-                        vinculo.perfil = Perfil.objects.get(codigo=perfil_codigo)
+                        vinculo.perfil = get_or_create_perfil_by_codigo(perfil_codigo)
                     except Perfil.DoesNotExist:
                         return Response({"perfil": ["Perfil informado não existe."]}, status=status.HTTP_400_BAD_REQUEST)
                 if vinculo.perfil.codigo != "SUBSINDICO":

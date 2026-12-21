@@ -145,6 +145,56 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
         return data
 
 
+DEFAULT_PERFIS = {
+    Perfil.CodigoPerfil.SINDICO: (
+        "Síndico",
+        "Acesso total ao sistema, relatórios, cadastros e parametrizações.",
+    ),
+    Perfil.CodigoPerfil.SUBSINDICO: (
+        "Subsíndico",
+        "Acesso operacional de gestão, podendo receber acesso total equivalente ao Síndico quando autorizado.",
+    ),
+    Perfil.CodigoPerfil.CONSELHEIRO: (
+        "Conselheiro",
+        "Visualiza relatórios e prestação de contas, sem permissão de edição.",
+    ),
+    Perfil.CodigoPerfil.CONDOMINO: (
+        "Condômino",
+        "Vê apenas seus dados, suas unidades, seus boletos e comunicados.",
+    ),
+    Perfil.CodigoPerfil.FUNCIONARIO: (
+        "Funcionário",
+        "Acesso operacional restrito, sem acesso ao módulo financeiro.",
+    ),
+}
+
+
+def ensure_default_perfis(using=None):
+    """
+    Garante que todos os 5 perfis padrão existam no banco ativo (ou no alias `using` informado).
+    Evita o erro 'Perfil informado não existe' em bancos novos (como Turso recém-migrado).
+    """
+    mgr = Perfil.objects.using(using) if using else Perfil.objects
+    existentes = set(mgr.values_list("codigo", flat=True))
+    for codigo, (nome, descricao) in DEFAULT_PERFIS.items():
+        if codigo not in existentes:
+            mgr.get_or_create(
+                codigo=codigo,
+                defaults={"nome": nome, "descricao": descricao},
+            )
+
+
+def get_or_create_perfil_by_codigo(perfil_codigo: str):
+    if perfil_codigo in DEFAULT_PERFIS:
+        nome, descricao = DEFAULT_PERFIS[perfil_codigo]
+        obj, _ = Perfil.objects.get_or_create(
+            codigo=perfil_codigo,
+            defaults={"nome": nome, "descricao": descricao},
+        )
+        return obj
+    return Perfil.objects.get(codigo=perfil_codigo)
+
+
 # ---------------------------------------------------------------------------
 # Perfil Serializer
 # ---------------------------------------------------------------------------
@@ -637,7 +687,7 @@ class UsuarioSerializer(serializers.ModelSerializer):
 
         if condominio_id and perfil_codigo:
             try:
-                perfil_obj = Perfil.objects.get(codigo=perfil_codigo)
+                perfil_obj = get_or_create_perfil_by_codigo(perfil_codigo)
                 acesso_efetivo = acesso_total_sindico if perfil_codigo == "SUBSINDICO" else False
                 UsuarioCondominio.objects.update_or_create(
                     usuario=user,
@@ -671,7 +721,7 @@ class UsuarioSerializer(serializers.ModelSerializer):
 
         if condominio_id and perfil_codigo:
             try:
-                perfil_obj = Perfil.objects.get(codigo=perfil_codigo)
+                perfil_obj = get_or_create_perfil_by_codigo(perfil_codigo)
                 defaults = {"perfil": perfil_obj, "ativo": True}
                 if perfil_codigo != "SUBSINDICO":
                     defaults["acesso_total_sindico"] = False
