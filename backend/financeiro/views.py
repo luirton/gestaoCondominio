@@ -12,7 +12,13 @@ from decimal import Decimal
 
 from core.models import CargoCondominial
 from core.views import get_request_condominios
-from core.permissions import IsSindico, IsSindicoOrSubSindico, ContaBancariaPermission, get_user_profiles
+from core.permissions import (
+    IsSindico,
+    IsSindicoOrSubSindico,
+    ContaBancariaPermission,
+    get_user_profiles,
+    has_sindico_full_access,
+)
 from .models import (
     ContaBancaria,
     PeriodoPrestacao,
@@ -39,6 +45,9 @@ from .services import (
     gerar_cotas_iniciais,
     exportar_relatorio_pdf,
     exportar_relatorio_excel,
+    extrair_mes_ano_prestacao,
+    obter_destinatarios_condominos_prestacao,
+    enviar_prestacao_email_condominos,
 )
 
 
@@ -118,9 +127,8 @@ class PeriodoPrestacaoViewSet(viewsets.ModelViewSet):
         )
 
     def perform_destroy(self, instance):
-        user_profiles = get_user_profiles(self.request.user)
-        if not self.request.user.is_superuser and "SINDICO" not in user_profiles:
-            raise PermissionDenied("Apenas o Síndico ou Administrador pode excluir um período de prestação.")
+        if not has_sindico_full_access(self.request.user, request=self.request, condominio_id=instance.condominio_id):
+            raise PermissionDenied("Apenas o Síndico (ou Subsíndico com acesso total) pode excluir um período de prestação.")
         if instance.status == PeriodoPrestacao.StatusPeriodo.PUBLICADO and not self.request.user.is_superuser:
             raise ValidationError("Período publicado não pode ser excluído diretamente. Reabra-o primeiro.")
 
@@ -229,6 +237,58 @@ class PeriodoPrestacaoViewSet(viewsets.ModelViewSet):
         response["Content-Disposition"] = f'attachment; filename="{nome_arquivo}"'
         return response
 
+    @action(detail=True, methods=["get", "post"], url_path="enviar-email-condominos")
+    def enviar_email_condominos(self, request, pk=None):
+        """
+        GET: Retorna resumo dos condôminos destinatários com e-mail, nome do anexo PDF e modelo padrão.
+        POST: Dispara a prestação de contas resumida em PDF para todos os condôminos do condomínio.
+        """
+        periodo = self.get_object()
+        user_profiles = get_user_profiles(request.user, request=request)
+        if not request.user.is_superuser and "SINDICO" not in user_profiles and "SUBSINDICO" not in user_profiles:
+            raise PermissionDenied("Apenas o Síndico ou Subsíndico pode enviar a prestação de contas para os condôminos.")
+
+        rotulo_barra, rotulo_espaco = extrair_mes_ano_prestacao(periodo)
+        nome_arquivo = f"Prestacao_Contas_{rotulo_barra.replace('/', '_')}.pdf"
+
+        if request.method.lower() == "get":
+            destinatarios, sem_email = obter_destinatarios_condominos_prestacao(periodo.condominio)
+            return Response({
+                "periodo_id": periodo.id,
+                "condominio_nome": periodo.condominio.nome,
+                "mes_ano_barra": rotulo_barra,
+                "mes_ano_espaco": rotulo_espaco,
+                "nome_arquivo": nome_arquivo,
+                "assunto_sugerido": f"PRESTAÇÃO DE CONTAS RESUMIDA - {rotulo_barra}",
+                "mensagem_sugerida": (
+                    "Boa noite , prezados condôminos.\n"
+                    f"Estou encaminhando em anexo a prestação de contas resumida, referente ao mês de  {rotulo_espaco}.\n"
+                    "Atenciosamente, Administração"
+                ),
+                "mensagem_html_sugerida": (
+                    "<p>Boa noite , prezados condôminos.</p>"
+                    f"<p>Estou encaminhando em anexo a prestação de contas resumida, referente ao mês de  <strong>{rotulo_espaco}</strong>.</p>"
+                    "<p>Atenciosamente, Administração</p>"
+                ),
+                "total_destinatarios": len(destinatarios),
+                "total_sem_email": len(sem_email),
+                "destinatarios": destinatarios,
+            })
+
+        assunto = request.data.get("assunto") or ""
+        mensagem = request.data.get("mensagem") or ""
+        mensagem_html = request.data.get("mensagem_html") or ""
+        resultado = enviar_prestacao_email_condominos(
+            periodo,
+            assunto=assunto,
+            mensagem=mensagem,
+            mensagem_html=mensagem_html,
+            usuario=request.user,
+        )
+        if not resultado["sucesso"]:
+            return Response(resultado, status=status.HTTP_400_BAD_REQUEST)
+        return Response(resultado, status=status.HTTP_200_OK)
+
     @action(detail=False, methods=["get"], url_path="sindico-ativo")
     def sindico_ativo(self, request):
         """
@@ -241,21 +301,41 @@ class PeriodoPrestacaoViewSet(viewsets.ModelViewSet):
                 condominio_id = conds[0]
 
         if not condominio_id:
-            return Response({"nome": "", "cpf": "", "cargo": ""})
+            return Response({"nome": "", "cpf": "", "cargo": "", "sindicos": []})
 
-        cargo = CargoCondominial.objects.filter(
+        cargos_qs = CargoCondominial.objects.filter(
             condominio_id=condominio_id,
             cargo=CargoCondominial.TipoCargo.SINDICO,
             ativo=True,
-        ).select_related("pessoa").first()
+        ).select_related("pessoa").order_by("data_inicio", "id")
 
-        if cargo and cargo.pessoa:
+        sindicos_lista = [
+            {
+                "id": c.id,
+                "pessoa_id": c.pessoa_id,
+                "nome": c.pessoa.nome,
+                "cpf": c.pessoa.cpf or "",
+                "cargo": c.get_cargo_display(),
+            }
+            for c in cargos_qs
+            if c.pessoa
+        ]
+
+        # Se o usuário logado for um dos síndicos ativos, prioriza o próprio para assinatura padrão
+        preferido = None
+        if getattr(request.user, "pessoa_id", None):
+            preferido = next((s for s in sindicos_lista if s["pessoa_id"] == request.user.pessoa_id), None)
+        if not preferido and sindicos_lista:
+            preferido = sindicos_lista[0]
+
+        if preferido:
             return Response({
-                "nome": cargo.pessoa.nome,
-                "cpf": cargo.pessoa.cpf or "",
-                "cargo": cargo.get_cargo_display(),
+                "nome": preferido["nome"],
+                "cpf": preferido["cpf"],
+                "cargo": preferido["cargo"],
+                "sindicos": sindicos_lista,
             })
-        return Response({"nome": "", "cpf": "", "cargo": ""})
+        return Response({"nome": "", "cpf": "", "cargo": "", "sindicos": []})
 
     @action(detail=True, methods=["post"], url_path="gerar-despesas-fixas")
     def gerar_despesas_fixas(self, request, pk=None):
@@ -528,13 +608,15 @@ class DespesaViewSet(viewsets.ModelViewSet):
         if conds is not None:
             qs = qs.filter(periodo__condominio_id__in=conds)
 
-        # Se não for síndico, despesas só podem ser consultadas se o período for PUBLICADO
+        # Se não for síndico ou subsíndico, despesas só podem ser consultadas se o período for PUBLICADO
         active_role = self.request.headers.get("X-Active-Role") or self.request.query_params.get("active_role")
         if active_role:
-            if active_role != "SINDICO":
+            if active_role not in ["SINDICO", "SUBSINDICO"]:
                 qs = qs.filter(periodo__status=PeriodoPrestacao.StatusPeriodo.PUBLICADO)
-        elif not self.request.user.is_superuser and "SINDICO" not in get_user_profiles(self.request.user, request=self.request):
-            qs = qs.filter(periodo__status=PeriodoPrestacao.StatusPeriodo.PUBLICADO)
+        else:
+            user_profiles = get_user_profiles(self.request.user, request=self.request)
+            if not self.request.user.is_superuser and "SINDICO" not in user_profiles and "SUBSINDICO" not in user_profiles:
+                qs = qs.filter(periodo__status=PeriodoPrestacao.StatusPeriodo.PUBLICADO)
 
         return qs
 
@@ -595,15 +677,20 @@ class AreaMoradorPrestacaoView(APIView):
         if not user.is_authenticated:
             return Response({"error": "Não autenticado"}, status=status.HTTP_401_UNAUTHORIZED)
 
-        # Encontra as unidades da pessoa logada
-        unidades_ids = []
-        if hasattr(user, "pessoa") and user.pessoa:
-            unidades_ids = list(
-                user.pessoa.vinculos_unidade.filter(data_fim__isnull=True).values_list("unidade_id", flat=True)
-            )
-
         conds = get_request_condominios(request)
         cond_param = request.headers.get("X-Condominio-Id") or request.query_params.get("condominio")
+
+        # Encontra as unidades da pessoa logada no condomínio ativo
+        unidades_ids = []
+        if hasattr(user, "pessoa") and user.pessoa:
+            v_qs = user.pessoa.vinculos_unidade.filter(data_fim__isnull=True)
+            if cond_param:
+                try:
+                    cid = int(cond_param)
+                    v_qs = v_qs.filter(unidade__condominio_id=cid)
+                except (ValueError, TypeError):
+                    pass
+            unidades_ids = list(v_qs.values_list("unidade_id", flat=True))
 
         periodos_publicados = PeriodoPrestacao.objects.filter(
             status=PeriodoPrestacao.StatusPeriodo.PUBLICADO
@@ -655,17 +742,38 @@ class AreaMoradorPrestacaoView(APIView):
                 "unidades_total": p.cotas.count(),
             })
 
-        # Cotas do morador
+        # Cotas do morador (apenas das unidades vinculadas ao usuário logado e de períodos PUBLICADOS)
         minhas_cotas = []
+        minhas_unidades = []
         if unidades_ids:
+            from core.models import Unidade
+            unidades_qs = Unidade.objects.filter(id__in=unidades_ids).order_by("identificador")
+            minhas_unidades = [
+                {"id": u.id, "identificador": u.identificador, "bloco": u.bloco_torre or ""}
+                for u in unidades_qs
+            ]
+
             cotas_qs = ReceitaCota.objects.filter(
-                unidade_id__in=unidades_ids
-            ).select_related("periodo", "unidade").order_by("-periodo__data_inicio_prestacao")
+                unidade_id__in=unidades_ids,
+                periodo__status=PeriodoPrestacao.StatusPeriodo.PUBLICADO
+            )
+            if cond_param:
+                try:
+                    cid = int(cond_param)
+                    cotas_qs = cotas_qs.filter(unidade__condominio_id=cid)
+                except (ValueError, TypeError):
+                    pass
+
+            cotas_qs = cotas_qs.select_related("periodo", "unidade").order_by(
+                "-periodo__data_inicio_prestacao", "unidade__identificador"
+            )
 
             for c in cotas_qs:
                 minhas_cotas.append({
                     "id": c.id,
+                    "unidade_id": c.unidade_id,
                     "unidade": c.unidade.identificador,
+                    "periodo_id": c.periodo_id,
                     "periodo_rotulo": c.periodo.mes_referencia_rotulo,
                     "data_vencimento": c.data_vencimento,
                     "valor_titulo": c.valor_titulo,
@@ -678,5 +786,6 @@ class AreaMoradorPrestacaoView(APIView):
 
         return Response({
             "prestacoes_publicadas": lista_prestas,
-            "minhas_cotas": minhas_cotas
+            "minhas_cotas": minhas_cotas,
+            "minhas_unidades": minhas_unidades,
         })

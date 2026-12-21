@@ -104,7 +104,7 @@
           </div>
         </div>
 
-        <div class="flex items-center gap-3 text-xs text-slate-600 bg-slate-50 px-4 py-2.5 rounded-lg border border-slate-200">
+        <div class="flex flex-wrap items-center gap-3 text-xs text-slate-600 bg-slate-50 px-4 py-2.5 rounded-lg border border-slate-200">
           <div>
             <span class="text-slate-400 block">Cotas Pagas</span>
             <strong class="text-emerald-600 text-sm font-bold">{{ periodoAtual.cotas_pagas }}</strong>
@@ -246,7 +246,7 @@
                 <span class="text-slate-700 font-bold">{{ item.rotulo }}</span>
                 <span class="text-slate-500">Saldo Mês: <strong class="text-blue-600">R$ {{ formatMoney(item.saldo_mes) }}</strong></span>
               </div>
-              <div class="grid grid-cols-2 gap-2 text-xs">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                 <div>
                   <div class="flex justify-between text-[11px] text-slate-500 mb-0.5">
                     <span>Receitas</span>

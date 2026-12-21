@@ -23,8 +23,8 @@
     </div>
 
     <!-- Search & Filter -->
-    <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-      <div class="w-full max-w-sm">
+    <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+      <div class="w-full sm:max-w-sm">
         <input
           v-model="searchQuery"
           @input="fetchCargos"
@@ -68,6 +68,9 @@
                   <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
                     {{ item.cargo_display }}
                   </span>
+                  <span v-if="item.cargo === 'SUBSINDICO' && item.acesso_total_sindico" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-300 flex items-center gap-1" title="Subsíndico com mesmo acesso do Síndico">
+                    🛡️ Acesso Total de Síndico
+                  </span>
                   <span v-if="item.isento_condominio" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-300 flex items-center gap-1" title="Isenção de cota condominial da unidade">
                     ★ Isento Cota
                   </span>
@@ -105,7 +108,7 @@
 
     <!-- Modal Form (z-50 com mensagem de erro DENTRO do popup) -->
     <div v-if="showModal" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
-      <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+      <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md max-h-[90vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         <div class="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
           <h3 class="font-bold text-sm text-slate-800">
             {{ isEditing ? 'Editar Mandato' : 'Novo Mandato Condominial' }}
@@ -113,7 +116,7 @@
           <button @click="showModal = false" class="text-slate-400 hover:text-slate-600 text-lg font-bold">&times;</button>
         </div>
 
-        <form @submit.prevent="saveCargo" class="p-5 space-y-4 text-xs">
+        <form @submit.prevent="saveCargo" class="p-5 space-y-4 text-xs overflow-y-auto">
           <!-- Alerta de Erro DENTRO do Modal -->
           <div v-if="modalErrorMessage" class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start justify-between">
             <div class="flex items-start">
@@ -152,9 +155,12 @@
               <option value="CONSELHEIRO_CONSULTIVO">Conselheiro(a) Consultivo</option>
               <option value="OUTRO">Outro Cargo</option>
             </select>
+            <p v-if="form.cargo === 'SINDICO'" class="text-[11px] text-blue-600 mt-1">
+              É permitido cadastrar mais de um Síndico(a) ativo(a) simultaneamente no condomínio.
+            </p>
           </div>
 
-          <div class="grid grid-cols-2 gap-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label class="block font-medium text-slate-700 mb-1">Início do Mandato *</label>
               <input v-model="form.data_inicio" required type="date" class="w-full px-3 py-2 border rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none" />
@@ -169,6 +175,21 @@
             <div class="flex items-center space-x-2">
               <input id="mandatoAtivo" v-model="form.ativo" type="checkbox" class="rounded border-slate-300 text-blue-600 focus:ring-blue-500" />
               <label for="mandatoAtivo" class="text-slate-700 font-medium">Mandato Vigente / Ativo</label>
+            </div>
+            <div v-if="form.cargo === 'SUBSINDICO'" class="flex items-start space-x-2 p-2.5 bg-indigo-50/70 border border-indigo-200 rounded-xl">
+              <input
+                id="acessoTotalSindicoCargo"
+                v-model="form.acesso_total_sindico"
+                :disabled="!authStore.hasFullSindicoAccess"
+                type="checkbox"
+                class="mt-0.5 rounded border-indigo-300 text-indigo-600 focus:ring-indigo-500 disabled:opacity-50"
+              />
+              <label for="acessoTotalSindicoCargo" class="text-indigo-900 font-medium cursor-pointer">
+                <span class="block font-bold">Mesmo Acesso do Síndico</span>
+                <span class="text-[11px] text-indigo-700 font-normal">
+                  Se marcado pelo Síndico, este Subsíndico(a) terá exatamente os mesmos acessos e permissões do Síndico no sistema, mantendo o nome de Subsíndico(a).
+                </span>
+              </label>
             </div>
             <div class="flex items-start space-x-2 p-2.5 bg-amber-50/70 border border-amber-200 rounded-xl">
               <input id="isentoCondominio" v-model="form.isento_condominio" type="checkbox" class="mt-0.5 rounded border-amber-300 text-amber-600 focus:ring-amber-500" />
@@ -221,6 +242,7 @@ const form = ref({
   data_fim: null,
   ativo: true,
   isento_condominio: false,
+  acesso_total_sindico: false,
 })
 
 const fetchAuxiliaryData = async () => {
@@ -271,7 +293,7 @@ const openModal = (item = null) => {
   if (item) {
     isEditing.value = true
     selectedId.value = item.id
-    form.value = { isento_condominio: false, ...item }
+    form.value = { isento_condominio: false, acesso_total_sindico: false, ...item }
   } else {
     isEditing.value = false
     selectedId.value = null
@@ -287,6 +309,7 @@ const openModal = (item = null) => {
       data_fim: null,
       ativo: true,
       isento_condominio: false,
+      acesso_total_sindico: false,
     }
   }
   showModal.value = true

@@ -20,6 +20,7 @@ backend/db.sqlite3
 backend/staticfiles/
 backend/media/
 backend/.env
+backend/.turso_local.json
 
 # Node.js / Vue
 node_modules/
@@ -39,3 +40,6 @@ yarn-error.log*
 *.swo
 .DS_Store
 Thumbs.db
+
+.vercel
+.env*

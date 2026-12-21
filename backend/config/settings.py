@@ -43,6 +43,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "corsheaders.middleware.CorsMiddleware",  # Deve ficar no topo
+    "config.db_switcher.DatabaseSwitchMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -74,10 +75,48 @@ WSGI_APPLICATION = "config.wsgi.application"
 # Custom User Model
 AUTH_USER_MODEL = "core.Usuario"
 
-# Database: SQLite por padrão no desenvolvimento, compatível com PostgreSQL via env vars
+# Database: Suporte simultâneo a SQLite Local e Turso (libSQL HTTP), permitindo
+# alternar facilmente pelo Super Painel Administrativo Local sem reiniciar o servidor.
 DB_ENGINE = os.getenv("DB_ENGINE", "sqlite3")
+TURSO_DATABASE_URL = (os.getenv("TURSO_DATABASE_URL") or os.getenv("TURSO_DB_URL") or "").strip()
+TURSO_AUTH_TOKEN = (os.getenv("TURSO_AUTH_TOKEN") or "").strip()
 
-if DB_ENGINE == "postgresql":
+# Carrega eventual configuração local do Turso salva pelo Super Painel (`backend/.turso_local.json`)
+_LOCAL_TURSO_CFG_FILE = BASE_DIR / ".turso_local.json"
+_LOCAL_TURSO_URL = ""
+_LOCAL_TURSO_TOKEN = ""
+if _LOCAL_TURSO_CFG_FILE.exists():
+    try:
+        import json as _json
+
+        _saved_cfg = _json.loads(_LOCAL_TURSO_CFG_FILE.read_text(encoding="utf-8"))
+        if isinstance(_saved_cfg, dict):
+            _LOCAL_TURSO_URL = (_saved_cfg.get("turso_url") or "").strip()
+            _LOCAL_TURSO_TOKEN = (_saved_cfg.get("turso_auth_token") or "").strip()
+    except Exception:
+        pass
+
+_EFFECTIVE_TURSO_URL = _LOCAL_TURSO_URL or TURSO_DATABASE_URL
+_EFFECTIVE_TURSO_TOKEN = _LOCAL_TURSO_TOKEN or TURSO_AUTH_TOKEN
+
+_SQLITE_LOCAL_DB = {
+    "ENGINE": "django.db.backends.sqlite3",
+    "NAME": BASE_DIR / "db.sqlite3",
+}
+
+if TURSO_DATABASE_URL or DB_ENGINE in ("turso", "libsql"):
+    DATABASES = {
+        "default": {
+            "ENGINE": "django_libsql",
+            "NAME": TURSO_DATABASE_URL or str(BASE_DIR / "db.sqlite3"),
+            "AUTH_TOKEN": TURSO_AUTH_TOKEN,
+            "OPTIONS": {
+                "timeout": int(os.getenv("TURSO_TIMEOUT", "30")),
+            },
+        },
+        "local": _SQLITE_LOCAL_DB,
+    }
+elif DB_ENGINE == "postgresql":
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.postgresql",
@@ -86,15 +125,26 @@ if DB_ENGINE == "postgresql":
             "PASSWORD": os.getenv("DB_PASSWORD", "postgres"),
             "HOST": os.getenv("DB_HOST", "localhost"),
             "PORT": os.getenv("DB_PORT", "5432"),
-        }
+        },
+        "local": _SQLITE_LOCAL_DB,
     }
 else:
     DATABASES = {
-        "default": {
-            "ENGINE": "django.db.backends.sqlite3",
-            "NAME": BASE_DIR / "db.sqlite3",
-        }
+        "default": _SQLITE_LOCAL_DB,
+        "local": _SQLITE_LOCAL_DB,
     }
+
+if _EFFECTIVE_TURSO_URL:
+    DATABASES["turso"] = {
+        "ENGINE": "django_libsql",
+        "NAME": _EFFECTIVE_TURSO_URL,
+        "AUTH_TOKEN": _EFFECTIVE_TURSO_TOKEN,
+        "OPTIONS": {
+            "timeout": int(os.getenv("TURSO_TIMEOUT", "30")),
+        },
+    }
+
+DATABASE_ROUTERS = ["config.db_switcher.DynamicDatabaseRouter"]
 
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
@@ -116,10 +166,14 @@ MEDIA_ROOT = BASE_DIR / "media"
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
+# Limite ampliado para upload em lote de PDFs de boletos (50 MB)
+DATA_UPLOAD_MAX_MEMORY_SIZE = 52428800
+FILE_UPLOAD_MAX_MEMORY_SIZE = 52428800
+
 # Django REST Framework
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "core.authentication.SwitchableDBJWTAuthentication",
     ),
     "DEFAULT_PERMISSION_CLASSES": (
         "rest_framework.permissions.IsAuthenticated",
@@ -133,9 +187,22 @@ REST_FRAMEWORK = {
     "PAGE_SIZE": 500,
 }
 
-# Email Settings (Console para desenvolvimento, SMTP em produção)
-EMAIL_BACKEND = os.getenv("EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend")
-DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "CondoGestão <noreply@condogestao.com.br>")
+# Email Settings (Configuração SMTP dinâmica via variáveis de ambiente)
+EMAIL_BACKEND = os.getenv("EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend")
+EMAIL_HOST = os.getenv("EMAIL_HOST", "smtp.gmail.com")
+EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
+EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "True").lower() in ("true", "1", "yes")
+EMAIL_USE_SSL = os.getenv("EMAIL_USE_SSL", "False").lower() in ("true", "1", "yes")
+EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "condominiohortenciasiii@gmail.com")
+EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
+DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", f"Condomínio Hortências III <{os.getenv('EMAIL_HOST_USER', 'condominiohortenciasiii@gmail.com')}>")
+EMAIL_TIMEOUT = int(os.getenv("EMAIL_TIMEOUT", "15"))
+
+# URL Pública do Frontend e Path de Recuperação de Senha (fácil alteração para Produção via .env)
+# Em produção, defina FRONTEND_BASE_URL=https://seudominio.com.br no arquivo .env
+FRONTEND_BASE_URL = os.getenv("FRONTEND_BASE_URL", "http://localhost:5173").rstrip("/")
+PASSWORD_RESET_PATH = "/" + os.getenv("PASSWORD_RESET_PATH", "/redefinir-senha").strip("/")
+PASSWORD_RESET_TIMEOUT = int(os.getenv("PASSWORD_RESET_TIMEOUT", "3600"))  # Validade do link em segundos (padrão: 1 hora)
 
 # SimpleJWT Settings
 SIMPLE_JWT = {
@@ -153,4 +220,8 @@ CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOW_HEADERS = list(default_headers) + [
     "x-condominio-id",
     "x-active-role",
+    "x-database-target",
+]
+CORS_EXPOSE_HEADERS = [
+    "X-Active-Database",
 ]

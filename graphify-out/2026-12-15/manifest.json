@@ -1,0 +1,536 @@
+{
+  "backend/config/__init__.py": {
+    "mtime": 1793315401.3561134,
+    "seen": 1796848223.0212402,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+    "semantic_hash": "d41d8cd98f00b204e9800998ecf8427e"
+  },
+  "backend/config/asgi.py": {
+    "mtime": 1793315401.3493686,
+    "seen": 1796848223.0212498,
+    "ast_hash": "dc1d14b8620f0bbfd17c2192a70c25da",
+    "semantic_hash": "dc1d14b8620f0bbfd17c2192a70c25da"
+  },
+  "backend/config/settings.py": {
+    "mtime": 1797172781.4182441,
+    "seen": 1797173119.995195,
+    "ast_hash": "9c1d7b17535c095ca13913d8f5b075c3",
+    "semantic_hash": ""
+  },
+  "backend/config/urls.py": {
+    "mtime": 1793638505.7116888,
+    "seen": 1796848223.021257,
+    "ast_hash": "2520999dea0882a29853b34281dd71ca",
+    "semantic_hash": "2520999dea0882a29853b34281dd71ca"
+  },
+  "backend/config/wsgi.py": {
+    "mtime": 1793315401.3551564,
+    "seen": 1796848223.0212595,
+    "ast_hash": "bc6d575c1c60c41a4330d3e1c4551fb6",
+    "semantic_hash": "bc6d575c1c60c41a4330d3e1c4551fb6"
+  },
+  "backend/core/__init__.py": {
+    "mtime": 1793315418.9283824,
+    "seen": 1796848223.021262,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+    "semantic_hash": "d41d8cd98f00b204e9800998ecf8427e"
+  },
+  "backend/core/admin.py": {
+    "mtime": 1797167270.3527403,
+    "seen": 1797167554.6749508,
+    "ast_hash": "fefca3327d2fee1d7ca9e9c2b647aa62",
+    "semantic_hash": ""
+  },
+  "backend/core/apps.py": {
+    "mtime": 1793315418.921928,
+    "seen": 1796848223.0212662,
+    "ast_hash": "0a9a65cd7341677c8aa206239aac679d",
+    "semantic_hash": "0a9a65cd7341677c8aa206239aac679d"
+  },
+  "backend/core/management/__init__.py": {
+    "mtime": 1793315551.5959764,
+    "seen": 1796848223.0212681,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+    "semantic_hash": "d41d8cd98f00b204e9800998ecf8427e"
+  },
+  "backend/core/management/commands/seed_initial_data.py": {
+    "mtime": 1793315615.0557687,
+    "seen": 1796848223.0212705,
+    "ast_hash": "b6caf76ae1b213e3c0cfbadb5b8cea5d",
+    "semantic_hash": "b6caf76ae1b213e3c0cfbadb5b8cea5d"
+  },
+  "backend/core/migrations/0001_initial.py": {
+    "mtime": 1793315576.6501706,
+    "seen": 1796848223.0212727,
+    "ast_hash": "286919d298acf28739b0fd5cf9a35780",
+    "semantic_hash": "286919d298acf28739b0fd5cf9a35780"
+  },
+  "backend/core/migrations/0002_cargocondominial_isento_condominio.py": {
+    "mtime": 1793638505.7116888,
+    "seen": 1796848223.021275,
+    "ast_hash": "7ca8311ec5ec79c47e63545c32a1455d",
+    "semantic_hash": "7ca8311ec5ec79c47e63545c32a1455d"
+  },
+  "backend/core/migrations/__init__.py": {
+    "mtime": 1793315418.932593,
+    "seen": 1796848223.0212772,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+    "semantic_hash": "d41d8cd98f00b204e9800998ecf8427e"
+  },
+  "backend/core/models.py": {
+    "mtime": 1797167238.0660594,
+    "seen": 1797167554.675011,
+    "ast_hash": "8aa154d71821f2bf9b3ce31e8c244f4c",
+    "semantic_hash": ""
+  },
+  "backend/core/pagination.py": {
+    "mtime": 1793638505.713987,
+    "seen": 1796848223.0212812,
+    "ast_hash": "07e2270d21cf64d28ed3cdb773cead12",
+    "semantic_hash": "07e2270d21cf64d28ed3cdb773cead12"
+  },
+  "backend/core/permissions.py": {
+    "mtime": 1793638505.7149599,
+    "seen": 1796848223.0212836,
+    "ast_hash": "6e130e766c3a9f5d6606dd13365d3516",
+    "semantic_hash": "6e130e766c3a9f5d6606dd13365d3516"
+  },
+  "backend/core/serializers.py": {
+    "mtime": 1797167320.14043,
+    "seen": 1797167554.6750288,
+    "ast_hash": "cb47154ad795b27a640babb844274c49",
+    "semantic_hash": ""
+  },
+  "backend/core/tests.py": {
+    "mtime": 1797167489.92916,
+    "seen": 1797167554.6750345,
+    "ast_hash": "8dfcc982329dcd888d5491c7c58d0df0",
+    "semantic_hash": ""
+  },
+  "backend/core/urls.py": {
+    "mtime": 1797167320.2429981,
+    "seen": 1797167554.6750405,
+    "ast_hash": "4d87b92fbf9ad1963a20ef2b7cc87c09",
+    "semantic_hash": ""
+  },
+  "backend/core/views.py": {
+    "mtime": 1797167320.220635,
+    "seen": 1797167554.675046,
+    "ast_hash": "58b5ef5ffd12a84bbe718a5ddc4762b5",
+    "semantic_hash": ""
+  },
+  "backend/financeiro/__init__.py": {
+    "mtime": 1793638505.7179573,
+    "seen": 1796848223.021294,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+    "semantic_hash": "d41d8cd98f00b204e9800998ecf8427e"
+  },
+  "backend/financeiro/admin.py": {
+    "mtime": 1793638505.7179573,
+    "seen": 1796848223.021296,
+    "ast_hash": "ef4c241c5311eee11a93e9366f492a72",
+    "semantic_hash": "ef4c241c5311eee11a93e9366f492a72"
+  },
+  "backend/financeiro/apps.py": {
+    "mtime": 1793638505.7194657,
+    "seen": 1796848223.0212986,
+    "ast_hash": "76ac1729b44b6838eabac06c07aa5532",
+    "semantic_hash": "76ac1729b44b6838eabac06c07aa5532"
+  },
+  "backend/financeiro/cobranca_services.py": {
+    "mtime": 1797171233.806334,
+    "seen": 1797171487.604666,
+    "ast_hash": "4d62d2cf0ca7d7d3845f62a3cdfe85fc",
+    "semantic_hash": ""
+  },
+  "backend/financeiro/cobranca_views.py": {
+    "mtime": 1797172824.057236,
+    "seen": 1797173119.9952655,
+    "ast_hash": "ba953ef5491f512a4b297d0c38c0cfc3",
+    "semantic_hash": ""
+  },
+  "backend/financeiro/email_services.py": {
+    "mtime": 1797172824.0203552,
+    "seen": 1797173119.9952679,
+    "ast_hash": "006aefa2fe97e00ef3d1a29201b841d0",
+    "semantic_hash": ""
+  },
+  "backend/financeiro/management/commands/migrar_prestacao_hortencias.py": {
+    "mtime": 1793638505.7201593,
+    "seen": 1796848223.021307,
+    "ast_hash": "69db4226898bb57e5bc6cc3ab964b604",
+    "semantic_hash": "69db4226898bb57e5bc6cc3ab964b604"
+  },
+  "backend/financeiro/migrations/0001_initial.py": {
+    "mtime": 1793638505.7211967,
+    "seen": 1796848223.021309,
+    "ast_hash": "84791c61403364a87bccd6ba6fd505d8",
+    "semantic_hash": "84791c61403364a87bccd6ba6fd505d8"
+  },
+  "backend/financeiro/migrations/0002_alter_auditlog_dados_anteriores_and_more.py": {
+    "mtime": 1793638505.7211967,
+    "seen": 1796848223.021311,
+    "ast_hash": "608bee3c660be4d2db3b20850a7c2e5c",
+    "semantic_hash": "608bee3c660be4d2db3b20850a7c2e5c"
+  },
+  "backend/financeiro/migrations/0003_receitacota_isento_alter_receitacota_status_and_more.py": {
+    "mtime": 1793638505.722289,
+    "seen": 1796848223.0213132,
+    "ast_hash": "32de4b0083a42d1328ed9da15b28d2b7",
+    "semantic_hash": "32de4b0083a42d1328ed9da15b28d2b7"
+  },
+  "backend/financeiro/migrations/0004_alter_periodoprestacao_data_prox_vencimento_and_more.py": {
+    "mtime": 1793638505.722289,
+    "seen": 1796848223.0213153,
+    "ast_hash": "0a4a17281663cab780bfc9102144a89b",
+    "semantic_hash": "0a4a17281663cab780bfc9102144a89b"
+  },
+  "backend/financeiro/migrations/0005_remove_periodoprestacao_unique_periodo_por_condominio_and_more.py": {
+    "mtime": 1793638505.7233229,
+    "seen": 1796848223.0213175,
+    "ast_hash": "f8cd6efdd7722db7b0a9449490f18ed6",
+    "semantic_hash": "f8cd6efdd7722db7b0a9449490f18ed6"
+  },
+  "backend/financeiro/migrations/0006_remove_periodoprestacao_valor_vaga_padrao_and_more.py": {
+    "mtime": 1793638505.7243366,
+    "seen": 1796848223.0213194,
+    "ast_hash": "0ef4a21de136f01f088b78829395c95a",
+    "semantic_hash": "0ef4a21de136f01f088b78829395c95a"
+  },
+  "backend/financeiro/migrations/0007_acordodescontocota_certidaonadaconsta_and_more.py": {
+    "mtime": 1794343889.382459,
+    "seen": 1796848223.0213218,
+    "ast_hash": "d15ae25579fc4db3304a240d9b82893b",
+    "semantic_hash": "d15ae25579fc4db3304a240d9b82893b"
+  },
+  "backend/financeiro/migrations/0008_alter_parametrocobranca_options_and_more.py": {
+    "mtime": 1794347040.3078105,
+    "seen": 1796848223.0213237,
+    "ast_hash": "eaed5b586085a12a1af62ad9ae836f4c",
+    "semantic_hash": "eaed5b586085a12a1af62ad9ae836f4c"
+  },
+  "backend/financeiro/migrations/__init__.py": {
+    "mtime": 1793638505.7243366,
+    "seen": 1796848223.021326,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+    "semantic_hash": "d41d8cd98f00b204e9800998ecf8427e"
+  },
+  "backend/financeiro/models.py": {
+    "mtime": 1794347028.5821135,
+    "seen": 1796848223.0213282,
+    "ast_hash": "4a8ceb533f810220d358b6e67b0e3750",
+    "semantic_hash": "4a8ceb533f810220d358b6e67b0e3750"
+  },
+  "backend/financeiro/pdf_services.py": {
+    "mtime": 1797171751.721089,
+    "seen": 1797171890.708708,
+    "ast_hash": "37624828e67b7153f71a7d3a645096f3",
+    "semantic_hash": ""
+  },
+  "backend/financeiro/serializers.py": {
+    "mtime": 1794344017.203526,
+    "seen": 1796848223.0213325,
+    "ast_hash": "3fd14b803ba7da9bb477c20a4bdc624a",
+    "semantic_hash": "3fd14b803ba7da9bb477c20a4bdc624a"
+  },
+  "backend/financeiro/services.py": {
+    "mtime": 1797369747.4610686,
+    "seen": 1797369859.878847,
+    "ast_hash": "b7f283d816e7e8429da1928927d2c80b",
+    "semantic_hash": ""
+  },
+  "backend/financeiro/tests.py": {
+    "mtime": 1797369815.5260973,
+    "seen": 1797369859.8788502,
+    "ast_hash": "81b283265b7dda5b6fdf7d47ab452dfb",
+    "semantic_hash": ""
+  },
+  "backend/financeiro/urls.py": {
+    "mtime": 1797172824.1072803,
+    "seen": 1797173119.995309,
+    "ast_hash": "1e122d07e2f796d7c165934a21b25e1b",
+    "semantic_hash": ""
+  },
+  "backend/financeiro/views.py": {
+    "mtime": 1797369747.5142276,
+    "seen": 1797369859.8788555,
+    "ast_hash": "785b7473d175e8ebefc279da5a08636e",
+    "semantic_hash": ""
+  },
+  "backend/manage.py": {
+    "mtime": 1793315401.34579,
+    "seen": 1796848223.021344,
+    "ast_hash": "747c8c1f612fb07e1ea90758e5c3b6ad",
+    "semantic_hash": "747c8c1f612fb07e1ea90758e5c3b6ad"
+  },
+  "frontend/package.json": {
+    "mtime": 1793638505.7327342,
+    "seen": 1796848223.0213463,
+    "ast_hash": "3005a29e8e294c31d198ea0d288fc363",
+    "semantic_hash": "3005a29e8e294c31d198ea0d288fc363"
+  },
+  "frontend/postcss.config.js": {
+    "mtime": 1793315761.1629019,
+    "seen": 1796848223.021348,
+    "ast_hash": "ef3ba2a81ba19f8ea5ddf625521e96f0",
+    "semantic_hash": "ef3ba2a81ba19f8ea5ddf625521e96f0"
+  },
+  "frontend/src/App.vue": {
+    "mtime": 1793315801.6301417,
+    "seen": 1796848223.0213504,
+    "ast_hash": "031b482a1708af71471cf572584cc71a",
+    "semantic_hash": "031b482a1708af71471cf572584cc71a"
+  },
+  "frontend/src/api/client.js": {
+    "mtime": 1797175803.4536595,
+    "seen": 1797176016.268643,
+    "ast_hash": "17694d79d1b188890e7382ae4a9d5654",
+    "semantic_hash": ""
+  },
+  "frontend/src/api/financeiro.js": {
+    "mtime": 1797367967.1459348,
+    "seen": 1797368141.2777336,
+    "ast_hash": "fac3bea4a5e304c96ba9792720e02313",
+    "semantic_hash": ""
+  },
+  "frontend/src/layouts/AppLayout.vue": {
+    "mtime": 1797367369.5665145,
+    "seen": 1797367398.6142309,
+    "ast_hash": "5f70580b8ccc14b652ec90ddd07f44cb",
+    "semantic_hash": ""
+  },
+  "frontend/src/main.js": {
+    "mtime": 1793315798.2369046,
+    "seen": 1796848223.0213585,
+    "ast_hash": "941e560134d1b5b4f1ea1cde1add25aa",
+    "semantic_hash": "941e560134d1b5b4f1ea1cde1add25aa"
+  },
+  "frontend/src/router/index.js": {
+    "mtime": 1797172977.0079415,
+    "seen": 1797173119.995334,
+    "ast_hash": "503fe81670122fc8b21a30bf9bca5b38",
+    "semantic_hash": ""
+  },
+  "frontend/src/stores/auth.js": {
+    "mtime": 1797175803.502383,
+    "seen": 1797176016.2686567,
+    "ast_hash": "ce5ad1392522031be5128b44efc1d932",
+    "semantic_hash": ""
+  },
+  "frontend/src/style.css": {
+    "mtime": 1797283602.4681504,
+    "seen": 1797283780.7569454,
+    "ast_hash": "58ed33dd4276b00a5389c981104f100c",
+    "semantic_hash": ""
+  },
+  "frontend/src/utils/masks.js": {
+    "mtime": 1793317108.6244419,
+    "seen": 1796848223.0213668,
+    "ast_hash": "0cecdca696f6e59b96e5d2d6287210c6",
+    "semantic_hash": "0cecdca696f6e59b96e5d2d6287210c6"
+  },
+  "frontend/src/utils/prestacaoCalculos.js": {
+    "mtime": 1793638505.7378476,
+    "seen": 1796848223.021369,
+    "ast_hash": "16cd888662c362520f5bd63f510de3e3",
+    "semantic_hash": "16cd888662c362520f5bd63f510de3e3"
+  },
+  "frontend/src/utils/prestacaoCalculos.spec.js": {
+    "mtime": 1793638505.7388556,
+    "seen": 1796848223.021371,
+    "ast_hash": "2e5b68184900ff8a50a0c58eb05364c9",
+    "semantic_hash": "2e5b68184900ff8a50a0c58eb05364c9"
+  },
+  "frontend/src/views/CargosView.vue": {
+    "mtime": 1797283499.7268596,
+    "seen": 1797283780.7569582,
+    "ast_hash": "bbdd2062feb6cf8d276313202d08c4cd",
+    "semantic_hash": ""
+  },
+  "frontend/src/views/CondominiosView.vue": {
+    "mtime": 1797283499.340815,
+    "seen": 1797283780.7569613,
+    "ast_hash": "c6e51f445ab6261a72a5af3058114038",
+    "semantic_hash": ""
+  },
+  "frontend/src/views/DashboardView.vue": {
+    "mtime": 1797283499.18234,
+    "seen": 1797283780.7569673,
+    "ast_hash": "72047c9fa380e937ef2b8012ef6ce930",
+    "semantic_hash": ""
+  },
+  "frontend/src/views/FuncionariosView.vue": {
+    "mtime": 1797283499.650925,
+    "seen": 1797283780.7569704,
+    "ast_hash": "449fb3029a5395fd2a7bc8261438633c",
+    "semantic_hash": ""
+  },
+  "frontend/src/views/LoginView.vue": {
+    "mtime": 1797283499.1025798,
+    "seen": 1797283780.7569735,
+    "ast_hash": "c2b311200cfffc08c0123bd02f39b401",
+    "semantic_hash": ""
+  },
+  "frontend/src/views/MeuEspacoView.vue": {
+    "mtime": 1797283499.26498,
+    "seen": 1797283780.7569761,
+    "ast_hash": "e96caecc416e3ba06fbf92bb06f90d60",
+    "semantic_hash": ""
+  },
+  "frontend/src/views/MinhaInadimplenciaView.vue": {
+    "mtime": 1797283621.7637024,
+    "seen": 1797283780.7569792,
+    "ast_hash": "4288e1e5017e4f107fa1ed53dbddb107",
+    "semantic_hash": ""
+  },
+  "frontend/src/views/PessoasView.vue": {
+    "mtime": 1797283499.4184594,
+    "seen": 1797283780.756982,
+    "ast_hash": "de569b050fbbac38cdd9bb7380ad1e1f",
+    "semantic_hash": ""
+  },
+  "frontend/src/views/UnidadesView.vue": {
+    "mtime": 1797283499.4998238,
+    "seen": 1797283780.7569852,
+    "ast_hash": "40f7b482c5dd18b3552872bc647d79c0",
+    "semantic_hash": ""
+  },
+  "frontend/src/views/UsuariosView.vue": {
+    "mtime": 1797283499.8179321,
+    "seen": 1797283780.756988,
+    "ast_hash": "7fae6ff3d85d28d5b5e8d21d714a7af7",
+    "semantic_hash": ""
+  },
+  "frontend/src/views/VinculosView.vue": {
+    "mtime": 1797283499.5818985,
+    "seen": 1797283780.7569911,
+    "ast_hash": "9197fcb06f12a5fb74e931d40ff2ca5a",
+    "semantic_hash": ""
+  },
+  "frontend/src/views/prestacao/AreaMoradorPrestacaoView.vue": {
+    "mtime": 1797366486.3854096,
+    "seen": 1797366514.753598,
+    "ast_hash": "99c7cd0732af34097550debaf0aa6d2e",
+    "semantic_hash": ""
+  },
+  "frontend/src/views/prestacao/ConfiguracaoPeriodoView.vue": {
+    "mtime": 1797283791.2578797,
+    "seen": 1797283823.6287405,
+    "ast_hash": "9099630de400c595458853451e6159ab",
+    "semantic_hash": ""
+  },
+  "frontend/src/views/prestacao/DashboardFinanceiroView.vue": {
+    "mtime": 1797283621.6321013,
+    "seen": 1797283780.7570002,
+    "ast_hash": "c002d1f018046c2005ab8f4ae44d761e",
+    "semantic_hash": ""
+  },
+  "frontend/src/views/prestacao/DespesasView.vue": {
+    "mtime": 1797283602.532115,
+    "seen": 1797283780.757003,
+    "ast_hash": "2260d0e54057178334c54a93173264a1",
+    "semantic_hash": ""
+  },
+  "frontend/src/views/prestacao/InadimplenciaView.vue": {
+    "mtime": 1797283698.8531864,
+    "seen": 1797283780.7570093,
+    "ast_hash": "3ed8afb3e8fc1d8f7519aacdd97c9969",
+    "semantic_hash": ""
+  },
+  "frontend/src/views/prestacao/LancamentoPagamentosView.vue": {
+    "mtime": 1797283602.603408,
+    "seen": 1797283780.7570121,
+    "ast_hash": "c5555b6931b76bc01bae088e406530f4",
+    "semantic_hash": ""
+  },
+  "frontend/src/views/prestacao/RelatorioPrestacaoView.vue": {
+    "mtime": 1797369800.9829633,
+    "seen": 1797369859.8789442,
+    "ast_hash": "efb8a6b3eb7a9ff1de8d31ee8c96016f",
+    "semantic_hash": ""
+  },
+  "frontend/tailwind.config.js": {
+    "mtime": 1793315757.3725083,
+    "seen": 1796848223.0214117,
+    "ast_hash": "9a23dacb23351564bf8a1379ebe0798f",
+    "semantic_hash": "9a23dacb23351564bf8a1379ebe0798f"
+  },
+  "frontend/vite.config.js": {
+    "mtime": 1797175803.3817432,
+    "seen": 1797176016.2687237,
+    "ast_hash": "1411949ffcd4968d54b300485d4ffd00",
+    "semantic_hash": ""
+  },
+  "PROJETO.md": {
+    "mtime": 1794695579.70684,
+    "seen": 1796848223.0214162,
+    "ast_hash": "0fcabc54ff78d528a3b5eb9b86a4786d",
+    "semantic_hash": "0fcabc54ff78d528a3b5eb9b86a4786d"
+  },
+  "README.md": {
+    "mtime": 1793638505.708494,
+    "seen": 1796848223.0214186,
+    "ast_hash": "41b9a81a281972b963138679cff93b8f",
+    "semantic_hash": "41b9a81a281972b963138679cff93b8f"
+  },
+  "admin-painel/index.html": {
+    "mtime": 1797283799.2186377,
+    "seen": 1797283823.628771,
+    "ast_hash": "a75afb34429e3efaebe03bfc8e250655",
+    "semantic_hash": ""
+  },
+  "backend/requirements.txt": {
+    "mtime": 1793638505.7298477,
+    "seen": 1796848223.0214226,
+    "ast_hash": "3dee3992d2797bb9e486e9b413940cb1",
+    "semantic_hash": "3dee3992d2797bb9e486e9b413940cb1"
+  },
+  "frontend/index.html": {
+    "mtime": 1793315765.3851762,
+    "seen": 1796848223.021425,
+    "ast_hash": "9d204c9faabd16fd389def734c7a060b",
+    "semantic_hash": "9d204c9faabd16fd389def734c7a060b"
+  },
+  "backend/core/email_utils.py": {
+    "mtime": 1797169393.8576038,
+    "seen": 1797169417.8094842,
+    "ast_hash": "17a6d7baae373fc921de838687e0d83d",
+    "semantic_hash": ""
+  },
+  "backend/core/migrations/0003_configuracaosmtp.py": {
+    "mtime": 1797167333.6956668,
+    "seen": 1797167554.6749983,
+    "ast_hash": "adad19548eaab889a55c2f8e93922119",
+    "semantic_hash": ""
+  },
+  "frontend/src/views/ConfiguracaoSmtpView.vue": {
+    "mtime": 1797167410.5695386,
+    "seen": 1797167554.6752887,
+    "ast_hash": "ec45dbf93c6d2446d4bdb0233db79988",
+    "semantic_hash": ""
+  },
+  "backend/financeiro/boleto_services.py": {
+    "mtime": 1797172781.503372,
+    "seen": 1797173119.995258,
+    "ast_hash": "0f02cb3410464787ea4905a184291cd8",
+    "semantic_hash": ""
+  },
+  "frontend/src/views/prestacao/EnvioBoletosView.vue": {
+    "mtime": 1797283799.1674824,
+    "seen": 1797283823.6287496,
+    "ast_hash": "582bef6cacd2423d7a8623113d42d064",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/RichTextEditor.vue": {
+    "mtime": 1797369779.9312193,
+    "seen": 1797369859.8788733,
+    "ast_hash": "d201842cf41f90d6c75a86aef5287b40",
+    "semantic_hash": ""
+  },
+  "frontend/package-lock.json": {
+    "mtime": 1793638505.7314706,
+    "seen": 1797167554.6754403,
+    "ast_hash": "4c5732ef97237b00c11ff62e55cbc610",
+    "semantic_hash": ""
+  }
+}

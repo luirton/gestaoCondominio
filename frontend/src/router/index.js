@@ -3,6 +3,8 @@ import { useAuthStore } from "@/stores/auth"
 
 import AppLayout from "@/layouts/AppLayout.vue"
 import LoginView from "@/views/LoginView.vue"
+import RedefinirSenhaView from "@/views/RedefinirSenhaView.vue"
+import { PASSWORD_RESET_PATH } from "@/config/appPaths"
 import DashboardView from "@/views/DashboardView.vue"
 import CondominiosView from "@/views/CondominiosView.vue"
 import UnidadesView from "@/views/UnidadesView.vue"
@@ -11,6 +13,7 @@ import VinculosView from "@/views/VinculosView.vue"
 import FuncionariosView from "@/views/FuncionariosView.vue"
 import CargosView from "@/views/CargosView.vue"
 import UsuariosView from "@/views/UsuariosView.vue"
+import ConfiguracaoSmtpView from "@/views/ConfiguracaoSmtpView.vue"
 import MeuEspacoView from "@/views/MeuEspacoView.vue"
 import DashboardFinanceiroView from "@/views/prestacao/DashboardFinanceiroView.vue"
 import ConfiguracaoPeriodoView from "@/views/prestacao/ConfiguracaoPeriodoView.vue"
@@ -18,6 +21,10 @@ import LancamentoPagamentosView from "@/views/prestacao/LancamentoPagamentosView
 import DespesasView from "@/views/prestacao/DespesasView.vue"
 import RelatorioPrestacaoView from "@/views/prestacao/RelatorioPrestacaoView.vue"
 import AreaMoradorPrestacaoView from "@/views/prestacao/AreaMoradorPrestacaoView.vue"
+import InadimplenciaView from "@/views/prestacao/InadimplenciaView.vue"
+import EnvioBoletosView from "@/views/prestacao/EnvioBoletosView.vue"
+import MinhaInadimplenciaView from "@/views/MinhaInadimplenciaView.vue"
+import ReservasDeckView from "@/views/ReservasDeckView.vue"
 
 const routes = [
   {
@@ -25,6 +32,11 @@ const routes = [
     name: "Login",
     component: LoginView,
     meta: { guestOnly: true },
+  },
+  {
+    path: PASSWORD_RESET_PATH,
+    name: "RedefinirSenha",
+    component: RedefinirSenhaView,
   },
   {
     path: "/",
@@ -79,9 +91,27 @@ const routes = [
         meta: { allowedRoles: ["SINDICO", "SUBSINDICO"] },
       },
       {
+        path: "configuracao-smtp",
+        name: "ConfiguracaoSmtp",
+        component: ConfiguracaoSmtpView,
+        meta: { allowedRoles: ["SINDICO", "SUBSINDICO"] },
+      },
+      {
         path: "meu-espaco",
         name: "MeuEspaco",
         component: MeuEspacoView,
+        meta: { allowedRoles: ["CONDOMINO", "SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
+      },
+      {
+        path: "reservas",
+        name: "ReservasDeck",
+        component: ReservasDeckView,
+        meta: { allowedRoles: ["CONDOMINO", "SINDICO", "SUBSINDICO", "CONSELHEIRO", "FUNCIONARIO"] },
+      },
+      {
+        path: "minhas-financas",
+        name: "MinhasFinancas",
+        component: MinhaInadimplenciaView,
         meta: { allowedRoles: ["CONDOMINO", "SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
       },
       // Módulo de Prestação de Contas (Financeiro)
@@ -120,6 +150,18 @@ const routes = [
         name: "PrestacaoMorador",
         component: AreaMoradorPrestacaoView,
         meta: { allowedRoles: ["CONDOMINO", "SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
+      },
+      {
+        path: "boletos",
+        name: "EnvioBoletos",
+        component: EnvioBoletosView,
+        meta: { allowedRoles: ["SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
+      },
+      {
+        path: "inadimplencia",
+        name: "Inadimplencia",
+        component: InadimplenciaView,
+        meta: { allowedRoles: ["SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
       },
     ],
   },

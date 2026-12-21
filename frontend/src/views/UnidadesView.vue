@@ -30,7 +30,7 @@
           @input="fetchUnidades"
           type="text"
           placeholder="Buscar por unidade (ex: 101, Apto)..."
-          class="text-xs px-3 py-2 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 w-64"
+          class="text-xs px-3 py-2 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 w-full sm:w-64"
         />
 
         <select
@@ -109,7 +109,7 @@
 
     <!-- Modal Form (z-50 com mensagem de erro DENTRO do popup) -->
     <div v-if="showModal" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
-      <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+      <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md max-h-[90vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         <div class="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
           <h3 class="font-bold text-sm text-slate-800">
             {{ isEditing ? 'Editar Unidade' : 'Nova Unidade' }}
@@ -117,7 +117,7 @@
           <button @click="showModal = false" class="text-slate-400 hover:text-slate-600 text-lg font-bold">&times;</button>
         </div>
 
-        <form @submit.prevent="saveUnidade" class="p-5 space-y-4 text-xs">
+        <form @submit.prevent="saveUnidade" class="p-5 space-y-4 text-xs overflow-y-auto">
           <!-- Alerta de Erro DENTRO do Modal -->
           <div v-if="modalErrorMessage" class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start justify-between">
             <div class="flex items-start">
@@ -139,7 +139,7 @@
             <span class="text-xs font-bold text-slate-800">{{ condominios[0]?.nome }}</span>
           </div>
 
-          <div class="grid grid-cols-2 gap-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label class="block font-medium text-slate-700 mb-1">Identificador (Ex: 101, Apto 101) *</label>
               <input v-model="form.identificador" required type="text" class="w-full px-3 py-2 border rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none uppercase" />

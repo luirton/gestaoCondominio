@@ -10,6 +10,10 @@ from .models import (
     Perfil,
     Usuario,
     UsuarioCondominio,
+    ConfiguracaoSMTP,
+    EspacoComum,
+    ReservaEspaco,
+    BloqueioEspaco,
 )
 
 
@@ -49,9 +53,9 @@ class FuncionarioAdmin(admin.ModelAdmin):
 
 @admin.register(CargoCondominial)
 class CargoCondominialAdmin(admin.ModelAdmin):
-    list_display = ["pessoa", "condominio", "cargo", "data_inicio", "data_fim", "ativo"]
+    list_display = ["pessoa", "condominio", "cargo", "acesso_total_sindico", "isento_condominio", "data_inicio", "data_fim", "ativo"]
     search_fields = ["pessoa__nome", "condominio__nome"]
-    list_filter = ["cargo", "ativo", "condominio"]
+    list_filter = ["cargo", "acesso_total_sindico", "ativo", "condominio"]
 
 
 @admin.register(Perfil)
@@ -76,6 +80,53 @@ class CustomUserAdmin(UserAdmin):
 
 @admin.register(UsuarioCondominio)
 class UsuarioCondominioAdmin(admin.ModelAdmin):
-    list_display = ["usuario", "condominio", "perfil", "ativo"]
+    list_display = ["usuario", "condominio", "perfil", "acesso_total_sindico", "ativo"]
     search_fields = ["usuario__username", "condominio__nome", "perfil__nome"]
-    list_filter = ["perfil", "ativo", "condominio"]
+    list_filter = ["perfil", "acesso_total_sindico", "ativo", "condominio"]
+
+
+@admin.register(ConfiguracaoSMTP)
+class ConfiguracaoSMTPAdmin(admin.ModelAdmin):
+    list_display = ["condominio", "host", "porta", "usuario_smtp", "usar_tls", "usar_ssl", "ativo", "updated_at"]
+    search_fields = ["condominio__nome", "host", "usuario_smtp", "email_remetente"]
+    list_filter = ["ativo", "usar_tls", "usar_ssl"]
+
+
+@admin.register(EspacoComum)
+class EspacoComumAdmin(admin.ModelAdmin):
+    list_display = [
+        "nome",
+        "condominio",
+        "capacidade_pessoas",
+        "taxa_reserva",
+        "exigir_aprovacao",
+        "bloquear_inadimplentes",
+        "ativo",
+    ]
+    search_fields = ["nome", "condominio__nome"]
+    list_filter = ["ativo", "exigir_aprovacao", "bloquear_inadimplentes", "condominio"]
+
+
+@admin.register(ReservaEspaco)
+class ReservaEspacoAdmin(admin.ModelAdmin):
+    list_display = [
+        "espaco",
+        "data_reserva",
+        "turno",
+        "unidade",
+        "pessoa_responsavel",
+        "status",
+        "total_reagendamentos",
+        "created_at",
+    ]
+    search_fields = ["unidade__identificador", "pessoa_responsavel__nome", "espaco__nome"]
+    list_filter = ["status", "turno", "condominio", "espaco"]
+
+
+@admin.register(BloqueioEspaco)
+class BloqueioEspacoAdmin(admin.ModelAdmin):
+    list_display = ["espaco", "data_bloqueio", "turno", "motivo", "condominio", "criado_por"]
+    search_fields = ["motivo", "espaco__nome", "condominio__nome"]
+    list_filter = ["turno", "condominio", "espaco"]
+
+

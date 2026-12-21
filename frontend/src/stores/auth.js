@@ -1,5 +1,5 @@
 import { defineStore } from "pinia"
-import apiClient from "@/api/client"
+import apiClient, { API_BASE_URL } from "@/api/client"
 import axios from "axios"
 
 export const useAuthStore = defineStore("auth", {
@@ -16,10 +16,42 @@ export const useAuthStore = defineStore("auth", {
   getters: {
     isAuthenticated: (state) => !!state.accessToken,
     currentRole: (state) => state.activeProfile || state.user?.perfil_principal || "CONDOMINO",
-    isSindico: (state) => {
-      if (state.activeProfile) {
-        return state.activeProfile === "SINDICO"
+
+    isSubSindicoAcessoTotal: (state) => {
+      const cid = state.activeCondominioId ? Number(state.activeCondominioId) : null
+      const vinculos = state.user?.vinculos_condominios || []
+      if (cid && vinculos.length > 0) {
+        const vinculoCondo = vinculos.find((v) => Number(v.condominio_id || v.condominio) === cid)
+        if (vinculoCondo) {
+          return (vinculoCondo.perfil_codigo || vinculoCondo.perfil) === "SUBSINDICO" && !!vinculoCondo.acesso_total_sindico
+        }
       }
+      if (vinculos.some((v) => (v.perfil_codigo || v.perfil) === "SUBSINDICO" && !!v.acesso_total_sindico)) {
+        return true
+      }
+      return !!state.user?.subsindico_acesso_total
+    },
+
+    hasFullSindicoAccess() {
+      const role = this.currentRole
+      if (this.activeProfile) {
+        if (this.activeProfile === "SINDICO") return true
+        if (this.activeProfile === "SUBSINDICO") return this.isSubSindicoAcessoTotal
+        return false
+      }
+      if (this.user?.is_superuser) return true
+      if (role === "SINDICO") return true
+      if (role === "SUBSINDICO") return this.isSubSindicoAcessoTotal
+      return false
+    },
+
+    // Mantém compatibilidade com todas as telas que verificam permissão total de Síndico,
+    // enquanto currentRole / isSubSindico preservam o nome de Subsíndico na interface.
+    isSindico() {
+      return this.hasFullSindicoAccess
+    },
+    isPureSindico: (state) => {
+      if (state.activeProfile) return state.activeProfile === "SINDICO"
       return state.user?.is_superuser || state.user?.perfil_principal === "SINDICO"
     },
     isSubSindico: (state) => (state.activeProfile ? state.activeProfile === "SUBSINDICO" : state.currentRole === "SUBSINDICO"),
@@ -35,12 +67,8 @@ export const useAuthStore = defineStore("auth", {
       if (state.user?.is_superuser) return true
       return ["SINDICO", "SUBSINDICO"].includes(state.currentRole)
     },
-    canDelete: (state) => {
-      if (state.activeProfile) {
-        return state.activeProfile === "SINDICO"
-      }
-      if (state.user?.is_superuser) return true
-      return state.currentRole === "SINDICO"
+    canDelete() {
+      return this.hasFullSindicoAccess
     },
     isStaffManagement: (state) => {
       if (state.activeProfile) {
@@ -56,7 +84,7 @@ export const useAuthStore = defineStore("auth", {
       this.loading = true
       this.error = null
       try {
-        const response = await axios.post("http://127.0.0.1:8000/api/token/", {
+        const response = await axios.post(`${API_BASE_URL}/token/`, {
           username,
           password,
         })

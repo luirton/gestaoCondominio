@@ -83,17 +83,17 @@
 
     <!-- Filtros e Busca -->
     <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3">
-      <div class="flex flex-wrap items-center gap-2">
+      <div class="flex flex-col sm:flex-row sm:items-center gap-2 w-full md:w-auto">
         <input
           type="text"
           v-model="searchQuery"
           placeholder="Buscar descrição ou fornecedor..."
-          class="text-xs border rounded-lg px-3 py-1.5 w-60 focus:ring-1 focus:ring-blue-500"
+          class="text-xs border rounded-lg px-3 py-1.5 w-full sm:w-60 focus:ring-1 focus:ring-blue-500"
         />
 
         <select
           v-model="filterTipo"
-          class="text-xs border rounded-lg px-3 py-1.5 focus:ring-1 focus:ring-blue-500"
+          class="text-xs border rounded-lg px-3 py-1.5 w-full sm:w-auto focus:ring-1 focus:ring-blue-500"
         >
           <option value="ALL">Todos os Tipos (Fixas + Variáveis)</option>
           <option value="FIXA">Somente Fixas</option>
@@ -113,7 +113,8 @@
         Nenhuma despesa localizada com os filtros atuais.
       </div>
 
-      <table v-else class="w-full text-left border-collapse text-xs">
+      <div v-else class="overflow-x-auto">
+        <table class="w-full text-left border-collapse text-xs">
         <thead class="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
           <tr>
             <th class="py-3 px-4">Tipo</th>
@@ -173,18 +174,19 @@
             </td>
           </tr>
         </tbody>
-      </table>
+        </table>
+      </div>
     </div>
 
     <!-- Modal Nova / Editar Despesa -->
     <div v-if="showModal" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-      <div class="bg-white rounded-xl max-w-xl w-full p-6 space-y-4 shadow-xl">
+      <div class="bg-white rounded-xl max-w-xl w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 space-y-4 shadow-xl">
         <h3 class="font-bold text-base text-slate-800">
           {{ editingId ? 'Editar Despesa' : 'Nova Despesa' }}
         </h3>
 
         <form @submit.prevent="saveDespesa" class="space-y-3">
-          <div class="grid grid-cols-2 gap-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label class="block text-xs font-medium text-slate-700 mb-1">Tipo de Despesa</label>
               <select v-model="form.tipo" class="w-full text-xs border rounded-lg p-2" required>
@@ -232,7 +234,7 @@
             />
           </div>
 
-          <div class="grid grid-cols-2 gap-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label class="block text-xs font-medium text-slate-700 mb-1">Fornecedor / Beneficiário</label>
               <input
@@ -254,7 +256,7 @@
             </div>
           </div>
 
-          <div class="grid grid-cols-2 gap-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label class="block text-xs font-medium text-slate-700 mb-1">Valor (R$)</label>
               <div class="relative">

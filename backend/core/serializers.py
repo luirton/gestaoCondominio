@@ -12,7 +12,12 @@ from .models import (
     CargoCondominial,
     Perfil,
     UsuarioCondominio,
+    ConfiguracaoSMTP,
+    EspacoComum,
+    ReservaEspaco,
+    BloqueioEspaco,
 )
+from .permissions import get_user_profiles, subsindico_has_full_access
 
 Usuario = get_user_model()
 
@@ -47,19 +52,69 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
         return token
 
     def validate(self, attrs):
+        login_input = (attrs.get(self.username_field) or "").strip()
+        if login_input and not Usuario.objects.filter(**{self.username_field: login_input}).exists():
+            apenas_digitos = "".join(filter(str.isdigit, login_input))
+            # Se o usuário digitou um CPF (com ou sem máscara), localiza o usuário pelo CPF ou pela Pessoa vinculada
+            if len(apenas_digitos) == 11 and all(c.isdigit() or c in ".- " for c in login_input):
+                cpf_fmt = f"{apenas_digitos[:3]}.{apenas_digitos[3:6]}.{apenas_digitos[6:9]}-{apenas_digitos[9:]}"
+                candidato = (
+                    Usuario.objects.filter(username=apenas_digitos).first()
+                    or Usuario.objects.filter(username=cpf_fmt).first()
+                    or Usuario.objects.filter(pessoa__cpf=cpf_fmt).first()
+                    or Usuario.objects.filter(pessoa__cpf=apenas_digitos).first()
+                )
+                if not candidato:
+                    for u_cand in Usuario.objects.filter(pessoa__isnull=False).select_related("pessoa"):
+                        if "".join(filter(str.isdigit, u_cand.pessoa.cpf or "")) == apenas_digitos:
+                            candidato = u_cand
+                            break
+                if candidato:
+                    attrs = dict(attrs)
+                    attrs[self.username_field] = getattr(candidato, self.username_field)
+
         data = super().validate(attrs)
         user = self.user
 
         vinculos_qs = user.condominios.filter(ativo=True).select_related("condominio", "perfil")
+        cargos_acesso_total_condos = set()
+        if hasattr(user, "pessoa") and user.pessoa:
+            cargos_acesso_total_condos = set(
+                user.pessoa.cargos_gestao.filter(
+                    ativo=True,
+                    cargo="SUBSINDICO",
+                    acesso_total_sindico=True,
+                ).values_list("condominio_id", flat=True)
+            )
+
         vinculos_data = [
             {
                 "condominio_id": v.condominio.id,
                 "condominio_nome": v.condominio.nome,
                 "perfil_codigo": v.perfil.codigo,
                 "perfil_nome": v.perfil.nome,
+                "acesso_total_sindico": bool(
+                    v.perfil.codigo == "SINDICO"
+                    or v.acesso_total_sindico
+                    or (v.perfil.codigo == "SUBSINDICO" and v.condominio_id in cargos_acesso_total_condos)
+                ),
             }
             for v in vinculos_qs
         ]
+
+        condos_adicionados = set([v["condominio_id"] for v in vinculos_data])
+        if hasattr(user, "pessoa") and user.pessoa:
+            for cg in user.pessoa.cargos_gestao.filter(ativo=True).select_related("condominio"):
+                if cg.condominio_id not in condos_adicionados:
+                    codigo_cargo = "CONSELHEIRO" if cg.cargo in ["CONSELHEIRO_FISCAL", "CONSELHEIRO_CONSULTIVO"] else cg.cargo
+                    vinculos_data.append({
+                        "condominio_id": cg.condominio.id,
+                        "condominio_nome": cg.condominio.nome,
+                        "perfil_codigo": codigo_cargo,
+                        "perfil_nome": cg.get_cargo_display(),
+                        "acesso_total_sindico": bool(codigo_cargo == "SINDICO" or (codigo_cargo == "SUBSINDICO" and cg.acesso_total_sindico)),
+                    })
+                    condos_adicionados.add(cg.condominio_id)
 
         perfis = list(set([v["perfil_codigo"] for v in vinculos_data]))
         prioridade = ["SINDICO", "SUBSINDICO", "CONSELHEIRO", "CONDOMINO", "FUNCIONARIO"]
@@ -84,9 +139,60 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
             "pessoa_nome": user.pessoa.nome if hasattr(user, "pessoa") and user.pessoa else None,
             "perfis": perfis,
             "perfil_principal": perfil_principal,
+            "subsindico_acesso_total": subsindico_has_full_access(user),
             "vinculos_condominios": vinculos_data,
         }
         return data
+
+
+DEFAULT_PERFIS = {
+    Perfil.CodigoPerfil.SINDICO: (
+        "Síndico",
+        "Acesso total ao sistema, relatórios, cadastros e parametrizações.",
+    ),
+    Perfil.CodigoPerfil.SUBSINDICO: (
+        "Subsíndico",
+        "Acesso operacional de gestão, podendo receber acesso total equivalente ao Síndico quando autorizado.",
+    ),
+    Perfil.CodigoPerfil.CONSELHEIRO: (
+        "Conselheiro",
+        "Visualiza relatórios e prestação de contas, sem permissão de edição.",
+    ),
+    Perfil.CodigoPerfil.CONDOMINO: (
+        "Condômino",
+        "Vê apenas seus dados, suas unidades, seus boletos e comunicados.",
+    ),
+    Perfil.CodigoPerfil.FUNCIONARIO: (
+        "Funcionário",
+        "Acesso operacional restrito, sem acesso ao módulo financeiro.",
+    ),
+}
+
+
+def ensure_default_perfis(using=None):
+    """
+    Garante que todos os 5 perfis padrão existam no banco ativo (ou no alias `using` informado).
+    Evita o erro 'Perfil informado não existe' em bancos novos (como Turso recém-migrado).
+    """
+    mgr = Perfil.objects.using(using) if using else Perfil.objects
+    existentes = set(mgr.values_list("codigo", flat=True))
+    for codigo, (nome, descricao) in DEFAULT_PERFIS.items():
+        if codigo not in existentes:
+            mgr.get_or_create(
+                codigo=codigo,
+                defaults={"nome": nome, "descricao": descricao},
+            )
+
+
+def get_or_create_perfil_by_codigo(perfil_codigo: str):
+    if perfil_codigo in DEFAULT_PERFIS:
+        nome, descricao = DEFAULT_PERFIS[perfil_codigo]
+        obj, _ = Perfil.objects.get_or_create(
+            codigo=perfil_codigo,
+            defaults={"nome": nome, "descricao": descricao},
+        )
+        return obj
+    return Perfil.objects.get(codigo=perfil_codigo)
 
 
 # ---------------------------------------------------------------------------
@@ -445,9 +551,58 @@ class CargoCondominialSerializer(serializers.ModelSerializer):
             "data_fim",
             "ativo",
             "isento_condominio",
+            "acesso_total_sindico",
             "created_at",
             "updated_at",
         ]
+
+    def validate(self, attrs):
+        condominio = attrs.get("condominio", getattr(self.instance, "condominio", None))
+        pessoa = attrs.get("pessoa", getattr(self.instance, "pessoa", None))
+        cargo = attrs.get("cargo", getattr(self.instance, "cargo", None))
+        ativo = attrs.get("ativo", getattr(self.instance, "ativo", True))
+        data_fim = attrs.get("data_fim", getattr(self.instance, "data_fim", None))
+
+        if cargo != CargoCondominial.TipoCargo.SUBSINDICO:
+            attrs["acesso_total_sindico"] = False
+
+        if condominio and pessoa and cargo and ativo and data_fim is None:
+            qs = CargoCondominial.objects.filter(
+                condominio=condominio,
+                pessoa=pessoa,
+                cargo=cargo,
+                ativo=True,
+                data_fim__isnull=True,
+            )
+            if self.instance:
+                qs = qs.exclude(pk=self.instance.pk)
+            if qs.exists():
+                raise serializers.ValidationError(
+                    {"cargo": "Esta pessoa já possui um mandato vigente sem data de término para este cargo neste condomínio."}
+                )
+        return attrs
+
+    def _sincronizar_vinculo_usuario(self, instance):
+        """
+        Se a pessoa do mandato possuir conta de usuário e vínculo com o condomínio
+        como SUBSINDICO, sincroniza `acesso_total_sindico` para manter consistência.
+        """
+        if instance.cargo == CargoCondominial.TipoCargo.SUBSINDICO and hasattr(instance.pessoa, "usuario") and instance.pessoa.usuario:
+            UsuarioCondominio.objects.filter(
+                usuario=instance.pessoa.usuario,
+                condominio=instance.condominio,
+                perfil__codigo="SUBSINDICO",
+            ).update(acesso_total_sindico=bool(instance.ativo and instance.acesso_total_sindico))
+
+    def create(self, validated_data):
+        instance = super().create(validated_data)
+        self._sincronizar_vinculo_usuario(instance)
+        return instance
+
+    def update(self, instance, validated_data):
+        instance = super().update(instance, validated_data)
+        self._sincronizar_vinculo_usuario(instance)
+        return instance
 
 
 # ---------------------------------------------------------------------------
@@ -468,6 +623,7 @@ class UsuarioCondominioSerializer(serializers.ModelSerializer):
             "condominio_nome",
             "perfil",
             "perfil_nome",
+            "acesso_total_sindico",
             "ativo",
             "created_at",
             "updated_at",
@@ -483,6 +639,7 @@ class UsuarioSerializer(serializers.ModelSerializer):
     vinculos_condominios = UsuarioCondominioSerializer(source="condominios", many=True, read_only=True)
     condominio_id = serializers.IntegerField(write_only=True, required=False, allow_null=True)
     perfil = serializers.CharField(write_only=True, required=False, allow_null=True)
+    acesso_total_sindico = serializers.BooleanField(write_only=True, required=False, default=False)
 
     class Meta:
         model = Usuario
@@ -501,15 +658,26 @@ class UsuarioSerializer(serializers.ModelSerializer):
             "vinculos_condominios",
             "condominio_id",
             "perfil",
+            "acesso_total_sindico",
             "created_at",
             "updated_at",
         ]
         read_only_fields = ["created_at", "updated_at"]
 
+    def _sincronizar_mandato_subsindico(self, user, condominio_id, perfil_codigo, acesso_total):
+        if user.pessoa_id and condominio_id and perfil_codigo == "SUBSINDICO":
+            CargoCondominial.objects.filter(
+                pessoa_id=user.pessoa_id,
+                condominio_id=condominio_id,
+                cargo=CargoCondominial.TipoCargo.SUBSINDICO,
+                ativo=True,
+            ).update(acesso_total_sindico=bool(acesso_total))
+
     def create(self, validated_data):
         password = validated_data.pop("password", None)
         condominio_id = validated_data.pop("condominio_id", None)
         perfil_codigo = validated_data.pop("perfil", None)
+        acesso_total_sindico = bool(validated_data.pop("acesso_total_sindico", False))
         user = Usuario(**validated_data)
         if password:
             user.set_password(password)
@@ -519,12 +687,18 @@ class UsuarioSerializer(serializers.ModelSerializer):
 
         if condominio_id and perfil_codigo:
             try:
-                perfil_obj = Perfil.objects.get(codigo=perfil_codigo)
+                perfil_obj = get_or_create_perfil_by_codigo(perfil_codigo)
+                acesso_efetivo = acesso_total_sindico if perfil_codigo == "SUBSINDICO" else False
                 UsuarioCondominio.objects.update_or_create(
                     usuario=user,
                     condominio_id=condominio_id,
-                    defaults={"perfil": perfil_obj, "ativo": True},
+                    defaults={
+                        "perfil": perfil_obj,
+                        "acesso_total_sindico": acesso_efetivo,
+                        "ativo": True,
+                    },
                 )
+                self._sincronizar_mandato_subsindico(user, condominio_id, perfil_codigo, acesso_efetivo)
             except (Perfil.DoesNotExist, Exception):
                 pass
 
@@ -534,6 +708,8 @@ class UsuarioSerializer(serializers.ModelSerializer):
         password = validated_data.pop("password", None)
         condominio_id = validated_data.pop("condominio_id", None)
         perfil_codigo = validated_data.pop("perfil", None)
+        acesso_total_enviado = "acesso_total_sindico" in validated_data
+        acesso_total_sindico = bool(validated_data.pop("acesso_total_sindico", False))
         # Bloqueia alteração da pessoa física vinculada na edição de usuário existente
         validated_data.pop("pessoa", None)
 
@@ -545,13 +721,311 @@ class UsuarioSerializer(serializers.ModelSerializer):
 
         if condominio_id and perfil_codigo:
             try:
-                perfil_obj = Perfil.objects.get(codigo=perfil_codigo)
-                UsuarioCondominio.objects.update_or_create(
+                perfil_obj = get_or_create_perfil_by_codigo(perfil_codigo)
+                defaults = {"perfil": perfil_obj, "ativo": True}
+                if perfil_codigo != "SUBSINDICO":
+                    defaults["acesso_total_sindico"] = False
+                elif acesso_total_enviado:
+                    defaults["acesso_total_sindico"] = acesso_total_sindico
+                vinculo, _ = UsuarioCondominio.objects.update_or_create(
                     usuario=instance,
                     condominio_id=condominio_id,
-                    defaults={"perfil": perfil_obj, "ativo": True},
+                    defaults=defaults,
                 )
+                self._sincronizar_mandato_subsindico(instance, condominio_id, perfil_codigo, vinculo.acesso_total_sindico)
             except (Perfil.DoesNotExist, Exception):
                 pass
 
         return instance
+
+
+# ---------------------------------------------------------------------------
+# Configuração SMTP Serializer
+# ---------------------------------------------------------------------------
+class ConfiguracaoSMTPSerializer(serializers.ModelSerializer):
+    condominio_nome = serializers.CharField(source="condominio.nome", read_only=True)
+    senha_smtp = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    limpar_senha = serializers.BooleanField(write_only=True, required=False, default=False)
+    possui_senha = serializers.SerializerMethodField()
+    criptografia_display = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ConfiguracaoSMTP
+        fields = [
+            "id",
+            "condominio",
+            "condominio_nome",
+            "nome_exibicao_remetente",
+            "email_remetente",
+            "email_resposta",
+            "host",
+            "porta",
+            "usuario_smtp",
+            "senha_smtp",
+            "limpar_senha",
+            "possui_senha",
+            "usar_tls",
+            "usar_ssl",
+            "criptografia_display",
+            "timeout",
+            "ativo",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["created_at", "updated_at"]
+
+    def get_possui_senha(self, obj):
+        return bool(obj.senha_smtp)
+
+    def get_criptografia_display(self, obj):
+        if obj.usar_tls:
+            return "STARTTLS (TLS)"
+        if obj.usar_ssl:
+            return "SSL/TLS Direto"
+        return "Sem criptografia"
+
+    def validate(self, attrs):
+        usar_tls = attrs.get("usar_tls", getattr(self.instance, "usar_tls", True))
+        usar_ssl = attrs.get("usar_ssl", getattr(self.instance, "usar_ssl", False))
+        if usar_tls and usar_ssl:
+            raise serializers.ValidationError(
+                {"usar_ssl": "Não é permitido ativar TLS (STARTTLS) e SSL simultaneamente. Escolha apenas um."}
+            )
+        porta = attrs.get("porta", getattr(self.instance, "porta", 587))
+        if porta is not None and (porta < 1 or porta > 65535):
+            raise serializers.ValidationError({"porta": "Informe uma porta TCP válida (1 a 65535)."})
+        return attrs
+
+    def create(self, validated_data):
+        validated_data.pop("limpar_senha", None)
+        return super().create(validated_data)
+
+    def update(self, instance, validated_data):
+        limpar_senha = validated_data.pop("limpar_senha", False)
+        senha = validated_data.pop("senha_smtp", None)
+
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+
+        if limpar_senha:
+            instance.senha_smtp = ""
+        elif senha:
+            instance.senha_smtp = senha
+
+        instance.save()
+        return instance
+
+
+# ---------------------------------------------------------------------------
+# Espaço Comum (Deck / Áreas Reserváveis) Serializer
+# ---------------------------------------------------------------------------
+class EspacoComumSerializer(serializers.ModelSerializer):
+    condominio_nome = serializers.CharField(source="condominio.nome", read_only=True)
+
+    class Meta:
+        model = EspacoComum
+        fields = [
+            "id",
+            "condominio",
+            "condominio_nome",
+            "nome",
+            "descricao",
+            "capacidade_pessoas",
+            "taxa_reserva",
+            "antecedencia_minima_dias",
+            "antecedencia_maxima_dias",
+            "prazo_cancelamento_dias",
+            "limite_reservas_mes_unidade",
+            "exigir_aprovacao",
+            "bloquear_inadimplentes",
+            "permite_turnos",
+            "termo_uso",
+            "ativo",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["created_at", "updated_at"]
+
+
+# ---------------------------------------------------------------------------
+# Bloqueio de Espaço Serializer
+# ---------------------------------------------------------------------------
+class BloqueioEspacoSerializer(serializers.ModelSerializer):
+    condominio_nome = serializers.CharField(source="condominio.nome", read_only=True)
+    espaco_nome = serializers.CharField(source="espaco.nome", read_only=True)
+    turno_display = serializers.CharField(source="get_turno_display", read_only=True)
+    criado_por_nome = serializers.SerializerMethodField()
+
+    class Meta:
+        model = BloqueioEspaco
+        fields = [
+            "id",
+            "condominio",
+            "condominio_nome",
+            "espaco",
+            "espaco_nome",
+            "data_bloqueio",
+            "turno",
+            "turno_display",
+            "motivo",
+            "criado_por",
+            "criado_por_nome",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["condominio", "criado_por", "created_at", "updated_at"]
+
+    def get_criado_por_nome(self, obj):
+        if not obj.criado_por:
+            return "Administração"
+        if getattr(obj.criado_por, "pessoa", None):
+            return obj.criado_por.pessoa.nome
+        return obj.criado_por.get_full_name() or obj.criado_por.username
+
+
+# ---------------------------------------------------------------------------
+# Reserva de Espaço (Deck) Serializer com Controle de Privacidade por Perfil
+# ---------------------------------------------------------------------------
+class ReservaEspacoSerializer(serializers.ModelSerializer):
+    condominio_nome = serializers.CharField(source="condominio.nome", read_only=True)
+    espaco_nome = serializers.CharField(source="espaco.nome", read_only=True)
+    unidade_identificador = serializers.CharField(source="unidade.identificador", read_only=True)
+    unidade_bloco = serializers.CharField(source="unidade.bloco_torre", read_only=True)
+    status_display = serializers.CharField(source="get_status_display", read_only=True)
+    turno_display = serializers.CharField(source="get_turno_display", read_only=True)
+    minha_reserva = serializers.SerializerMethodField()
+    pode_gerenciar = serializers.SerializerMethodField()
+    responsavel_nome = serializers.SerializerMethodField()
+    responsavel_telefone = serializers.SerializerMethodField()
+    responsavel_email = serializers.SerializerMethodField()
+    atualizado_por_nome = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ReservaEspaco
+        fields = [
+            "id",
+            "condominio",
+            "condominio_nome",
+            "espaco",
+            "espaco_nome",
+            "unidade",
+            "unidade_identificador",
+            "unidade_bloco",
+            "solicitante",
+            "pessoa_responsavel",
+            "responsavel_nome",
+            "responsavel_telefone",
+            "responsavel_email",
+            "data_reserva",
+            "turno",
+            "turno_display",
+            "status",
+            "status_display",
+            "titulo_evento",
+            "quantidade_convidados",
+            "observacoes",
+            "valor_taxa",
+            "aceitou_termo",
+            "data_anterior",
+            "turno_anterior",
+            "total_reagendamentos",
+            "motivo_cancelamento",
+            "atualizado_por",
+            "atualizado_por_nome",
+            "cancelado_em",
+            "minha_reserva",
+            "pode_gerenciar",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "condominio",
+            "solicitante",
+            "valor_taxa",
+            "data_anterior",
+            "turno_anterior",
+            "total_reagendamentos",
+            "atualizado_por",
+            "cancelado_em",
+            "created_at",
+            "updated_at",
+        ]
+
+    def _context_access(self, obj):
+        request = self.context.get("request")
+        if not request or not request.user or not request.user.is_authenticated:
+            return False, False, False
+        user = request.user
+        profiles = get_user_profiles(user, request=request, condominio_id=obj.condominio_id)
+        is_gestor = user.is_superuser or any(p in profiles for p in ["SINDICO", "SUBSINDICO"])
+        is_equipe_leitura = is_gestor or any(p in profiles for p in ["CONSELHEIRO", "FUNCIONARIO"])
+
+        user_unidades = self.context.get("user_unidades_ids")
+        if user_unidades is None:
+            if getattr(user, "pessoa", None):
+                user_unidades = set(
+                    user.pessoa.vinculos_unidade.filter(data_fim__isnull=True).values_list("unidade_id", flat=True)
+                )
+            else:
+                user_unidades = set()
+
+        is_owner = (obj.solicitante_id == user.id) or (obj.unidade_id in user_unidades)
+        return is_gestor, is_equipe_leitura, is_owner
+
+    def get_minha_reserva(self, obj):
+        _is_gestor, _is_equipe, is_owner = self._context_access(obj)
+        return bool(is_owner)
+
+    def get_pode_gerenciar(self, obj):
+        is_gestor, _is_equipe, is_owner = self._context_access(obj)
+        return bool(is_gestor or is_owner)
+
+    def get_responsavel_nome(self, obj):
+        is_gestor, is_equipe, is_owner = self._context_access(obj)
+        if not (is_gestor or is_equipe or is_owner):
+            return ""
+        if obj.pessoa_responsavel:
+            return obj.pessoa_responsavel.nome
+        if obj.solicitante:
+            return obj.solicitante.get_full_name() or obj.solicitante.username
+        return ""
+
+    def get_responsavel_telefone(self, obj):
+        is_gestor, _is_equipe, is_owner = self._context_access(obj)
+        if not (is_gestor or is_owner):
+            return ""
+        if obj.pessoa_responsavel:
+            return obj.pessoa_responsavel.telefone or ""
+        return ""
+
+    def get_responsavel_email(self, obj):
+        is_gestor, _is_equipe, is_owner = self._context_access(obj)
+        if not (is_gestor or is_owner):
+            return ""
+        if obj.pessoa_responsavel and obj.pessoa_responsavel.email:
+            return obj.pessoa_responsavel.email
+        if obj.solicitante and obj.solicitante.email:
+            return obj.solicitante.email
+        return ""
+
+    def get_atualizado_por_nome(self, obj):
+        is_gestor, _is_equipe, is_owner = self._context_access(obj)
+        if not (is_gestor or is_owner) or not obj.atualizado_por:
+            return ""
+        if getattr(obj.atualizado_por, "pessoa", None):
+            return obj.atualizado_por.pessoa.nome
+        return obj.atualizado_por.get_full_name() or obj.atualizado_por.username
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        is_gestor, _is_equipe, is_owner = self._context_access(instance)
+        if not (is_gestor or is_owner):
+            # Oculta detalhes privados de vizinhos no calendário compartilhado
+            data["titulo_evento"] = ""
+            data["observacoes"] = ""
+            data["motivo_cancelamento"] = ""
+            data["solicitante"] = None
+            data["pessoa_responsavel"] = None
+        return data
+
+

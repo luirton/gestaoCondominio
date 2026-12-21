@@ -1,5 +1,5 @@
 <template>
-  <div class="min-h-screen bg-slate-900 flex flex-col justify-center py-12 sm:px-6 lg:px-8 relative overflow-hidden">
+  <div class="min-h-screen supports-[min-height:100dvh]:min-h-[100dvh] bg-slate-900 flex flex-col justify-center py-6 sm:py-12 sm:px-6 lg:px-8 relative overflow-hidden">
     <!-- Decorative background elements -->
     <div class="absolute -top-40 -right-40 w-96 h-96 bg-blue-600/20 rounded-full blur-3xl pointer-events-none"></div>
     <div class="absolute -bottom-40 -left-40 w-96 h-96 bg-indigo-600/20 rounded-full blur-3xl pointer-events-none"></div>
@@ -51,21 +51,31 @@
             </div>
 
             <div>
-              <label class="block text-sm font-medium text-slate-200">Usuário</label>
+              <label class="block text-sm font-medium text-slate-200">CPF ou Usuário</label>
               <div class="mt-1">
                 <input
                   v-model="username"
+                  @input="onLoginInput"
                   type="text"
                   required
                   autocomplete="username"
-                  placeholder="Ex: admin, mariana, jose"
+                  placeholder="Digite seu CPF (000.000.000-00) ou usuário"
                   class="appearance-none block w-full px-3 py-2.5 border border-slate-600 rounded-xl bg-slate-900/80 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm transition"
                 />
               </div>
             </div>
 
             <div>
-              <label class="block text-sm font-medium text-slate-200">Senha</label>
+              <div class="flex items-center justify-between">
+                <label class="block text-sm font-medium text-slate-200">Senha</label>
+                <button
+                  type="button"
+                  @click="openForgotModal"
+                  class="text-xs text-blue-400 hover:text-blue-300 font-semibold transition cursor-pointer"
+                >
+                  Esqueci minha senha
+                </button>
+              </div>
               <div class="mt-1">
                 <input
                   v-model="password"
@@ -102,39 +112,6 @@
               É morador e ainda não tem senha? Cadastre-se aqui
             </button>
           </div>
-
-          <!-- Quick Demo Accounts -->
-          <div class="mt-8 pt-6 border-t border-slate-700/80">
-            <p class="text-xs text-slate-400 text-center font-medium uppercase tracking-wider mb-3">
-              Contas de Teste Pré-Configuradas (Clique p/ preencher)
-            </p>
-            <div class="grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                @click="setCredentials('admin', 'admin123')"
-                class="px-2 py-2 bg-slate-900 hover:bg-slate-700/80 border border-slate-700 rounded-lg text-xs font-medium text-slate-300 text-center transition"
-              >
-                <span class="block text-blue-400 font-bold">Síndico</span>
-                admin
-              </button>
-              <button
-                type="button"
-                @click="setCredentials('mariana', 'senha123')"
-                class="px-2 py-2 bg-slate-900 hover:bg-slate-700/80 border border-slate-700 rounded-lg text-xs font-medium text-slate-300 text-center transition"
-              >
-                <span class="block text-emerald-400 font-bold">Condômina</span>
-                mariana
-              </button>
-              <button
-                type="button"
-                @click="setCredentials('jose', 'senha123')"
-                class="px-2 py-2 bg-slate-900 hover:bg-slate-700/80 border border-slate-700 rounded-lg text-xs font-medium text-slate-300 text-center transition"
-              >
-                <span class="block text-purple-400 font-bold">Porteiro</span>
-                jose
-              </button>
-            </div>
-          </div>
         </div>
 
         <!-- ABA 2: AUTO-CADASTRO DE MORADOR -->
@@ -160,7 +137,7 @@
           <!-- Formulário de Cadastro -->
           <form v-else class="space-y-4" @submit.prevent="handleRegister">
             <div class="p-3 bg-blue-950/40 rounded-xl border border-blue-900/60 text-blue-300 text-xs leading-relaxed">
-              ℹ️ Para criar seu acesso, seu <strong>CPF</strong> deve estar previamente registrado pela administração do seu condomínio na lista de pessoas/moradores.
+              ℹ️ Para criar seu acesso, seu <strong>CPF</strong> deve estar previamente registrado pela administração do seu condomínio. Seu <strong>CPF será utilizado como login</strong> para entrar no sistema.
             </div>
 
             <div v-if="regErrorMessage" class="p-3 rounded-lg bg-rose-950/60 border border-rose-800 text-rose-300 text-xs flex items-start">
@@ -169,7 +146,7 @@
             </div>
 
             <div>
-              <label class="block text-xs font-medium text-slate-200">CPF do Morador *</label>
+              <label class="block text-xs font-medium text-slate-200">CPF do Morador (Login) *</label>
               <div class="mt-1">
                 <input
                   v-model="regForm.cpf"
@@ -180,20 +157,7 @@
                   class="appearance-none block w-full px-3 py-2 border border-slate-600 rounded-xl bg-slate-900/80 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 text-xs"
                 />
               </div>
-              <span class="text-[10px] text-slate-400">Verificará seu registro prévio no condomínio.</span>
-            </div>
-
-            <div>
-              <label class="block text-xs font-medium text-slate-200">Nome de Usuário (Login) *</label>
-              <div class="mt-1">
-                <input
-                  v-model="regForm.username"
-                  type="text"
-                  required
-                  placeholder="ex: mariana.silva"
-                  class="appearance-none block w-full px-3 py-2 border border-slate-600 rounded-xl bg-slate-900/80 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 text-xs"
-                />
-              </div>
+              <span class="text-[10px] text-slate-400">Verificará seu registro no condomínio e será seu login de acesso.</span>
             </div>
 
             <div>
@@ -210,7 +174,7 @@
               <span class="text-[10px] text-slate-400">Enviaremos os dados de confirmação para esta caixa postal.</span>
             </div>
 
-            <div class="grid grid-cols-2 gap-3">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label class="block text-xs font-medium text-slate-200">Senha *</label>
                 <div class="mt-1">
@@ -264,31 +228,128 @@
         </div>
       </div>
     </div>
+
+    <!-- MODAL: RECUPERAR SENHA VIA CPF -->
+    <div
+      v-if="showForgotModal"
+      @click.self="!forgotLoading && closeForgotModal()"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-xs p-4"
+    >
+      <div class="bg-slate-800 border border-slate-700 rounded-2xl shadow-2xl max-w-md w-full overflow-hidden text-slate-200">
+        <div class="px-5 py-4 bg-slate-900/90 border-b border-slate-700/80 flex items-center justify-between">
+          <div class="flex items-center gap-2.5">
+            <span class="w-9 h-9 rounded-xl bg-blue-600 flex items-center justify-center text-white shadow">
+              <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
+              </svg>
+            </span>
+            <div>
+              <h3 class="font-bold text-sm text-white">Recuperar Senha</h3>
+              <p class="text-[11px] text-slate-400">Envio de link para o e-mail vinculado ao seu CPF</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            :disabled="forgotLoading"
+            @click="closeForgotModal"
+            class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition disabled:opacity-40 cursor-pointer"
+            aria-label="Fechar"
+          >
+            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="p-5 space-y-4">
+          <div v-if="forgotSuccessMessage" class="p-4 rounded-xl bg-emerald-950/70 border border-emerald-800 text-emerald-200 text-xs space-y-3">
+            <div class="flex items-start gap-2">
+              <span class="text-base text-emerald-400 shrink-0">📩</span>
+              <p class="leading-relaxed">{{ forgotSuccessMessage }}</p>
+            </div>
+            <button
+              type="button"
+              @click="closeForgotModal"
+              class="w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-bold text-xs transition cursor-pointer"
+            >
+              Entendi, voltar ao Login
+            </button>
+          </div>
+
+          <form v-else class="space-y-4" @submit.prevent="handleForgotSubmit">
+            <p class="text-xs text-slate-300 leading-relaxed">
+              Informe o seu <strong>CPF</strong>. Enviaremos uma mensagem com o link de redefinição de senha para o e-mail cadastrado no seu perfil de morador.
+            </p>
+
+            <div v-if="forgotErrorMessage" class="p-3 rounded-lg bg-rose-950/60 border border-rose-800 text-rose-300 text-xs flex items-start">
+              <span class="mr-2 text-rose-400 font-bold shrink-0">⚠️</span>
+              <span>{{ forgotErrorMessage }}</span>
+            </div>
+
+            <div>
+              <label class="block text-xs font-medium text-slate-200">CPF do Morador *</label>
+              <div class="mt-1">
+                <input
+                  v-model="forgotCpf"
+                  @input="onForgotCpfInput"
+                  type="text"
+                  required
+                  placeholder="000.000.000-00"
+                  class="appearance-none block w-full px-3 py-2.5 border border-slate-600 rounded-xl bg-slate-900/80 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
+                />
+              </div>
+            </div>
+
+            <div class="pt-2 flex items-center justify-end gap-2.5 border-t border-slate-700/80">
+              <button
+                type="button"
+                :disabled="forgotLoading"
+                @click="closeForgotModal"
+                class="px-4 py-2 rounded-xl border border-slate-600 text-xs font-semibold text-slate-300 hover:bg-slate-700/60 transition cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                :disabled="forgotLoading"
+                class="inline-flex items-center px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold shadow transition disabled:opacity-50 cursor-pointer"
+              >
+                <svg v-if="forgotLoading" class="animate-spin -ml-1 mr-2 h-4 w-4 text-white" fill="none" viewBox="0 0 24 24">
+                  <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                  <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                </svg>
+                {{ forgotLoading ? "Enviando link..." : "Enviar Link de Recuperação" }}
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup>
-import { ref } from "vue"
-import { useRouter } from "vue-router"
+import { ref, onMounted } from "vue"
+import { useRouter, useRoute } from "vue-router"
 import { useAuthStore } from "@/stores/auth"
 import apiClient from "@/api/client"
 import { maskCPF } from "@/utils/masks"
 
 const router = useRouter()
+const route = useRoute()
 const authStore = useAuthStore()
 
 const activeTab = ref("login")
 
 // Login state
-const username = ref("admin")
-const password = ref("admin123")
+const username = ref("")
+const password = ref("")
 const loading = ref(false)
 const errorMessage = ref("")
 
 // Register state
 const regForm = ref({
   cpf: "",
-  username: "",
   email: "",
   password: "",
   confirmPassword: "",
@@ -296,6 +357,64 @@ const regForm = ref({
 const regLoading = ref(false)
 const regErrorMessage = ref("")
 const regSuccessMessage = ref("")
+
+// Forgot password state
+const showForgotModal = ref(false)
+const forgotCpf = ref("")
+const forgotLoading = ref(false)
+const forgotErrorMessage = ref("")
+const forgotSuccessMessage = ref("")
+
+onMounted(() => {
+  if (route.query.cpf) {
+    username.value = maskCPF(String(route.query.cpf))
+    password.value = ""
+  }
+  if (route.query.recuperar === "1") {
+    openForgotModal()
+  }
+})
+
+const openForgotModal = () => {
+  forgotErrorMessage.value = ""
+  forgotSuccessMessage.value = ""
+  const currentLoginDigits = String(username.value || "").replace(/\D/g, "")
+  if (currentLoginDigits.length === 11) {
+    forgotCpf.value = maskCPF(currentLoginDigits)
+  } else {
+    forgotCpf.value = ""
+  }
+  showForgotModal.value = true
+}
+
+const closeForgotModal = () => {
+  showForgotModal.value = false
+  forgotErrorMessage.value = ""
+  forgotSuccessMessage.value = ""
+}
+
+const onForgotCpfInput = () => {
+  forgotCpf.value = maskCPF(forgotCpf.value)
+}
+
+const handleForgotSubmit = async () => {
+  forgotErrorMessage.value = ""
+  forgotSuccessMessage.value = ""
+  forgotLoading.value = true
+  try {
+    const res = await apiClient.post("/auth/password-reset/", {
+      cpf: forgotCpf.value,
+    })
+    forgotSuccessMessage.value =
+      res.data?.detail || "Enviamos o link de recuperação para o e-mail vinculado ao seu CPF."
+  } catch (err) {
+    forgotErrorMessage.value =
+      err.response?.data?.detail ||
+      "Não foi possível enviar o e-mail de recuperação. Verifique o CPF informado."
+  } finally {
+    forgotLoading.value = false
+  }
+}
 
 const switchTab = (tab) => {
   activeTab.value = tab
@@ -307,10 +426,12 @@ const onCpfInput = () => {
   regForm.value.cpf = maskCPF(regForm.value.cpf)
 }
 
-const setCredentials = (u, p) => {
-  username.value = u
-  password.value = p
-  errorMessage.value = ""
+const onLoginInput = () => {
+  const val = username.value || ""
+  // Se estiver digitando apenas números/pontuação de CPF, aplica a máscara automaticamente
+  if (val && /^[\d.\-]+$/.test(val)) {
+    username.value = maskCPF(val)
+  }
 }
 
 const handleSubmit = async () => {
@@ -350,12 +471,14 @@ const handleRegister = async () => {
   try {
     const res = await apiClient.post("/auth/register-condomino/", {
       cpf: regForm.value.cpf,
-      username: regForm.value.username,
       email: regForm.value.email,
       password: regForm.value.password,
     })
 
-    regSuccessMessage.value = res.data?.detail || "Cadastro concluído! Enviamos um e-mail de confirmação para você."
+    regSuccessMessage.value =
+      res.data?.detail ||
+      res.data?.message ||
+      "Cadastro concluído! Utilize seu CPF e senha para acessar o sistema."
   } catch (err) {
     const data = err.response?.data
     if (data?.detail) {
@@ -373,7 +496,7 @@ const handleRegister = async () => {
 }
 
 const goToLoginAfterSuccess = () => {
-  username.value = regForm.value.username
+  username.value = regForm.value.cpf
   password.value = regForm.value.password
   activeTab.value = "login"
   regSuccessMessage.value = ""

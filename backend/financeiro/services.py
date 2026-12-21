@@ -6,6 +6,7 @@ from django.core.exceptions import ValidationError
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from reportlab.lib.pagesizes import A4
+from reportlab.lib.units import cm, mm
 from reportlab.lib import colors
 from reportlab.platypus import (
     SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, KeepTogether, HRFlowable
@@ -384,208 +385,763 @@ def exportar_relatorio_excel(periodo: PeriodoPrestacao) -> io.BytesIO:
 # ---------------------------------------------------------------------------
 # GERAÇÃO DE PDF PROFISSIONAL (ReportLab)
 # ---------------------------------------------------------------------------
+def _desenhar_moldura_prestacao(canv, doc):
+    """
+    Desenha barra institucional superior e rodapé paginado no Relatório de Prestação de Contas.
+    """
+    canv.saveState()
+    largura, altura = A4
+
+    canv.setFillColor(colors.HexColor("#0F172A"))
+    canv.rect(0, altura - 4.5 * mm, largura, 4.5 * mm, stroke=0, fill=1)
+    canv.setFillColor(colors.HexColor("#0F766E"))
+    canv.rect(0, altura - 5.6 * mm, largura, 1.1 * mm, stroke=0, fill=1)
+
+    y_rodape = 0.95 * cm
+    canv.setStrokeColor(colors.HexColor("#E2E8F0"))
+    canv.setLineWidth(0.6)
+    canv.line(1.3 * cm, y_rodape + 3.2 * mm, largura - 1.3 * cm, y_rodape + 3.2 * mm)
+
+    canv.setFont("Helvetica", 7.5)
+    canv.setFillColor(colors.HexColor("#64748B"))
+    canv.drawString(
+        1.3 * cm,
+        y_rodape,
+        "CondoGestão • Demonstrativo Mensal de Prestação de Contas Condominial",
+    )
+    canv.drawRightString(
+        largura - 1.3 * cm,
+        y_rodape,
+        f"Página {doc.page}",
+    )
+    canv.restoreState()
+
+
 def exportar_relatorio_pdf(periodo: PeriodoPrestacao) -> io.BytesIO:
     """
     Gera o relatório em PDF com alta fidelidade visual à aba PRESTAÇÃO.
-    Design elegante, profissional, pronto para assinatura e auditoria.
+    Design executivo, estruturado e pronto para assinatura e auditoria.
     """
     buffer = io.BytesIO()
+    # Largura útil = 21.0 - 2.6 = 18.4 cm (521.57 pt)
     doc = SimpleDocTemplate(
         buffer,
         pagesize=A4,
-        rightMargin=36,
-        leftMargin=36,
-        topMargin=36,
-        bottomMargin=36
+        rightMargin=1.3 * cm,
+        leftMargin=1.3 * cm,
+        topMargin=1.45 * cm,
+        bottomMargin=1.6 * cm,
+        title=f"Prestação de Contas - {periodo.mes_referencia_rotulo}",
     )
 
     totais = calcular_totais_periodo(periodo)
     styles = getSampleStyleSheet()
 
-    # Estilos customizados
-    style_title = ParagraphStyle(
-        'DocTitle',
-        parent=styles['Heading1'],
-        fontName='Helvetica-Bold',
-        fontSize=14,
-        leading=18,
-        alignment=1, # Centralizado
-        textColor=colors.HexColor('#0F172A')
+    style_condo_title = ParagraphStyle(
+        "DocTitle",
+        parent=styles["Heading1"],
+        fontName="Helvetica-Bold",
+        fontSize=12.5,
+        leading=15,
+        textColor=colors.HexColor("#0F172A"),
     )
-    style_sub = ParagraphStyle(
-        'DocSub',
-        parent=styles['Normal'],
-        fontName='Helvetica',
-        fontSize=9,
+    style_condo_sub = ParagraphStyle(
+        "DocSub",
+        parent=styles["Normal"],
+        fontName="Helvetica",
+        fontSize=8.5,
+        leading=11.5,
+        textColor=colors.HexColor("#475569"),
+    )
+    style_badge_lbl = ParagraphStyle(
+        "BadgeLbl",
+        fontName="Helvetica-Bold",
+        fontSize=7,
+        leading=9,
+        alignment=2,
+        textColor=colors.HexColor("#64748B"),
+    )
+    style_badge_val = ParagraphStyle(
+        "BadgeVal",
+        fontName="Helvetica-Bold",
+        fontSize=9.5,
         leading=12,
-        alignment=1,
-        textColor=colors.HexColor('#475569')
+        alignment=2,
+        textColor=colors.HexColor("#0F766E"),
     )
-    style_period = ParagraphStyle(
-        'DocPeriod',
-        parent=styles['Heading2'],
-        fontName='Helvetica-Bold',
+    style_banner = ParagraphStyle(
+        "BannerPeriod",
+        fontName="Helvetica-Bold",
         fontSize=10,
-        leading=14,
+        leading=13,
         alignment=1,
-        textColor=colors.HexColor('#1E3A8A'),
-        spaceAfter=10
+        textColor=colors.white,
+    )
+    style_kpi_lbl = ParagraphStyle(
+        "KpiLbl",
+        fontName="Helvetica-Bold",
+        fontSize=6.8,
+        leading=8.5,
+        textColor=colors.HexColor("#64748B"),
+    )
+    style_kpi_val = ParagraphStyle(
+        "KpiVal",
+        fontName="Helvetica-Bold",
+        fontSize=9.2,
+        leading=11.5,
+        textColor=colors.HexColor("#0F172A"),
     )
     style_section = ParagraphStyle(
-        'SectionHeader',
-        parent=styles['Heading3'],
-        fontName='Helvetica-Bold',
-        fontSize=9,
-        leading=12,
-        textColor=colors.white
+        "SectionHeader",
+        parent=styles["Heading3"],
+        fontName="Helvetica-Bold",
+        fontSize=8.5,
+        leading=11,
+        textColor=colors.white,
     )
     style_item = ParagraphStyle(
-        'ItemText',
-        parent=styles['Normal'],
-        fontName='Helvetica',
+        "ItemText",
+        parent=styles["Normal"],
+        fontName="Helvetica",
         fontSize=8,
-        leading=10,
-        textColor=colors.HexColor('#1E293B')
+        leading=10.5,
+        textColor=colors.HexColor("#1E293B"),
     )
     style_item_bold = ParagraphStyle(
-        'ItemTextBold',
-        parent=styles['Normal'],
-        fontName='Helvetica-Bold',
-        fontSize=8,
-        leading=10,
-        textColor=colors.HexColor('#0F172A')
+        "ItemTextBold",
+        parent=styles["Normal"],
+        fontName="Helvetica-Bold",
+        fontSize=8.2,
+        leading=10.5,
+        textColor=colors.HexColor("#0F172A"),
     )
     style_val = ParagraphStyle(
-        'ValText',
-        parent=styles['Normal'],
-        fontName='Helvetica',
+        "ValText",
+        parent=styles["Normal"],
+        fontName="Helvetica",
         fontSize=8,
-        leading=10,
-        alignment=2, # Direita
-        textColor=colors.HexColor('#1E293B')
+        leading=10.5,
+        alignment=2,
+        textColor=colors.HexColor("#1E293B"),
     )
     style_val_bold = ParagraphStyle(
-        'ValTextBold',
-        parent=styles['Normal'],
-        fontName='Helvetica-Bold',
-        fontSize=8,
-        leading=10,
+        "ValTextBold",
+        parent=styles["Normal"],
+        fontName="Helvetica-Bold",
+        fontSize=8.2,
+        leading=10.5,
         alignment=2,
-        textColor=colors.HexColor('#0F172A')
+        textColor=colors.HexColor("#0F172A"),
     )
 
     def f_curr(val):
-        return f"R$ {val:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+        return f"R$ {Decimal(str(val)):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
     elements = []
+    condo = periodo.condominio
 
-    # Cabeçalho
-    elements.append(Paragraph(periodo.condominio.nome.upper(), style_title))
-    elements.append(Spacer(1, 2))
-    endereco_str = f"{periodo.condominio.endereco}, {periodo.condominio.numero} – {periodo.condominio.bairro} - {periodo.condominio.cidade}/{periodo.condominio.uf}"
-    elements.append(Paragraph(endereco_str, style_sub))
-    elements.append(Paragraph(f"CNPJ: {periodo.condominio.cnpj or '06.275.266/0001-23'}", style_sub))
-    elements.append(Spacer(1, 6))
-    elements.append(Paragraph(f"PRESTAÇÃO DE CONTAS DO PERÍODO DE {periodo.data_inicio_prestacao.strftime('%d/%m/%Y')} A {periodo.data_fim_prestacao.strftime('%d/%m/%Y')}", style_period))
-    elements.append(HRFlowable(width="100%", thickness=1, color=colors.HexColor('#CBD5E1'), spaceAfter=8))
+    # 1. Cabeçalho Institucional (2 Colunas: Condomínio | Competência & Status)
+    partes_end = [p for p in [condo.endereco, f"nº {condo.numero}" if condo.numero else ""] if p]
+    endereco_str = ", ".join(partes_end)
+    if condo.bairro:
+        endereco_str += f" – {condo.bairro}"
+    if condo.cidade:
+        uf_part = f"/{condo.uf}" if condo.uf else ""
+        endereco_str += f" - {condo.cidade}{uf_part}"
 
-    # Helper para montar tabelas padronizadas
-    def criar_bloco(titulo, itens, cor_fundo='#1E3A8A'):
-        data = [[Paragraph(titulo, style_section), Paragraph("VALOR", ParagraphStyle('HVal', parent=style_section, alignment=2))]]
-        for rotulo, valor, is_bold in itens:
+    bloco_esq = [Paragraph(condo.nome.upper(), style_condo_title)]
+    if endereco_str:
+        bloco_esq.append(Paragraph(endereco_str, style_condo_sub))
+    if condo.cnpj:
+        bloco_esq.append(Paragraph(f"CNPJ: <b>{condo.cnpj}</b>", style_condo_sub))
+
+    status_map = {
+        "ABERTO": "EM ELABORAÇÃO",
+        "FECHADO": "FECHADO",
+        "PUBLICADO": "PUBLICADO OFICIAL",
+    }
+    bloco_dir = [
+        Paragraph("COMPETÊNCIA / REFERÊNCIA", style_badge_lbl),
+        Paragraph(periodo.mes_referencia_rotulo, style_badge_val),
+        Spacer(1, 2),
+        Paragraph("SITUAÇÃO", style_badge_lbl),
+        Paragraph(status_map.get(periodo.status, periodo.status), style_condo_sub),
+    ]
+    bloco_dir[-1] = Paragraph(
+        f"<para align='right'><b>{status_map.get(periodo.status, periodo.status)}</b></para>",
+        style_condo_sub,
+    )
+
+    topo_table = Table([[bloco_esq, bloco_dir]], colWidths=[12.8 * cm, 5.6 * cm])
+    topo_table.setStyle(
+        TableStyle(
+            [
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("BACKGROUND", (1, 0), (1, 0), colors.HexColor("#F8FAFC")),
+                ("BOX", (1, 0), (1, 0), 0.6, colors.HexColor("#CBD5E1")),
+                ("LEFTPADDING", (0, 0), (0, 0), 0),
+                ("TOPPADDING", (1, 0), (1, 0), 5),
+                ("BOTTOMPADDING", (1, 0), (1, 0), 5),
+                ("LEFTPADDING", (1, 0), (1, 0), 8),
+                ("RIGHTPADDING", (1, 0), (1, 0), 8),
+            ]
+        )
+    )
+    elements.append(topo_table)
+    elements.append(Spacer(1, 7))
+
+    # 2. Faixa do Período + Cards de Resumo Financeiro
+    titulo_periodo = (
+        f"PRESTAÇÃO DE CONTAS • PERÍODO DE "
+        f"{periodo.data_inicio_prestacao.strftime('%d/%m/%Y')} A {periodo.data_fim_prestacao.strftime('%d/%m/%Y')}"
+    )
+    resumo_strip = Table(
+        [
+            [Paragraph(titulo_periodo, style_banner), "", "", ""],
+            [
+                [Paragraph("SALDO ANTERIOR", style_kpi_lbl), Paragraph(f_curr(totais["saldo_anterior_total"]), style_kpi_val)],
+                [Paragraph("TOTAL RECEITAS (+)", style_kpi_lbl), Paragraph(f_curr(totais["total_receitas"]), ParagraphStyle("KpiRec", parent=style_kpi_val, textColor=colors.HexColor("#0F766E")))],
+                [Paragraph("TOTAL DESPESAS (-)", style_kpi_lbl), Paragraph(f_curr(totais["total_despesas"]), ParagraphStyle("KpiDesp", parent=style_kpi_val, textColor=colors.HexColor("#B91C1C")))],
+                [Paragraph("SALDO FINAL MÊS", style_kpi_lbl), Paragraph(f_curr(totais["saldo_mes"]), ParagraphStyle("KpiSaldo", parent=style_kpi_val, textColor=colors.HexColor("#1E3A8A")))],
+            ],
+        ],
+        colWidths=[4.6 * cm, 4.6 * cm, 4.6 * cm, 4.6 * cm],
+    )
+    resumo_strip.setStyle(
+        TableStyle(
+            [
+                ("SPAN", (0, 0), (3, 0)),
+                ("BACKGROUND", (0, 0), (3, 0), colors.HexColor("#0F172A")),
+                ("TOPPADDING", (0, 0), (3, 0), 6),
+                ("BOTTOMPADDING", (0, 0), (3, 0), 6),
+                ("BACKGROUND", (0, 1), (3, 1), colors.HexColor("#F8FAFC")),
+                ("BOX", (0, 0), (-1, -1), 0.7, colors.HexColor("#CBD5E1")),
+                ("LINEINNER", (0, 1), (3, 1), 0.5, colors.HexColor("#E2E8F0")),
+                ("TOPPADDING", (0, 1), (3, 1), 6),
+                ("BOTTOMPADDING", (0, 1), (3, 1), 6),
+                ("LEFTPADDING", (0, 1), (3, 1), 8),
+                ("RIGHTPADDING", (0, 1), (3, 1), 8),
+            ]
+        )
+    )
+    elements.append(resumo_strip)
+    elements.append(Spacer(1, 8))
+
+    # Helper para montar tabelas padronizadas (Largura útil = 18.4 cm)
+    def criar_bloco(titulo, itens, cor_fundo="#1E3A8A", cor_total_bg="#F1F5F9"):
+        data = [
+            [
+                Paragraph(titulo, style_section),
+                Paragraph("VALOR (R$)", ParagraphStyle("HVal", parent=style_section, alignment=2)),
+            ]
+        ]
+        bold_rows = []
+        for idx, (rotulo, valor, is_bold) in enumerate(itens, start=1):
             st_r = style_item_bold if is_bold else style_item
             st_v = style_val_bold if is_bold else style_val
-            data.append([Paragraph(rotulo, st_r), Paragraph(f_curr(Decimal(str(valor))), st_v)])
-        
-        t = Table(data, colWidths=[420, 102])
+            data.append([Paragraph(rotulo or "—", st_r), Paragraph(f_curr(valor), st_v)])
+            if is_bold:
+                bold_rows.append(idx)
+
+        t = Table(data, colWidths=[14.5 * cm, 3.9 * cm], repeatRows=1)
         t_style = [
-            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor(cor_fundo)),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
-            ('TOPPADDING', (0, 0), (-1, -1), 3),
-            ('LINEBELOW', (0, 1), (-1, -2), 0.5, colors.HexColor('#E2E8F0')),
-            ('LINEBELOW', (0, -1), (-1, -1), 1, colors.HexColor('#94A3B8')),
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor(cor_fundo)),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("TOPPADDING", (0, 0), (-1, 0), 5),
+            ("BOTTOMPADDING", (0, 0), (-1, 0), 5),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
+            ("TOPPADDING", (0, 1), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 1), (-1, -1), 4),
+            ("LEFTPADDING", (0, 0), (-1, -1), 7),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+            ("LINEBELOW", (0, 1), (-1, -2), 0.4, colors.HexColor("#E2E8F0")),
+            ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#CBD5E1")),
         ]
+        for r_idx in bold_rows:
+            t_style.append(("BACKGROUND", (0, r_idx), (-1, r_idx), colors.HexColor(cor_total_bg)))
+            t_style.append(("LINEABOVE", (0, r_idx), (-1, r_idx), 0.7, colors.HexColor("#94A3B8")))
         t.setStyle(TableStyle(t_style))
         return t
 
-    # 1. RECEITAS
+    # 3. RECEITAS
     itens_receitas = [
-        (f"COTAS – REFERENTES AO MÊS DE {periodo.mes_referencia_rotulo} COM VENC. EM {periodo.data_vencimento.strftime('%d/%m/%Y')}", totais["total_cotas_regulares"], False),
+        (
+            f"COTAS – REFERENTES AO MÊS DE {periodo.mes_referencia_rotulo} COM VENC. EM {periodo.data_vencimento.strftime('%d/%m/%Y')}",
+            totais["total_cotas_regulares"],
+            False,
+        ),
     ]
-    extras_atraso = periodo.receitas_extras.filter(tipo__in=[ReceitaExtra.TipoReceitaExtra.JUROS_MULTA, ReceitaExtra.TipoReceitaExtra.COTA_ATRASADA, ReceitaExtra.TipoReceitaExtra.ALUGUEL_VAGA, ReceitaExtra.TipoReceitaExtra.OUTRO])
+    extras_atraso = periodo.receitas_extras.filter(
+        tipo__in=[
+            ReceitaExtra.TipoReceitaExtra.JUROS_MULTA,
+            ReceitaExtra.TipoReceitaExtra.COTA_ATRASADA,
+            ReceitaExtra.TipoReceitaExtra.ALUGUEL_VAGA,
+            ReceitaExtra.TipoReceitaExtra.OUTRO,
+        ]
+    )
     val_extras_atraso = sum((e.valor for e in extras_atraso), Decimal("0.00"))
-    itens_receitas.append(("COTAS – (RECEBIMENTO EM ATRASO / ACORDO / ANTECIPAÇÃO / OUTROS)", val_extras_atraso, False))
+    itens_receitas.append(
+        ("COTAS – (RECEBIMENTO EM ATRASO / ACORDO / ANTECIPAÇÃO / OUTROS)", val_extras_atraso, False)
+    )
 
     cdb_extras = periodo.receitas_extras.filter(tipo=ReceitaExtra.TipoReceitaExtra.RENDIMENTO_CDB)
     val_cdb = sum((e.valor for e in cdb_extras), Decimal("0.00"))
     itens_receitas.append(("RENDIMENTO INVESTIMENTO CDB", val_cdb, False))
     itens_receitas.append(("TOTAL DAS RECEITAS", totais["total_receitas"], True))
 
-    elements.append(criar_bloco("RECEITAS", itens_receitas, cor_fundo='#0F766E'))
-    elements.append(Spacer(1, 8))
+    elements.append(criar_bloco("1. RECEITAS DO PERÍODO", itens_receitas, cor_fundo="#0F766E", cor_total_bg="#ECFDF5"))
+    elements.append(Spacer(1, 7))
 
-    # 2. DESPESAS FIXAS
-    itens_fixas = []
-    for d in periodo.despesas.filter(tipo=Despesa.TipoDespesa.FIXA):
-        itens_fixas.append((d.descricao, d.valor, False))
+    # 4. DESPESAS FIXAS
+    itens_fixas = [(d.descricao, d.valor, False) for d in periodo.despesas.filter(tipo=Despesa.TipoDespesa.FIXA)]
+    if not itens_fixas:
+        itens_fixas.append(("Sem lançamentos de despesas fixas no período", Decimal("0.00"), False))
     itens_fixas.append(("TOTAL DAS DESPESAS FIXAS", totais["total_despesas_fixas"], True))
-    elements.append(criar_bloco("DESPESAS FIXAS", itens_fixas, cor_fundo='#1E3A8A'))
-    elements.append(Spacer(1, 8))
+    elements.append(criar_bloco("2. DESPESAS FIXAS", itens_fixas, cor_fundo="#1E3A8A", cor_total_bg="#EFF6FF"))
+    elements.append(Spacer(1, 7))
 
-    # 3. DESPESAS VARIÁVEIS
-    itens_var = []
-    for d in periodo.despesas.filter(tipo=Despesa.TipoDespesa.VARIAVEL):
-        itens_var.append((d.descricao, d.valor, False))
+    # 5. DESPESAS VARIÁVEIS
+    itens_var = [(d.descricao, d.valor, False) for d in periodo.despesas.filter(tipo=Despesa.TipoDespesa.VARIAVEL)]
+    if not itens_var:
+        itens_var.append(("Sem lançamentos de despesas variáveis no período", Decimal("0.00"), False))
     itens_var.append(("TOTAL DAS DESPESAS VARIÁVEIS", totais["total_despesas_variaveis"], True))
-    elements.append(criar_bloco("DESPESAS VARIÁVEIS", itens_var, cor_fundo='#475569'))
-    elements.append(Spacer(1, 8))
+    elements.append(criar_bloco("3. DESPESAS VARIÁVEIS", itens_var, cor_fundo="#334155", cor_total_bg="#F1F5F9"))
+    elements.append(Spacer(1, 7))
 
-    # 4. RESULTADO CONTA CORRENTE
-    itens_res = [
-        ("SALDO ANTERIOR INTER (CONTA CORRENTE)", totais["saldo_anterior_cc"], False),
-        ("SALDO ANTERIOR INTER (APLICAÇÃO CDB)", totais["saldo_anterior_aplicacao"], False),
-        ("SALDO PORQUINHO (FÉRIAS/13º)", totais["saldo_anterior_porquinho"], False),
-        ("SALDO ANTERIOR TOTAL", totais["saldo_anterior_total"], True),
-        ("RECEITAS DO MÊS", totais["total_receitas"], False),
-        ("SUB TOTAL", totais["subtotal"], True),
-        ("TOTAL DAS DESPESAS DO MÊS", totais["total_despesas"], False),
-        ("SALDO MÊS", totais["saldo_mes"], True),
-        (f"TOTAL DO SALDO BANCÁRIO (INTER CC) EM {periodo.data_saldo_bancario.strftime('%d/%m/%Y') if periodo.data_saldo_bancario else periodo.data_fim_prestacao.strftime('%d/%m/%Y')}", totais["total_saldo_bancario"], True),
-    ]
-    elements.append(criar_bloco("RESULTADO CONTA CORRENTE", itens_res, cor_fundo='#1E293B'))
-    elements.append(Spacer(1, 10))
+    # 6. RESULTADO E CONCILIAÇÃO BANCÁRIA
+    saldos_contas_qs = list(periodo.saldos_contas.select_related("conta").all())
+    itens_res = []
+    if saldos_contas_qs:
+        for sc in saldos_contas_qs:
+            nome_conta = (sc.conta.descricao or f"{sc.conta.banco_nome} ({sc.conta.get_tipo_conta_display()})").upper()
+            itens_res.append((f"SALDO ANTERIOR – {nome_conta}", sc.saldo_anterior, False))
+    else:
+        itens_res.extend(
+            [
+                ("SALDO ANTERIOR INTER (CONTA CORRENTE)", totais["saldo_anterior_cc"], False),
+                ("SALDO ANTERIOR INTER (APLICAÇÃO CDB)", totais["saldo_anterior_aplicacao"], False),
+                ("SALDO PORQUINHO (FÉRIAS/13º)", totais["saldo_anterior_porquinho"], False),
+            ]
+        )
 
-    # Observação e Assinatura
+    data_ref_banco = (
+        periodo.data_saldo_bancario.strftime("%d/%m/%Y")
+        if periodo.data_saldo_bancario
+        else periodo.data_fim_prestacao.strftime("%d/%m/%Y")
+    )
+    itens_res.extend(
+        [
+            ("SALDO ANTERIOR TOTAL", totais["saldo_anterior_total"], True),
+            ("RECEITAS DO MÊS (+)", totais["total_receitas"], False),
+            ("SUBTOTAL DISPONÍVEL", totais["subtotal"], True),
+            ("TOTAL DAS DESPESAS DO MÊS (-)", totais["total_despesas"], False),
+            ("SALDO CONTÁBIL DO MÊS", totais["saldo_mes"], True),
+            (f"TOTAL DO SALDO BANCÁRIO CONCILIADO EM {data_ref_banco}", totais["total_saldo_bancario"], True),
+        ]
+    )
+    elements.append(
+        criar_bloco("4. RESULTADO E CONCILIAÇÃO BANCÁRIA", itens_res, cor_fundo="#0F172A", cor_total_bg="#E2E8F0")
+    )
+    elements.append(Spacer(1, 9))
+
+    # 7. Quadro de Observação Contábil e Assinatura
     obs_style = ParagraphStyle(
-        'ObsStyle',
-        parent=styles['Normal'],
-        fontName='Helvetica-Oblique',
+        "ObsStyle",
+        parent=styles["Normal"],
+        fontName="Helvetica",
         fontSize=8,
         leading=11,
-        textColor=colors.HexColor('#334155')
+        textColor=colors.HexColor("#334155"),
     )
-    elements.append(Paragraph(f"<b>OBS:</b> {totais['observacao_diferenca']}", obs_style))
-    elements.append(Spacer(1, 16))
+    obs_card = Table(
+        [[Paragraph(f"<b>NOTA DE CONCILIAÇÃO:</b> {totais['observacao_diferenca']}", obs_style)]],
+        colWidths=[18.4 * cm],
+    )
+    obs_card.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F8FAFC")),
+                ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#CBD5E1")),
+                ("LINEBEFORE", (0, 0), (0, -1), 3, colors.HexColor("#0F766E")),
+                ("TOPPADDING", (0, 0), (-1, -1), 6),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+                ("LEFTPADDING", (0, 0), (-1, -1), 9),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 9),
+            ]
+        )
+    )
 
-    # Bloco de Assinatura
+    cidade_uf = f"{condo.cidade}/{condo.uf}" if (condo.cidade and condo.uf) else (condo.cidade or "Fortaleza/CE")
+    data_ass_str = (
+        periodo.data_assinatura.strftime("%d/%m/%Y")
+        if periodo.data_assinatura
+        else timezone.now().strftime("%d/%m/%Y")
+    )
+    sindico_nome = periodo.sindico_nome or "Administração do Condomínio"
+    sindico_cpf_linha = f"CPF: {periodo.sindico_cpf}" if periodo.sindico_cpf else ""
+
     assinatura_data = [
-        ["", f"Fortaleza/CE, {periodo.data_assinatura.strftime('%d/%m/%Y') if periodo.data_assinatura else timezone.now().strftime('%d/%m/%Y')}"],
+        ["", f"{cidade_uf}, {data_ass_str}"],
         ["", ""],
-        ["", "____________________________________________________________"],
-        ["", "Síndico"],
-        ["", periodo.sindico_nome],
-        ["", f"CPF: {periodo.sindico_cpf}"],
+        ["", "________________________________________________________"],
+        ["", sindico_nome],
+        ["", f"Síndico(a){' • ' + sindico_cpf_linha if sindico_cpf_linha else ''}"],
     ]
-    t_ass = Table(assinatura_data, colWidths=[200, 322])
-    t_ass.setStyle(TableStyle([
-        ('ALIGN', (1, 0), (1, -1), 'CENTER'),
-        ('FONTNAME', (1, 0), (1, -1), 'Helvetica'),
-        ('FONTSIZE', (1, 0), (1, -1), 8),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 1),
-        ('TOPPADDING', (0, 0), (-1, -1), 1),
-    ]))
-    elements.append(KeepTogether(t_ass))
+    t_ass = Table(assinatura_data, colWidths=[7.4 * cm, 11.0 * cm])
+    t_ass.setStyle(
+        TableStyle(
+            [
+                ("ALIGN", (1, 0), (1, -1), "CENTER"),
+                ("FONTNAME", (1, 0), (1, 2), "Helvetica"),
+                ("FONTNAME", (1, 3), (1, 3), "Helvetica-Bold"),
+                ("FONTNAME", (1, 4), (1, 4), "Helvetica"),
+                ("FONTSIZE", (1, 0), (1, -1), 8.5),
+                ("TEXTCOLOR", (1, 0), (1, -1), colors.HexColor("#1E293B")),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 1.5),
+                ("TOPPADDING", (0, 0), (-1, -1), 1.5),
+            ]
+        )
+    )
+    elements.append(KeepTogether([obs_card, Spacer(1, 14), t_ass]))
 
-    doc.build(elements)
+    doc.build(elements, onFirstPage=_desenhar_moldura_prestacao, onLaterPages=_desenhar_moldura_prestacao)
     buffer.seek(0)
     return buffer
+
+
+# ---------------------------------------------------------------------------
+# ENVIO DA PRESTAÇÃO DE CONTAS POR E-MAIL PARA TODOS OS CONDÔMINOS
+# ---------------------------------------------------------------------------
+MESES_PT_NOMES = [
+    "JANEIRO",
+    "FEVEREIRO",
+    "MARÇO",
+    "ABRIL",
+    "MAIO",
+    "JUNHO",
+    "JULHO",
+    "AGOSTO",
+    "SETEMBRO",
+    "OUTUBRO",
+    "NOVEMBRO",
+    "DEZEMBRO",
+]
+
+
+def extrair_mes_ano_prestacao(periodo: PeriodoPrestacao):
+    """
+    Extrai (rotulo_com_barra, rotulo_com_espaco) em caixa alta para o período.
+    Exemplo: ('OUTUBRO/2026', 'OUTUBRO 2026')
+    """
+    rotulo = (periodo.mes_referencia_rotulo or "").strip().upper()
+    if rotulo and "/" in rotulo:
+        partes = [p.strip() for p in rotulo.split("/", 1)]
+        if len(partes) == 2 and partes[0] and partes[1]:
+            return f"{partes[0]}/{partes[1]}", f"{partes[0]} {partes[1]}"
+
+    dt = periodo.mes_referencia or periodo.data_inicio_prestacao
+    if dt:
+        nome_mes = MESES_PT_NOMES[dt.month - 1]
+        return f"{nome_mes}/{dt.year}", f"{nome_mes} {dt.year}"
+
+    texto = rotulo or "PERÍODO ATUAL"
+    return texto, texto.replace("/", " ")
+
+
+def obter_destinatarios_condominos_prestacao(condominio):
+    """
+    Coleta todos os condôminos com vínculo ativo nas unidades do condomínio
+    (agrupados por e-mail único para não enviar mensagens duplicadas ao proprietário
+    que possui mais de uma casa/unidade).
+    Também considera usuários ativos vinculados ao condomínio que possuam e-mail.
+    """
+    from core.models import Unidade, UsuarioCondominio
+
+    destinatarios_por_email = {}
+    sem_email_unidades = []
+
+    unidades_qs = (
+        Unidade.objects.filter(condominio=condominio)
+        .prefetch_related("vinculos__pessoa")
+        .order_by("identificador")
+    )
+
+    for u in unidades_qs:
+        vinculos_ativos = [v for v in u.vinculos.all() if v.data_fim is None]
+        teve_email = False
+        for v in vinculos_ativos:
+            pessoa = v.pessoa
+            email_raw = (pessoa.email if pessoa else "") or ""
+            for em in [e.strip() for e in email_raw.split(",") if e.strip()]:
+                teve_email = True
+                chave = em.lower()
+                if chave not in destinatarios_por_email:
+                    destinatarios_por_email[chave] = {
+                        "email": em,
+                        "nome": pessoa.nome if pessoa else "Condômino(a)",
+                        "unidades": [u.identificador],
+                    }
+                else:
+                    if u.identificador not in destinatarios_por_email[chave]["unidades"]:
+                        destinatarios_por_email[chave]["unidades"].append(u.identificador)
+
+        if vinculos_ativos and not teve_email:
+            nomes_sem = ", ".join(v.pessoa.nome for v in vinculos_ativos if v.pessoa)
+            sem_email_unidades.append(
+                {
+                    "unidade": u.identificador,
+                    "responsavel": nomes_sem or "Sem responsável",
+                }
+            )
+
+    # Complementa com usuários ativos vinculados ao condomínio que tenham e-mail cadastrado
+    usuarios_condo = (
+        UsuarioCondominio.objects.filter(condominio=condominio, ativo=True, usuario__is_active=True)
+        .select_related("usuario", "usuario__pessoa")
+    )
+    for uc in usuarios_condo:
+        usr = uc.usuario
+        email_usr = (usr.email or (usr.pessoa.email if usr.pessoa else "") or "").strip()
+        if email_usr:
+            chave = email_usr.lower()
+            if chave not in destinatarios_por_email:
+                nome_usr = (
+                    (usr.pessoa.nome if usr.pessoa else "")
+                    or usr.get_full_name()
+                    or usr.username
+                )
+                destinatarios_por_email[chave] = {
+                    "email": email_usr,
+                    "nome": nome_usr,
+                    "unidades": [],
+                }
+
+    return list(destinatarios_por_email.values()), sem_email_unidades
+
+
+def _sanitizar_html_mensagem_email(mensagem_html: str) -> str:
+    """
+    Remove tags/atributos potencialmente inseguros (script, iframe, event handlers, javascript:)
+    mantendo a formatação visual criada no editor de texto rico (negrito, itálico, listas, cores, links, alinhamento).
+    """
+    import re
+
+    if not mensagem_html:
+        return ""
+
+    limpo = re.sub(
+        r"<\s*(script|iframe|object|embed|form|input|button|meta|link|style)[^>]*>.*?<\s*/\s*\1\s*>",
+        "",
+        mensagem_html,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    limpo = re.sub(
+        r"<\s*/?\s*(script|iframe|object|embed|form|input|button|meta|link|style)[^>]*>",
+        "",
+        limpo,
+        flags=re.IGNORECASE,
+    )
+    limpo = re.sub(r"\son\w+\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s>]+)", "", limpo, flags=re.IGNORECASE)
+    limpo = re.sub(r"(href|src)\s*=\s*([\"'])\s*javascript:[^\"']*\2", r'\1="#"', limpo, flags=re.IGNORECASE)
+    return limpo.strip()
+
+
+def _converter_html_para_texto_plano(mensagem_html: str) -> str:
+    """
+    Gera uma versão legível em texto puro a partir do HTML formatado para clientes de e-mail sem suporte HTML.
+    """
+    import re
+    import html as html_lib
+
+    if not mensagem_html:
+        return ""
+
+    txt = re.sub(r"<\s*br\s*/?\s*>", "\n", mensagem_html, flags=re.IGNORECASE)
+    txt = re.sub(r"<\s*/\s*(p|div|h[1-6]|tr|blockquote)\s*>", "\n", txt, flags=re.IGNORECASE)
+    txt = re.sub(r"<\s*li[^>]*>", "• ", txt, flags=re.IGNORECASE)
+    txt = re.sub(r"<\s*/\s*li\s*>", "\n", txt, flags=re.IGNORECASE)
+    txt = re.sub(r"<[^>]+>", "", txt)
+    txt = html_lib.unescape(txt)
+    txt = re.sub(r"\n{3,}", "\n\n", txt)
+    return txt.strip()
+
+
+def _montar_html_email_prestacao(condominio_nome, rotulo_barra, mensagem_corpo, nome_arquivo, mensagem_html=None):
+    import html as html_lib
+
+    html_sanitizado = _sanitizar_html_mensagem_email(mensagem_html or "")
+    if html_sanitizado:
+        bloco_mensagem = f'<div style="font-size: 14px; margin-bottom: 22px; color: #334155; line-height: 1.6;">{html_sanitizado}</div>'
+    else:
+        corpo_escapado = html_lib.escape(mensagem_corpo or "")
+        bloco_mensagem = f'<div style="white-space: pre-wrap; font-size: 14px; margin-bottom: 22px; color: #334155;">{corpo_escapado}</div>'
+
+    return f"""
+    <html>
+    <body style="font-family: Arial, sans-serif; color: #1e293b; line-height: 1.6;">
+        <div style="max-width: 650px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px;">
+            <h3 style="color: #0f172a; margin-top: 0; margin-bottom: 14px;">{html_lib.escape(condominio_nome)}</h3>
+            <div style="background-color: #f0fdf4; padding: 14px 16px; border-left: 4px solid #059669; border-radius: 6px; margin-bottom: 18px; font-size: 13.5px;">
+                <strong style="color: #065f46;">Prestação de Contas Resumida • {html_lib.escape(rotulo_barra)}</strong><br/>
+                <span style="color: #334155; font-size: 12.5px;">Documento em anexo: <strong>{html_lib.escape(nome_arquivo)}</strong></span>
+            </div>
+            {bloco_mensagem}
+            <p style="font-size: 12px; color: #64748b; border-top: 1px solid #e2e8f0; padding-top: 12px; margin-bottom: 0;">
+                Mensagem enviada pela administração do <strong>{html_lib.escape(condominio_nome)}</strong> via Sistema CondoGestão.
+            </p>
+        </div>
+    </body>
+    </html>
+    """
+
+
+def enviar_prestacao_email_condominos(
+    periodo: PeriodoPrestacao,
+    *,
+    assunto: str,
+    mensagem: str = "",
+    mensagem_html: str = "",
+    usuario=None,
+):
+    """
+    Gera o PDF oficial da prestação de contas e envia por e-mail para todos os condôminos
+    com e-mail cadastrado no condomínio, reutilizando uma única conexão SMTP.
+    Suporta tanto texto puro (`mensagem`) quanto texto rico formatado em HTML (`mensagem_html`).
+    """
+    import smtplib
+    from django.core.mail import EmailMultiAlternatives
+    from core.email_utils import obter_conexao_email_condominio
+
+    condominio = periodo.condominio
+    rotulo_barra, rotulo_espaco = extrair_mes_ano_prestacao(periodo)
+
+    assunto_final = (assunto or "").strip() or f"PRESTAÇÃO DE CONTAS RESUMIDA - {rotulo_barra}"
+    html_limpo = _sanitizar_html_mensagem_email(mensagem_html or "")
+    texto_extraido = _converter_html_para_texto_plano(html_limpo) if html_limpo else ""
+
+    mensagem_final = (mensagem or "").strip() or texto_extraido or (
+        "Boa noite , prezados condôminos.\n"
+        f"Estou encaminhando em anexo a prestação de contas resumida, referente ao mês de  {rotulo_espaco}.\n"
+        "Atenciosamente, Administração"
+    )
+
+    destinatarios, sem_email_unidades = obter_destinatarios_condominos_prestacao(condominio)
+    if not destinatarios:
+        return {
+            "sucesso": False,
+            "erro": "Nenhum condômino com endereço de e-mail cadastrado foi encontrado neste condomínio.",
+            "enviados": 0,
+            "falhas": 0,
+            "sem_email": len(sem_email_unidades),
+            "detalhes": [],
+        }
+
+    pdf_buffer = exportar_relatorio_pdf(periodo)
+    pdf_bytes = pdf_buffer.getvalue()
+    nome_arquivo = f"Prestacao_Contas_{rotulo_barra.replace('/', '_')}.pdf"
+
+    connection, remetente, reply_to, _origem = obter_conexao_email_condominio(condominio)
+
+    try:
+        connection.open()
+    except Exception as exc:
+        host_lower = (getattr(connection, "host", "") or "").lower()
+        if isinstance(exc, (smtplib.SMTPAuthenticationError, smtplib.SMTPServerDisconnected)) and (
+            "gmail.com" in host_lower or "googlemail.com" in host_lower
+        ):
+            usuario_smtp = getattr(connection, "username", "") or "da conta Google"
+            erro_msg = (
+                f"O Gmail recusou a autenticação SMTP (535 BadCredentials). "
+                f"Configure uma 'Senha de App' de 16 letras da conta {usuario_smtp} na tela E-mail / SMTP."
+            )
+        else:
+            erro_msg = str(exc)
+        return {
+            "sucesso": False,
+            "erro": f"Falha ao conectar ao servidor SMTP: {erro_msg}",
+            "enviados": 0,
+            "falhas": len(destinatarios),
+            "sem_email": len(sem_email_unidades),
+            "detalhes": [],
+        }
+
+    html_content = _montar_html_email_prestacao(
+        condominio_nome=condominio.nome,
+        rotulo_barra=rotulo_barra,
+        mensagem_corpo=mensagem_final,
+        nome_arquivo=nome_arquivo,
+        mensagem_html=html_limpo,
+    )
+
+    enviados = 0
+    falhas = 0
+    detalhes = []
+
+    try:
+        for dest in destinatarios:
+            email_addr = dest["email"]
+            unidades_str = ", ".join(dest["unidades"]) if dest["unidades"] else "-"
+            try:
+                msg = EmailMultiAlternatives(
+                    subject=assunto_final,
+                    body=mensagem_final,
+                    from_email=remetente,
+                    to=[email_addr],
+                    reply_to=reply_to,
+                    connection=connection,
+                )
+                msg.attach_alternative(html_content, "text/html")
+                msg.attach(nome_arquivo, pdf_bytes, "application/pdf")
+                msg.send(fail_silently=False)
+                enviados += 1
+                detalhes.append(
+                    {
+                        "nome": dest["nome"],
+                        "email": email_addr,
+                        "unidades": unidades_str,
+                        "status": "ENVIADO",
+                        "erro": None,
+                    }
+                )
+            except Exception as send_err:
+                falhas += 1
+                detalhes.append(
+                    {
+                        "nome": dest["nome"],
+                        "email": email_addr,
+                        "unidades": unidades_str,
+                        "status": "FALHA",
+                        "erro": str(send_err),
+                    }
+                )
+    finally:
+        try:
+            connection.close()
+        except Exception:
+            pass
+
+    if enviados > 0:
+        AuditLog.objects.create(
+            usuario=usuario,
+            condominio=condominio,
+            entidade="PeriodoPrestacao",
+            registro_id=str(periodo.id),
+            acao=AuditLog.AcaoAudit.UPDATE,
+            dados_novos={
+                "assunto": assunto_final,
+                "enviados": enviados,
+                "falhas": falhas,
+                "anexo": nome_arquivo,
+            },
+            detalhes=f"Prestação {rotulo_barra} enviada por e-mail para {enviados} condômino(s).",
+        )
+
+    return {
+        "sucesso": enviados > 0,
+        "enviados": enviados,
+        "falhas": falhas,
+        "sem_email": len(sem_email_unidades),
+        "total_destinatarios": len(destinatarios),
+        "nome_arquivo": nome_arquivo,
+        "detalhes": detalhes,
+    }

@@ -1,0 +1,12 @@
+backend/venv/
+venv/
+**/__pycache__/
+*.sqlite3
+backend/db.sqlite3
+backend/media/
+backend/.env
+frontend/node_modules/
+node_modules/
+frontend/dist/
+graphify-out/
+.git/

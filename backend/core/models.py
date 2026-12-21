@@ -319,17 +319,23 @@ class CargoCondominial(TimeStampedModel):
         verbose_name="Isento de Condomínio",
         help_text="Se marcado, o titular deste cargo tem isenção da taxa de cota condominial da sua unidade.",
     )
+    acesso_total_sindico = models.BooleanField(
+        default=False,
+        verbose_name="Acesso Total de Síndico",
+        help_text="Se marcado para um Subsíndico(a), concede exatamente as mesmas permissões do Síndico mantendo o cargo/nome de Subsíndico.",
+    )
 
     class Meta:
         verbose_name = "Cargo Condominial / Mandato"
         verbose_name_plural = "Cargos Condominiais / Mandatos"
         ordering = ["-data_inicio"]
         constraints = [
-            # Só um mandato ativo por cargo/condomínio
+            # Evita duplicar o mesmo cargo ativo para a mesma pessoa no mesmo condomínio,
+            # permitindo múltiplos Síndicos, Subsíndicos ou Conselheiros ativos simultaneamente.
             models.UniqueConstraint(
-                fields=["condominio", "cargo"],
+                fields=["condominio", "pessoa", "cargo"],
                 condition=models.Q(ativo=True, data_fim__isnull=True),
-                name="unique_cargo_ativo_por_condominio",
+                name="unique_pessoa_cargo_ativo_por_condominio",
             ),
         ]
 
@@ -409,6 +415,11 @@ class UsuarioCondominio(TimeStampedModel):
         related_name="vinculos",
         verbose_name="Perfil de Acesso",
     )
+    acesso_total_sindico = models.BooleanField(
+        default=False,
+        verbose_name="Mesmo Acesso do Síndico",
+        help_text="Quando ativo para o perfil Subsíndico, concede todas as permissões de Síndico mantendo o nome de Subsíndico.",
+    )
     ativo = models.BooleanField(default=True, verbose_name="Ativo")
 
     class Meta:
@@ -424,3 +435,344 @@ class UsuarioCondominio(TimeStampedModel):
 
     def __str__(self):
         return f"{self.usuario.username} - {self.condominio.nome} ({self.perfil.nome})"
+
+
+# ---------------------------------------------------------------------------
+# Configuração de Servidor de E-mail (SMTP) por Condomínio
+# ---------------------------------------------------------------------------
+class ConfiguracaoSMTP(TimeStampedModel):
+    condominio = models.OneToOneField(
+        Condominio,
+        on_delete=models.CASCADE,
+        related_name="configuracao_smtp",
+        verbose_name="Condomínio",
+    )
+    nome_exibicao_remetente = models.CharField(
+        max_length=150,
+        blank=True,
+        verbose_name="Nome de Exibição do Remetente",
+        help_text="Ex: Administração Condomínio Hortências III",
+    )
+    email_remetente = models.EmailField(
+        blank=True,
+        verbose_name="E-mail do Remetente (From)",
+        help_text="Se em branco, utiliza o próprio Usuário SMTP.",
+    )
+    email_resposta = models.EmailField(
+        blank=True,
+        verbose_name="E-mail de Resposta (Reply-To)",
+    )
+    host = models.CharField(
+        max_length=255,
+        default="smtp.gmail.com",
+        verbose_name="Servidor SMTP (Host)",
+    )
+    porta = models.PositiveIntegerField(
+        default=587,
+        verbose_name="Porta SMTP",
+    )
+    usuario_smtp = models.CharField(
+        max_length=255,
+        verbose_name="Usuário / Login SMTP",
+    )
+    senha_smtp = models.CharField(
+        max_length=255,
+        blank=True,
+        verbose_name="Senha / App Password SMTP",
+    )
+    usar_tls = models.BooleanField(
+        default=True,
+        verbose_name="Usar STARTTLS (TLS)",
+    )
+    usar_ssl = models.BooleanField(
+        default=False,
+        verbose_name="Usar SSL/TLS Direto (SSL)",
+    )
+    timeout = models.PositiveIntegerField(
+        default=15,
+        verbose_name="Timeout (segundos)",
+    )
+    ativo = models.BooleanField(
+        default=True,
+        verbose_name="Configuração Ativa",
+    )
+
+    class Meta:
+        verbose_name = "Configuração SMTP"
+        verbose_name_plural = "Configurações SMTP"
+        ordering = ["condominio__nome"]
+
+    def __str__(self):
+        return f"SMTP {self.condominio.nome} ({self.host}:{self.porta})"
+
+    def clean(self):
+        if self.usar_tls and self.usar_ssl:
+            raise ValidationError(
+                "Não é permitido ativar TLS (STARTTLS) e SSL simultaneamente. Escolha apenas um protocolo de criptografia."
+            )
+
+
+# ---------------------------------------------------------------------------
+# 10. Espaços Comuns Reserváveis (Deck, Churrasqueira, Salão de Festas, etc.)
+# ---------------------------------------------------------------------------
+class EspacoComum(TimeStampedModel):
+    condominio = models.ForeignKey(
+        Condominio,
+        on_delete=models.CASCADE,
+        related_name="espacos_comuns",
+        verbose_name="Condomínio",
+    )
+    nome = models.CharField(
+        max_length=120,
+        default="Deck",
+        verbose_name="Nome do Espaço",
+    )
+    descricao = models.TextField(
+        blank=True,
+        verbose_name="Descrição / Orientações",
+    )
+    capacidade_pessoas = models.PositiveIntegerField(
+        default=40,
+        verbose_name="Capacidade Máxima (Pessoas)",
+    )
+    taxa_reserva = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=0,
+        verbose_name="Taxa de Reserva / Limpeza (R$)",
+    )
+    antecedencia_minima_dias = models.PositiveIntegerField(
+        default=1,
+        verbose_name="Antecedência Mínima para Reservar (Dias)",
+    )
+    antecedencia_maxima_dias = models.PositiveIntegerField(
+        default=90,
+        verbose_name="Antecedência Máxima para Reservar (Dias)",
+    )
+    prazo_cancelamento_dias = models.PositiveIntegerField(
+        default=2,
+        verbose_name="Prazo Mínimo para Reagendar/Cancelar pelo Morador (Dias)",
+    )
+    limite_reservas_mes_unidade = models.PositiveIntegerField(
+        default=2,
+        verbose_name="Limite de Reservas por Unidade no Mês (0 = ilimitado)",
+    )
+    exigir_aprovacao = models.BooleanField(
+        default=False,
+        verbose_name="Exigir Aprovação do Síndico/Subsíndico",
+    )
+    bloquear_inadimplentes = models.BooleanField(
+        default=True,
+        verbose_name="Bloquear Unidades com Cota Vencida",
+    )
+    permite_turnos = models.BooleanField(
+        default=False,
+        verbose_name="Permitir Reserva por Turno (Diurno/Noturno)",
+    )
+    termo_uso = models.TextField(
+        blank=True,
+        default=(
+            "1. O morador responsável responde pela conservação, limpeza e eventuais danos causados ao Deck e equipamentos.\n"
+            "2. Respeitar rigorosamente o horário de silêncio e as normas de convivência do Regimento Interno.\n"
+            "3. Entregar as dependências organizadas após a utilização."
+        ),
+        verbose_name="Termo de Uso / Regimento do Espaço",
+    )
+    ativo = models.BooleanField(
+        default=True,
+        verbose_name="Espaço Ativo",
+    )
+
+    class Meta:
+        verbose_name = "Espaço Comum"
+        verbose_name_plural = "Espaços Comuns"
+        ordering = ["condominio__nome", "nome"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["condominio", "nome"],
+                name="unique_espaco_comum_por_condominio",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.nome} - {self.condominio.nome}"
+
+
+# ---------------------------------------------------------------------------
+# 11. Reservas de Espaço Comum (Deck)
+# ---------------------------------------------------------------------------
+class ReservaEspaco(TimeStampedModel):
+    class TurnoReserva(models.TextChoices):
+        DIA_INTEIRO = "DIA_INTEIRO", "Dia Inteiro"
+        DIURNO = "DIURNO", "Diurno (Manhã / Tarde)"
+        NOTURNO = "NOTURNO", "Noturno"
+
+    class StatusReserva(models.TextChoices):
+        PENDENTE = "PENDENTE", "Pendente de Aprovação"
+        CONFIRMADA = "CONFIRMADA", "Confirmada"
+        CANCELADA = "CANCELADA", "Cancelada"
+        RECUSADA = "RECUSADA", "Recusada"
+
+    condominio = models.ForeignKey(
+        Condominio,
+        on_delete=models.CASCADE,
+        related_name="reservas_espacos",
+        verbose_name="Condomínio",
+    )
+    espaco = models.ForeignKey(
+        EspacoComum,
+        on_delete=models.CASCADE,
+        related_name="reservas",
+        verbose_name="Espaço Reservado",
+    )
+    unidade = models.ForeignKey(
+        Unidade,
+        on_delete=models.CASCADE,
+        related_name="reservas_espacos",
+        verbose_name="Unidade",
+    )
+    solicitante = models.ForeignKey(
+        Usuario,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="reservas_solicitadas",
+        verbose_name="Usuário Solicitante",
+    )
+    pessoa_responsavel = models.ForeignKey(
+        Pessoa,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="reservas_responsavel",
+        verbose_name="Morador Responsável",
+    )
+    data_reserva = models.DateField(verbose_name="Data da Reserva")
+    turno = models.CharField(
+        max_length=20,
+        choices=TurnoReserva.choices,
+        default=TurnoReserva.DIA_INTEIRO,
+        verbose_name="Turno",
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=StatusReserva.choices,
+        default=StatusReserva.CONFIRMADA,
+        verbose_name="Status",
+    )
+    titulo_evento = models.CharField(
+        max_length=120,
+        blank=True,
+        verbose_name="Ocasião / Descrição Breve",
+    )
+    quantidade_convidados = models.PositiveIntegerField(
+        default=0,
+        verbose_name="Estimativa de Convidados",
+    )
+    observacoes = models.TextField(
+        blank=True,
+        verbose_name="Observações do Morador",
+    )
+    valor_taxa = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=0,
+        verbose_name="Valor da Taxa (R$)",
+    )
+    aceitou_termo = models.BooleanField(
+        default=True,
+        verbose_name="Aceitou o Termo de Uso",
+    )
+    # Rastreabilidade de reagendamentos e ações administrativas
+    data_anterior = models.DateField(
+        null=True,
+        blank=True,
+        verbose_name="Data Anterior ( Último Reagendamento )",
+    )
+    turno_anterior = models.CharField(
+        max_length=20,
+        blank=True,
+        verbose_name="Turno Anterior",
+    )
+    total_reagendamentos = models.PositiveIntegerField(
+        default=0,
+        verbose_name="Total de Reagendamentos",
+    )
+    motivo_cancelamento = models.TextField(
+        blank=True,
+        verbose_name="Motivo de Cancelamento / Recusa / Observação da Gestão",
+    )
+    atualizado_por = models.ForeignKey(
+        Usuario,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="reservas_atualizadas",
+        verbose_name="Última Ação Por",
+    )
+    cancelado_em = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="Cancelado em",
+    )
+
+    class Meta:
+        verbose_name = "Reserva de Espaço"
+        verbose_name_plural = "Reservas de Espaços"
+        ordering = ["data_reserva", "turno", "-created_at"]
+        indexes = [
+            models.Index(fields=["condominio", "data_reserva", "status"]),
+            models.Index(fields=["espaco", "data_reserva", "status"]),
+            models.Index(fields=["unidade", "data_reserva"]),
+        ]
+
+    def __str__(self):
+        return f"{self.espaco.nome} em {self.data_reserva} - {self.unidade.identificador} ({self.status})"
+
+
+# ---------------------------------------------------------------------------
+# 12. Bloqueio Administrativo de Datas (Manutenção, Limpeza, Evento Geral)
+# ---------------------------------------------------------------------------
+class BloqueioEspaco(TimeStampedModel):
+    condominio = models.ForeignKey(
+        Condominio,
+        on_delete=models.CASCADE,
+        related_name="bloqueios_espacos",
+        verbose_name="Condomínio",
+    )
+    espaco = models.ForeignKey(
+        EspacoComum,
+        on_delete=models.CASCADE,
+        related_name="bloqueios",
+        verbose_name="Espaço",
+    )
+    data_bloqueio = models.DateField(verbose_name="Data Bloqueada")
+    turno = models.CharField(
+        max_length=20,
+        choices=ReservaEspaco.TurnoReserva.choices,
+        default=ReservaEspaco.TurnoReserva.DIA_INTEIRO,
+        verbose_name="Turno Bloqueado",
+    )
+    motivo = models.CharField(
+        max_length=180,
+        default="Manutenção / Limpeza",
+        verbose_name="Motivo do Bloqueio",
+    )
+    criado_por = models.ForeignKey(
+        Usuario,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="bloqueios_criados",
+        verbose_name="Bloqueado Por",
+    )
+
+    class Meta:
+        verbose_name = "Bloqueio de Espaço"
+        verbose_name_plural = "Bloqueios de Espaços"
+        ordering = ["data_bloqueio", "turno"]
+
+    def __str__(self):
+        return f"Bloqueio {self.espaco.nome} - {self.data_bloqueio} ({self.motivo})"
+
+

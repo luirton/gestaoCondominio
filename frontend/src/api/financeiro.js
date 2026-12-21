@@ -70,6 +70,12 @@ export const financeiroApi = {
       responseType: "blob",
     })
   },
+  getPreviewEnvioPrestacao(periodoId) {
+    return apiClient.get(`/financeiro/periodos/${periodoId}/enviar-email-condominos/`)
+  },
+  enviarPrestacaoCondominos(periodoId, data) {
+    return apiClient.post(`/financeiro/periodos/${periodoId}/enviar-email-condominos/`, data)
+  },
 
   // Cotas
   getCotas(params = {}) {
@@ -123,6 +129,104 @@ export const financeiroApi = {
   // Área do Morador
   getAreaMorador(params = {}) {
     return apiClient.get("/financeiro/morador/", { params })
+  },
+
+  // Módulo de Inadimplência e Cobrança
+  getInadimplenciaGeral(params = {}) {
+    return apiClient.get("/financeiro/inadimplencia/", { params })
+  },
+  getInadimplenciaUnidade(unidadeId, params = {}) {
+    return apiClient.get(`/financeiro/inadimplencia/unidade/${unidadeId}/`, { params })
+  },
+  getInadimplenciaConsolidadaMorador() {
+    return apiClient.get("/financeiro/inadimplencia/morador/consolidado/")
+  },
+  getAvisoDebitoPdf(unidadeId) {
+    return apiClient.get(`/financeiro/inadimplencia/unidade/${unidadeId}/pdf/`, {
+      responseType: "blob",
+    })
+  },
+  getAvisoDebitoConsolidadoPdf() {
+    return apiClient.get("/financeiro/inadimplencia/morador/consolidado/pdf/", {
+      responseType: "blob",
+    })
+  },
+  getAvisoDebitoPdfUrl(unidadeId) {
+    const base = apiClient.defaults.baseURL || "/api"
+    return `${base}/financeiro/inadimplencia/unidade/${unidadeId}/pdf/`
+  },
+  enviarEmailCobranca(unidadeId, data) {
+    const headers = data instanceof FormData ? { "Content-Type": "multipart/form-data" } : {}
+    return apiClient.post(`/financeiro/inadimplencia/unidade/${unidadeId}/enviar-email/`, data, { headers })
+  },
+  enviarEmailsCobrancaLote(data) {
+    const headers = data instanceof FormData ? { "Content-Type": "multipart/form-data" } : {}
+    return apiClient.post("/financeiro/inadimplencia/enviar-emails-lote/", data, { headers })
+  },
+  getAvisosDebitoLotePdf(unidadesIds = []) {
+    const params = unidadesIds && unidadesIds.length > 0 ? { unidades: unidadesIds.join(",") } : {}
+    return apiClient.get("/financeiro/inadimplencia/avisos-lote/pdf/", {
+      params,
+      responseType: "blob",
+    })
+  },
+  getDestinatariosBoletos(params = {}) {
+    return apiClient.get("/financeiro/boletos/destinatarios/", { params })
+  },
+  enviarBoletosLote(formData) {
+    const headers = formData instanceof FormData ? { "Content-Type": "multipart/form-data" } : {}
+    return apiClient.post("/financeiro/boletos/enviar-lote/", formData, { headers })
+  },
+  prepararLinksWhatsAppBoletos(formData) {
+    const headers = formData instanceof FormData ? { "Content-Type": "multipart/form-data" } : {}
+    return apiClient.post("/financeiro/boletos/preparar-links-whatsapp/", formData, { headers })
+  },
+  getParametrosCobranca() {
+    return apiClient.get("/financeiro/parametros-cobranca/atual/")
+  },
+  getHistoricoParametrosCobranca() {
+    return apiClient.get("/financeiro/parametros-cobranca/historico/")
+  },
+  salvarParametrosCobranca(data) {
+    return apiClient.post("/financeiro/parametros-cobranca/atual/", data)
+  },
+  getHistoricoCobrancas(params = {}) {
+    return apiClient.get("/financeiro/historico-cobrancas/", { params })
+  },
+
+  // Declaração de Nada Consta
+  emitirNadaConsta(unidadeId) {
+    return apiClient.post("/financeiro/nada-consta/emitir/", { unidade_id: unidadeId })
+  },
+  emitirNadaConstaConsolidado() {
+    return apiClient.post("/financeiro/nada-consta/morador/consolidado/")
+  },
+  getNadaConstaPdf(certidaoId, unidadesMulti = "") {
+    const params = unidadesMulti ? { unidades_multi: unidadesMulti } : {}
+    return apiClient.get(`/financeiro/nada-consta/${certidaoId}/pdf/`, {
+      params,
+      responseType: "blob",
+    })
+  },
+  getNadaConstaConsolidadoPdf(ids = "") {
+    const params = ids ? { ids } : {}
+    return apiClient.get("/financeiro/nada-consta/morador/consolidado/pdf/", {
+      params,
+      responseType: "blob",
+    })
+  },
+  getNadaConstaPdfUrl(certidaoId) {
+    const base = apiClient.defaults.baseURL || "/api"
+    return `${base}/financeiro/nada-consta/${certidaoId}/pdf/`
+  },
+
+  // Baixa de Cotas em Atraso (Abordagem A - Regime de Caixa)
+  darBaixaCotaAtrasada(cotaId, data) {
+    const headers = data instanceof FormData ? { "Content-Type": "multipart/form-data" } : {}
+    return apiClient.post(`/financeiro/cotas/${cotaId}/dar-baixa-atrasada/`, data, { headers })
+  },
+  darBaixaCotasAtrasadasLote(data) {
+    return apiClient.post("/financeiro/cotas/dar-baixa-atrasadas-lote/", data)
   },
 }
 

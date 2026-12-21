@@ -17,12 +17,12 @@
       </div>
 
       <!-- Seletor de Período -->
-      <div class="flex items-center gap-3">
+      <div class="flex items-center gap-3 w-full md:w-auto">
         <label class="text-xs font-semibold text-slate-500 uppercase">Período:</label>
         <select
           v-model="selectedPeriodoId"
           @change="changePeriodo"
-          class="bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm font-semibold text-slate-800 shadow-sm focus:ring-1 focus:ring-blue-500"
+          class="flex-1 md:flex-initial bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm font-semibold text-slate-800 shadow-sm focus:ring-1 focus:ring-blue-500"
         >
           <option v-for="p in periodos" :key="p.id" :value="p.id">
             {{ p.mes_referencia_rotulo }} ({{ p.status }})
@@ -34,7 +34,7 @@
     <!-- Banner Informativo / Período Bloqueado -->
     <div
       v-if="currentPeriodo && currentPeriodo.status !== 'ABERTO'"
-      class="bg-blue-50 border border-blue-200 text-blue-800 p-4 rounded-xl text-xs flex items-center justify-between"
+      class="bg-blue-50 border border-blue-200 text-blue-800 p-4 rounded-xl text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3"
     >
       <div class="flex items-center gap-2">
         <svg class="w-5 h-5 text-blue-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -53,10 +53,10 @@
     </div>
 
     <!-- Navegação em Abas (Cotas das 52 Unidades / Receitas Extras) -->
-    <div class="flex border-b border-slate-200">
+    <div class="flex overflow-x-auto border-b border-slate-200">
       <button
         @click="activeTab = 'cotas'"
-        class="py-3 px-6 text-sm font-bold border-b-2 transition flex items-center gap-2"
+        class="py-3 px-4 sm:px-6 text-sm font-bold border-b-2 transition flex items-center gap-2 shrink-0 whitespace-nowrap"
         :class="activeTab === 'cotas' ? 'border-emerald-600 text-emerald-700' : 'border-transparent text-slate-500 hover:text-slate-700'"
       >
         <span>Cotas do Mês ({{ totalCotasPagantesCount }} a Cobrar)</span>
@@ -73,7 +73,7 @@
 
       <button
         @click="activeTab = 'extras'"
-        class="py-3 px-6 text-sm font-bold border-b-2 transition flex items-center gap-2"
+        class="py-3 px-4 sm:px-6 text-sm font-bold border-b-2 transition flex items-center gap-2 shrink-0 whitespace-nowrap"
         :class="activeTab === 'extras' ? 'border-emerald-600 text-emerald-700' : 'border-transparent text-slate-500 hover:text-slate-700'"
       >
         <span>Receitas Extras & Atrasos ({{ receitasExtras.length }})</span>
@@ -88,17 +88,17 @@
       <!-- Barra de Ferramentas / Marcação em Massa e Filtros -->
       <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3">
         <!-- Filtros -->
-        <div class="flex flex-wrap items-center gap-2">
+        <div class="flex flex-col sm:flex-row sm:items-center gap-2 w-full md:w-auto">
           <input
             type="text"
             v-model="searchQuery"
             placeholder="Buscar por unidade..."
-            class="text-xs border rounded-lg px-3 py-1.5 w-44 focus:ring-1 focus:ring-blue-500"
+            class="text-xs border rounded-lg px-3 py-1.5 w-full sm:w-44 focus:ring-1 focus:ring-blue-500"
           />
 
           <select
             v-model="filterStatus"
-            class="text-xs border rounded-lg px-3 py-1.5 focus:ring-1 focus:ring-blue-500 font-medium"
+            class="text-xs border rounded-lg px-3 py-1.5 w-full sm:w-auto focus:ring-1 focus:ring-blue-500 font-medium"
           >
             <option value="ALL">Todas as Cotas</option>
             <option value="PAGO">Somente Pagas</option>
@@ -375,7 +375,7 @@
 
     <!-- ================= ABA 2: RECEITAS EXTRAS ================= -->
     <div v-if="activeTab === 'extras'" class="space-y-4">
-      <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm flex items-center justify-between">
+      <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h3 class="font-bold text-slate-800 text-sm">Lançamento de Receitas Extras & Atrasos</h3>
           <p class="text-xs text-slate-500">
@@ -397,7 +397,8 @@
 
       <!-- Tabela de Extras -->
       <div class="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
-        <table class="w-full text-left border-collapse text-xs">
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-xs">
           <thead class="bg-slate-50 border-b border-slate-200 uppercase tracking-wider text-slate-500 font-semibold">
             <tr>
               <th class="py-3 px-4">Descrição da Entrada</th>
@@ -445,13 +446,14 @@
               <td v-if="currentPeriodo?.status === 'ABERTO'"></td>
             </tr>
           </tfoot>
-        </table>
+          </table>
+        </div>
       </div>
     </div>
 
     <!-- Modal Receita Extra com Máscara de Moeda -->
     <div v-if="showExtraModal" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-      <div class="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200">
+      <div class="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 space-y-4 shadow-2xl border border-slate-200">
         <h3 class="font-bold text-base text-slate-800">
           {{ editingExtraId ? 'Editar Receita Extra' : 'Nova Receita Extra' }}
         </h3>

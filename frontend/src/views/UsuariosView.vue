@@ -17,9 +17,13 @@
     </div>
 
     <!-- Subsíndico Protection Notice -->
-    <div v-if="authStore.isSubSindico" class="p-3 bg-amber-50 rounded-xl border border-amber-200 text-amber-900 text-xs flex items-center gap-2">
+    <div v-if="authStore.isSubSindico && !authStore.hasFullSindicoAccess" class="p-3 bg-amber-50 rounded-xl border border-amber-200 text-amber-900 text-xs flex items-center gap-2">
       <span class="text-base">ℹ️</span>
-      <span>Como <strong>Subsíndico</strong>, você possui acesso de visualização aos usuários e perfis do condomínio. A criação, edição e exclusão de contas de usuário é reservada exclusivamente ao <strong>Síndico</strong>.</span>
+      <span>Como <strong>Subsíndico</strong>, você possui acesso de visualização aos usuários e perfis do condomínio. A criação, edição e exclusão de contas de usuário é reservada ao <strong>Síndico</strong> (ou Subsíndico com acesso total autorizado).</span>
+    </div>
+    <div v-else-if="authStore.isSubSindico && authStore.hasFullSindicoAccess" class="p-3 bg-indigo-50 rounded-xl border border-indigo-200 text-indigo-900 text-xs flex items-center gap-2">
+      <span class="text-base">🛡️</span>
+      <span>Você está atuando como <strong>Subsíndico</strong> com <strong>mesmo acesso do Síndico</strong> autorizado pela gestão.</span>
     </div>
 
     <!-- Alert -->
@@ -29,8 +33,8 @@
     </div>
 
     <!-- Search Input -->
-    <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-      <div class="w-full max-w-sm">
+    <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+      <div class="w-full sm:max-w-sm">
         <input
           v-model="searchQuery"
           @input="fetchUsuarios"
@@ -83,6 +87,9 @@
                     class="inline-flex items-center gap-1 mr-2 px-2 py-0.5 rounded-md text-[11px] bg-blue-50 text-blue-800 border border-blue-200"
                   >
                     <span>{{ v.perfil_nome }}</span>
+                    <span v-if="v.perfil === 'SUBSINDICO' && v.acesso_total_sindico" class="px-1.5 py-0.2 rounded bg-indigo-600 text-white text-[10px] font-bold" title="Subsíndico com mesmo acesso do Síndico">
+                      Acesso Total
+                    </span>
                     <span class="text-slate-400">@ {{ v.condominio_nome }}</span>
                   </div>
                 </div>
@@ -120,7 +127,7 @@
 
     <!-- Modal Form (z-50 com mensagem de erro DENTRO do popup) -->
     <div v-if="showModal" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
-      <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+      <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         <div class="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
           <h3 class="font-bold text-sm text-slate-800">
             {{ isEditing ? 'Editar Usuário' : 'Novo Usuário de Acesso' }}
@@ -128,7 +135,7 @@
           <button @click="showModal = false" class="text-slate-400 hover:text-slate-600 text-lg font-bold">&times;</button>
         </div>
 
-        <form @submit.prevent="saveUsuario" class="p-5 space-y-4 text-xs">
+        <form @submit.prevent="saveUsuario" class="p-5 space-y-4 text-xs overflow-y-auto">
           <!-- Alerta de Erro DENTRO do Modal -->
           <div v-if="modalErrorMessage" class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start justify-between">
             <div class="flex items-start">
@@ -138,7 +145,7 @@
             <button type="button" @click="modalErrorMessage = ''" class="text-rose-600 hover:text-rose-800 font-bold ml-2">&times;</button>
           </div>
 
-          <div class="grid grid-cols-2 gap-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label class="block font-medium text-slate-700 mb-1">Login (Username) *</label>
               <input v-model="form.username" required type="text" placeholder="ex: mariana.silva" class="w-full px-3 py-2 border rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none" />
@@ -157,14 +164,14 @@
           </div>
 
           <div>
-            <div class="flex items-center justify-between mb-1">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 mb-1">
               <label class="font-medium text-slate-700">Pessoa Vinculada (Opcional)</label>
               <input
                 v-if="!isEditing"
                 v-model="filtroBuscaPessoa"
                 type="text"
                 placeholder="Filtrar por nome ou CPF..."
-                class="px-2 py-0.5 text-[11px] border rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500 w-48"
+                class="px-2 py-1 text-[11px] border rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500 w-full sm:w-48"
               />
             </div>
             <select
@@ -189,7 +196,7 @@
           <!-- Atribuição de Perfil e Condomínio -->
           <div class="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
             <h4 class="font-bold text-slate-800 text-[11px] uppercase tracking-wider">Perfil & Condomínio de Acesso</h4>
-            <div class="grid grid-cols-2 gap-3">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label class="block text-slate-600 mb-1">Condomínio *</label>
                 <select v-if="condominios.length > 1" v-model="perfilForm.condominio" required class="w-full px-3 py-2 border rounded-xl bg-white focus:outline-none">
@@ -210,6 +217,24 @@
                 </select>
               </div>
             </div>
+
+            <div v-if="perfilForm.perfil === 'SUBSINDICO'" class="flex items-start space-x-2 p-2.5 bg-indigo-50/80 border border-indigo-200 rounded-xl mt-2">
+              <input
+                id="subAcessoTotal"
+                v-model="perfilForm.acesso_total_sindico"
+                type="checkbox"
+                class="mt-0.5 rounded border-indigo-300 text-indigo-600 focus:ring-indigo-500"
+              />
+              <label for="subAcessoTotal" class="text-indigo-950 font-medium cursor-pointer">
+                <span class="block font-bold">Conceder mesmo acesso do Síndico</span>
+                <span class="text-[11px] text-indigo-700 font-normal">
+                  O usuário mantém o nome e cargo de <strong>Subsíndico</strong>, mas passa a ter todas as permissões do Síndico (incluindo gestão de usuários, contas bancárias e exclusões).
+                </span>
+              </label>
+            </div>
+            <p v-else-if="perfilForm.perfil === 'SINDICO'" class="text-[11px] text-blue-700 font-medium">
+              💡 O condomínio pode ter mais de um usuário com perfil de Síndico simultaneamente.
+            </p>
           </div>
 
           <div class="flex items-center space-x-2 pt-1">
@@ -289,6 +314,7 @@ const form = ref({
 const perfilForm = ref({
   condominio: "",
   perfil: "CONDOMINO",
+  acesso_total_sindico: false,
 })
 
 const fetchAuxiliaryData = async () => {
@@ -348,11 +374,13 @@ const openModal = (item = null) => {
     if (vinculoAtual) {
       perfilForm.value.condominio = vinculoAtual.condominio
       perfilForm.value.perfil = vinculoAtual.perfil
+      perfilForm.value.acesso_total_sindico = !!vinculoAtual.acesso_total_sindico
     } else {
       const defaultCondoId = activeCondoId || (condominios.value[0]?.id || "")
       perfilForm.value = {
         condominio: defaultCondoId,
         perfil: "CONDOMINO",
+        acesso_total_sindico: false,
       }
     }
   } else {
@@ -373,6 +401,7 @@ const openModal = (item = null) => {
     perfilForm.value = {
       condominio: defaultCondoId,
       perfil: "CONDOMINO",
+      acesso_total_sindico: false,
     }
   }
   showModal.value = true
@@ -383,10 +412,12 @@ const saveUsuario = async () => {
   modalErrorMessage.value = ""
   try {
     let userId = selectedId.value
+    const acessoTotal = perfilForm.value.perfil === "SUBSINDICO" ? !!perfilForm.value.acesso_total_sindico : false
     const payload = {
       ...form.value,
       condominio_id: perfilForm.value.condominio,
       perfil: perfilForm.value.perfil,
+      acesso_total_sindico: acessoTotal,
     }
 
     if (isEditing.value) {
@@ -405,8 +436,13 @@ const saveUsuario = async () => {
         usuario: userId,
         condominio: perfilForm.value.condominio,
         perfil: perfilForm.value.perfil,
+        acesso_total_sindico: acessoTotal,
         ativo: true,
       })
+    }
+
+    if (userId && Number(userId) === Number(authStore.user?.id)) {
+      await authStore.fetchCurrentUser()
     }
 
     showModal.value = false
