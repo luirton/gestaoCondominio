@@ -5,13 +5,13 @@
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-white/20 text-emerald-100 border border-white/20">
-            Portal do Condômino
+            {{ isInquilino ? 'Portal do Inquilino' : 'Portal do Condômino' }}
           </span>
           <h2 class="text-2xl font-bold mt-2">
             Meu Espaço • {{ authStore.user?.first_name || authStore.user?.username }}
           </h2>
           <p class="text-emerald-100 text-xs mt-1">
-            Seus dados cadastrais, unidades vinculadas, situação financeira e demonstrativos
+            {{ isInquilino ? 'Seus dados cadastrais, unidade vinculada e situação das cotas condominiais' : 'Seus dados cadastrais, unidades vinculadas, situação financeira e demonstrativos' }}
           </p>
         </div>
 
@@ -64,8 +64,11 @@
         </div>
         <div class="p-3 bg-slate-50 rounded-xl">
           <span class="text-slate-400 block mb-1">Perfil Ativo</span>
-          <span class="inline-block px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">
-            Condômino
+          <span
+            class="inline-block px-2.5 py-0.5 rounded-full font-bold"
+            :class="isInquilino ? 'bg-teal-100 text-teal-800' : 'bg-emerald-100 text-emerald-800'"
+          >
+            {{ perfilExibicaoLabel }}
           </span>
         </div>
       </div>
@@ -466,6 +469,18 @@ import apiClient from "@/api/client"
 import { financeiroApi } from "@/api/financeiro"
 
 const authStore = useAuthStore()
+const isInquilino = computed(() => authStore.currentRole === "INQUILINO")
+const perfilExibicaoLabel = computed(() => {
+  const map = {
+    SINDICO: "Síndico",
+    SUBSINDICO: "Subsíndico",
+    CONSELHEIRO: "Conselheiro",
+    CONDOMINO: "Condômino",
+    INQUILINO: "Inquilino",
+    FUNCIONARIO: "Funcionário",
+  }
+  return map[authStore.currentRole] || "Condômino"
+})
 const unidades = ref([])
 const unidadeSelecionadaId = ref(null)
 const loading = ref(false)

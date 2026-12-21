@@ -1202,7 +1202,7 @@ const isEquipeLeitura = computed(() => {
 
 const podeReservar = computed(() => {
   if (isGestor.value) return true
-  return authStore.currentRole === "CONDOMINO" && minhasUnidades.value.length > 0
+  return ["CONDOMINO", "INQUILINO"].includes(authStore.currentRole) && minhasUnidades.value.length > 0
 })
 
 const espacoSelecionado = computed(() => {

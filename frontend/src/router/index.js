@@ -47,6 +47,7 @@ const routes = [
         path: "",
         name: "Dashboard",
         component: DashboardView,
+        meta: { allowedRoles: ["SINDICO", "SUBSINDICO", "CONSELHEIRO", "CONDOMINO", "FUNCIONARIO"] },
       },
       {
         path: "condominios",
@@ -100,19 +101,19 @@ const routes = [
         path: "meu-espaco",
         name: "MeuEspaco",
         component: MeuEspacoView,
-        meta: { allowedRoles: ["CONDOMINO", "SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
+        meta: { allowedRoles: ["CONDOMINO", "INQUILINO", "SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
       },
       {
         path: "reservas",
         name: "ReservasDeck",
         component: ReservasDeckView,
-        meta: { allowedRoles: ["CONDOMINO", "SINDICO", "SUBSINDICO", "CONSELHEIRO", "FUNCIONARIO"] },
+        meta: { allowedRoles: ["CONDOMINO", "INQUILINO", "SINDICO", "SUBSINDICO", "CONSELHEIRO", "FUNCIONARIO"] },
       },
       {
         path: "minhas-financas",
         name: "MinhasFinancas",
         component: MinhaInadimplenciaView,
-        meta: { allowedRoles: ["CONDOMINO", "SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
+        meta: { allowedRoles: ["CONDOMINO", "INQUILINO", "SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
       },
       // Módulo de Prestação de Contas (Financeiro)
       {
@@ -192,15 +193,16 @@ router.beforeEach((to, from, next) => {
 
   // Verifica permissão por perfil (Role-Based Access Control)
   if (to.meta.allowedRoles && isAuthenticated) {
+    const currentRole = authStore.currentRole
     const isSuperUser = authStore.user?.is_superuser
-    if (isSuperUser) {
+    // Superusuário só ignora allowedRoles quando não estiver simulando um perfil restrito no seletor "Alternar Visão"
+    if (isSuperUser && (!authStore.activeProfile || ["SINDICO", "SUBSINDICO"].includes(currentRole))) {
       return next()
     }
 
-    const currentRole = authStore.currentRole
     if (!to.meta.allowedRoles.includes(currentRole)) {
-      // Se for condômino e tentar rota administrativa, redireciona para seu espaço
-      if (currentRole === "CONDOMINO") {
+      // Se for condômino ou inquilino e tentar rota não permitida, redireciona para seu espaço
+      if (["CONDOMINO", "INQUILINO"].includes(currentRole)) {
         return next({ path: "/meu-espaco" })
       }
       return next({ path: "/" })

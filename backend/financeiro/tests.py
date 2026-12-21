@@ -138,10 +138,10 @@ class FinanceiroCalculosTestCase(TestCase):
         self.assertEqual(totais["subtotal"], Decimal("2560.00"))
         # Saldo Mês = 2560 - 480 = 2080.00
         self.assertEqual(totais["saldo_mes"], Decimal("2080.00"))
-        # Diferença com saldo bancário (2080.00) = 0.00
+        # Diferença com saldo bancário (2080.00) = 0.00 (mensagem observacao_diferenca desabilitada)
         self.assertEqual(totais["diferenca_saldo"], Decimal("0.00"))
         self.assertEqual(totais["diferenca_em_cotas"], Decimal("0.00"))
-        self.assertIn("0 cota(s)", totais["observacao_diferenca"])
+        self.assertEqual(totais["observacao_diferenca"], "")
 
     def test_fechamento_congelado_e_snapshot(self):
         usuario = Usuario.objects.create_user(username="sindico_teste", password="123")
@@ -926,6 +926,97 @@ class BaixaCotasAtrasadasTestCase(TestCase):
         resp_expirado = anon_client.get(f"/api/publico/boleto/{token_boleto}/")
         self.assertEqual(resp_expirado.status_code, 410)
         self.assertFalse(BoletoTemporarioPublico.objects.filter(token=token_boleto).exists())
+
+    def test_lancamento_avulso_cota_e_multa_na_inadimplencia(self):
+        from rest_framework.test import APIClient
+
+        client = APIClient()
+        client.force_authenticate(user=self.sindico_user)
+
+        # 1. Lança uma cota histórica avulsa (sem período)
+        resp_cota = client.post(
+            "/api/financeiro/cotas/",
+            data={
+                "periodo": None,
+                "unidade": self.unidade.id,
+                "tipo_lancamento": "COTA",
+                "descricao": "DEZEMBRO/2025",
+                "mes_referencia": "2025-12-01",
+                "data_vencimento": "2025-12-05",
+                "valor_titulo": "350.00",
+                "status": "PENDENTE",
+            },
+            format="json",
+            HTTP_X_CONDOMINIO_ID=str(self.condominio.id),
+        )
+        self.assertEqual(resp_cota.status_code, 201, resp_cota.data)
+        cota_avulsa_id = resp_cota.data["id"]
+
+        # 2. Lança uma multa aplicada avulsa (sem período)
+        resp_multa = client.post(
+            "/api/financeiro/cotas/",
+            data={
+                "periodo": None,
+                "unidade": self.unidade.id,
+                "tipo_lancamento": "MULTA",
+                "descricao": "Multa por barulho - Art. 15",
+                "mes_referencia": "2026-01-01",
+                "data_vencimento": "2026-01-15",
+                "valor_titulo": "200.00",
+                "status": "PENDENTE",
+            },
+            format="json",
+            HTTP_X_CONDOMINIO_ID=str(self.condominio.id),
+        )
+        self.assertEqual(resp_multa.status_code, 201, resp_multa.data)
+        multa_avulsa_id = resp_multa.data["id"]
+
+        # 3. Ambos devem aparecer no extrato de inadimplência da unidade
+        resp_extrato = client.get(
+            f"/api/financeiro/inadimplencia/unidade/{self.unidade.id}/",
+            HTTP_X_CONDOMINIO_ID=str(self.condominio.id),
+        )
+        self.assertEqual(resp_extrato.status_code, 200)
+        itens_por_id = {it["cota_id"]: it for it in resp_extrato.data["itens"]}
+        self.assertIn(cota_avulsa_id, itens_por_id)
+        self.assertIn(multa_avulsa_id, itens_por_id)
+        self.assertTrue(itens_por_id[multa_avulsa_id]["avulso"])
+        self.assertEqual(itens_por_id[multa_avulsa_id]["tipo_lancamento"], "MULTA")
+        self.assertEqual(itens_por_id[multa_avulsa_id]["periodo_rotulo"], "Multa por barulho - Art. 15")
+
+        # 4. Dar baixa atrasada na multa avulsa cria ReceitaExtra do tipo JUROS_MULTA no período aberto
+        resp_baixa = client.post(
+            f"/api/financeiro/cotas/{multa_avulsa_id}/dar-baixa-atrasada/",
+            data={
+                "data_pagamento": "2026-02-20",
+                "valor_pago": "215.00",
+            },
+            format="json",
+            HTTP_X_CONDOMINIO_ID=str(self.condominio.id),
+        )
+        self.assertEqual(resp_baixa.status_code, 200, resp_baixa.data)
+        self.assertTrue(
+            ReceitaExtra.objects.filter(
+                periodo=self.periodo_aberto,
+                tipo=ReceitaExtra.TipoReceitaExtra.JUROS_MULTA,
+                descricao__icontains="Multa Aplicada",
+            ).exists()
+        )
+
+        # 5. Exclusão permitida para item avulso, mas bloqueada (403) para cota vinculada a período
+        resp_del_ok = client.delete(
+            f"/api/financeiro/cotas/{cota_avulsa_id}/",
+            HTTP_X_CONDOMINIO_ID=str(self.condominio.id),
+        )
+        self.assertEqual(resp_del_ok.status_code, 204)
+        self.assertFalse(ReceitaCota.objects.filter(id=cota_avulsa_id).exists())
+
+        resp_del_block = client.delete(
+            f"/api/financeiro/cotas/{self.cota_atrasada.id}/",
+            HTTP_X_CONDOMINIO_ID=str(self.condominio.id),
+        )
+        self.assertEqual(resp_del_block.status_code, 403)
+
 
 
 

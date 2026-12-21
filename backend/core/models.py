@@ -352,6 +352,7 @@ class Perfil(models.Model):
         SUBSINDICO = "SUBSINDICO", "Subsíndico"
         CONSELHEIRO = "CONSELHEIRO", "Conselheiro"
         CONDOMINO = "CONDOMINO", "Condômino"
+        INQUILINO = "INQUILINO", "Inquilino"
         FUNCIONARIO = "FUNCIONARIO", "Funcionário"
 
     codigo = models.CharField(

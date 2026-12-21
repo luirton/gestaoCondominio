@@ -84,7 +84,8 @@
                   <div
                     v-for="v in item.vinculos_condominios"
                     :key="v.id"
-                    class="inline-flex items-center gap-1 mr-2 px-2 py-0.5 rounded-md text-[11px] bg-blue-50 text-blue-800 border border-blue-200"
+                    :class="v.perfil === 'INQUILINO' ? 'bg-teal-50 text-teal-800 border-teal-200' : 'bg-blue-50 text-blue-800 border-blue-200'"
+                    class="inline-flex items-center gap-1 mr-2 px-2 py-0.5 rounded-md text-[11px] border"
                   >
                     <span>{{ v.perfil_nome }}</span>
                     <span v-if="v.perfil === 'SUBSINDICO' && v.acesso_total_sindico" class="px-1.5 py-0.2 rounded bg-indigo-600 text-white text-[10px] font-bold" title="Subsíndico com mesmo acesso do Síndico">
@@ -213,6 +214,7 @@
                   <option value="SUBSINDICO">Subsíndico</option>
                   <option value="CONSELHEIRO">Conselheiro</option>
                   <option value="CONDOMINO">Condômino</option>
+                  <option value="INQUILINO">Inquilino (Meu Espaço & Reserva de Deck)</option>
                   <option value="FUNCIONARIO">Funcionário</option>
                 </select>
               </div>
@@ -234,6 +236,9 @@
             </div>
             <p v-else-if="perfilForm.perfil === 'SINDICO'" class="text-[11px] text-blue-700 font-medium">
               💡 O condomínio pode ter mais de um usuário com perfil de Síndico simultaneamente.
+            </p>
+            <p v-else-if="perfilForm.perfil === 'INQUILINO'" class="text-[11px] text-teal-700 font-medium">
+              ℹ️ O perfil de <strong>Inquilino</strong> exibe o <strong>Meu Espaço</strong> e permite <strong>Reserva de Deck</strong>, sem acesso à Prestação de Contas.
             </p>
           </div>
 
@@ -320,13 +325,15 @@ const perfilForm = ref({
 const fetchAuxiliaryData = async () => {
   try {
     const [resPessoas, resCond] = await Promise.all([
-      apiClient.get("/pessoas/"),
-      apiClient.get("/condominios/"),
+      apiClient.get("/pessoas/", { params: { no_page: "true" } }),
+      apiClient.get("/condominios/", { params: { no_page: "true" } }),
     ])
     pessoas.value = resPessoas.data.results || resPessoas.data
     condominios.value = resCond.data.results || resCond.data
     if (!perfilForm.value.condominio && condominios.value.length > 0) {
-      perfilForm.value.condominio = condominios.value[0].id
+      const activeId = authStore.activeCondominioId ? Number(authStore.activeCondominioId) : null
+      const condoAtivo = activeId && condominios.value.find(c => Number(c.id) === activeId)
+      perfilForm.value.condominio = condoAtivo ? condoAtivo.id : condominios.value[0].id
     }
   } catch (err) {
     console.error(err)
@@ -337,7 +344,7 @@ const fetchUsuarios = async () => {
   loading.value = true
   try {
     const res = await apiClient.get("/usuarios/", {
-      params: { search: searchQuery.value },
+      params: { search: searchQuery.value, no_page: "true" },
     })
     usuarios.value = res.data.results || res.data
   } catch (err) {

@@ -1,22 +1,22 @@
 # Graph Report - Projeto condominio  (2026-12-21)
 
 ## Corpus Check
-- 97 files · ~118,164 words
+- 100 files · ~122,027 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 10 file(s) not represented in the graph (top: .bat 6, (none) 2, .example 2)
 
 ## Summary
-- 1636 nodes · 2984 edges · 82 communities (62 shown, 20 thin omitted)
-- Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 172 edges (avg confidence: 0.94)
+- 1677 nodes · 2994 edges · 88 communities (64 shown, 24 thin omitted)
+- Extraction: 97% EXTRACTED · 3% INFERRED · 0% AMBIGUOUS · INFERRED: 91 edges (avg confidence: 0.93)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `47da4bf4`
+- Built from commit: `0d2cb992`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
-- get_user_profiles
+- PeriodoPrestacaoViewSet
 - CondominiosView.vue
 - PessoasView.vue
 - Payment Entry View
@@ -33,19 +33,19 @@
 - Users Management UI
 - System Overview & Admin
 - Financial Report UI
-- services.py
+- pdf_services.py
 - Roles Management UI
 - Staff Management UI
 - Units Management UI
 - Resident Portal UI
 - Django Admin & Routing
 - Person Model & Tests
-- os
+- exportar_relatorio_pdf
 - ReservasDeckView.vue
 - Login & Registration UI
-- PeriodoSaldoConta
+- PeriodoPrestacaoSerializer
 - ParametroCobrancaViewSet
-- core/models.py
+- financeiro/tests.py
 - financeiro/views.py
 - financeiro.js
 - whatsapp_services.py
@@ -57,63 +57,67 @@
 - Person Serializer Helpers
 - carregarCalendarioMes
 - cobranca_services.py
-- core/serializers.py
-- financeiro/tests.py
+- core/views.py
+- cobranca_views.py
 - db_admin_views.py
 - resolve_alias_for_target
 - Billing Architecture Spec
 - Django App Configs
-- EspacoComum
+- EspacoComumViewSet
 - index.js
-- RegisterCondominoView
+- CondominioSerializer
 - Flexible API Pagination
-- UsuarioSerializer
+- core/serializers.py
 - ReservaEspacoSerializer
-- financeiro/urls.py
-- core/views.py
-- ConfiguracaoSMTP
+- cobranca_views.py
+- AreaMoradorPrestacaoView
+- .post
 - db_switcher.py
 - vercel.json
-- cobranca_services.py
+- calcular_encargos_cota
 - ReservaEspacoViewSet
 - toIsoDate
 - obterBoletosDoGrupo
-- AcordoDescontoCota
-- ReceitaCotaViewSet
+- core/urls.py
+- CargoCondominialSerializer
 - calcular_totais_periodo
 - authentication.py
 - manage.py
 - whatsapp.js
 - masks.js
+- ReceitaCotaViewSet
+- BloqueioEspacoSerializer
 - loadData
+- ConfiguracaoSMTPViewSet
+- obter_extrato_consolidado_unidades
 - restaurarTextoPadraoEmail
-- CustomTokenObtainPairSerializer
 - get_user_profiles
-- EspacoComumPermission
+- ReceitaCota
+- Command
 
 ## God Nodes (most connected - your core abstractions)
-1. `get_request_condominios()` - 36 edges
-2. `PeriodoPrestacao` - 32 edges
-3. `Unidade` - 28 edges
-4. `vue` - 27 edges
+1. `get_request_condominios()` - 37 edges
+2. `Unidade` - 36 edges
+3. `vue` - 27 edges
+4. `PeriodoPrestacao` - 26 edges
 5. `get_user_profiles()` - 26 edges
-6. `ReceitaCota` - 25 edges
-7. `obter_extrato_inadimplencia_unidade()` - 24 edges
-8. `Condominio` - 23 edges
-9. `calcular_totais_periodo()` - 21 edges
-10. `CargoCondominial` - 20 edges
+6. `Condominio` - 23 edges
+7. `VinculoPessoaUnidade` - 22 edges
+8. `obter_extrato_inadimplencia_unidade()` - 22 edges
+9. `calcular_totais_periodo()` - 20 edges
+10. `apiClient` - 19 edges
 
 ## Surprising Connections (you probably didn't know these)
 - `getAxiosConfig` --conceptually_related_to--> `RBAC e Isolamento Multi-Tenant (X-Condominio-Id)`  [INFERRED]
   admin-painel/index.html → README.md
 - `Ponto de Entrada SPA do Frontend (index.html -> /src/main.js)` --conceptually_related_to--> `CondoGestão - Sistema Integrado de Gestão Condominial`  [INFERRED]
   frontend/index.html → README.md
-- `UsuarioCondominioInline` --uses--> `UsuarioCondominio`  [INFERRED]
-  backend/core/admin.py → backend/core/models.py
 - `handleLogin` --conceptually_related_to--> `Autenticação JWT (SimpleJWT)`  [INFERRED]
   admin-painel/index.html → README.md
 - `Super Painel Global (admin-painel)` --references--> `Super Painel Global Vue 3 App`  [INFERRED]
   README.md → admin-painel/index.html
+- `Dependências Python do Backend (Django, DRF, SimpleJWT, OpenPyXL, ReportLab)` --conceptually_related_to--> `PdfCobrancaService`  [INFERRED]
+  backend/requirements.txt → PROJETO.md
 
 ## Import Cycles
 - None detected.
@@ -123,7 +127,11 @@
 - **Fluxo de Baixa de Cotas em Atraso (Regime de Caixa)** — projeto_abordagem_a_regime_caixa, projeto_receitacotacondominial, projeto_receitaextra, frontend_src_views_prestacao_inadimplenciaview [EXTRACTED 1.00]
 - **Fluxo de Cálculo, Geração de PDF e Envio de Cobrança** — projeto_calculadoradebitoservice, projeto_pdfcobrancaservice, projeto_emailcobrancaservice, projeto_historiconotificacaocobranca [EXTRACTED 1.00]
 
-## Communities (82 total, 20 thin omitted)
+## Communities (88 total, 24 thin omitted)
+
+### Community 0 - "PeriodoPrestacaoViewSet"
+Cohesion: 0.12
+Nodes (3): Command, fechar_periodo_prestacao(), PeriodoPrestacaoViewSet
 
 ### Community 1 - "CondominiosView.vue"
 Cohesion: 0.15
@@ -143,7 +151,7 @@ Nodes (50): alvosLote, alvosLoteComEmail, alvosLoteSemEmail, baixandoPdfId, baix
 
 ### Community 5 - "Period Configuration UI"
 Cohesion: 0.07
-Nodes (32): aplicarPreenchimentoAutomaticoDatas(), authStore, carregarContasBancarias(), carregarSaldosPeriodoAnterior(), carregarSindicoAtivo(), condominioNomeAtual, condominiosList, contasBancarias (+24 more)
+Nodes (33): aplicarPreenchimentoAutomaticoDatas(), authStore, carregarContasBancarias(), carregarSaldosPeriodoAnterior(), carregarSindicoAtivo(), condominioNomeAtual, condominiosList, contasBancarias (+25 more)
 
 ### Community 6 - "EnvioBoletosView.vue"
 Cohesion: 0.04
@@ -155,23 +163,19 @@ Nodes (26): changePeriodo(), currentPeriodo, deleteDespesa(), despesas, despesas
 
 ### Community 8 - "package.json"
 Cohesion: 0.07
-Nodes (35): dependencies, axios@^1.7.9, lucide-vue-next@^0.477.0, pinia@^2.3.1, vue-router@^4.5.0, devDependencies, autoprefixer@^10.4.20, postcss@^8.5.3 (+27 more)
+Nodes (33): dependencies, axios@^1.7.9, lucide-vue-next@^0.477.0, pinia@^2.3.1, devDependencies, autoprefixer@^10.4.20, postcss@^8.5.3, tailwindcss@^3.4.17 (+25 more)
 
 ### Community 9 - "obter_extrato_inadimplencia_unidade"
-Cohesion: 0.08
-Nodes (22): enviar_email_teste_smtp(), _normalizar_senha_smtp(), obter_conexao_email_condominio(), enviar_boletos_lote(), extrair_numero_arquivo_boleto(), extrair_numero_unidade(), _formatar_erro_conexao(), formatar_lista_unidades_pt() (+14 more)
+Cohesion: 0.09
+Nodes (19): enviar_email_teste_smtp(), _normalizar_senha_smtp(), obter_conexao_email_condominio(), enviar_boletos_lote(), extrair_numero_arquivo_boleto(), extrair_numero_unidade(), _formatar_erro_conexao(), formatar_lista_unidades_pt() (+11 more)
 
 ### Community 10 - "RedefinirSenhaView.vue"
-Cohesion: 0.12
-Nodes (13): confirmPassword, dadosUsuario, errorMessage, loginRetornado, password, route, router, submitting (+5 more)
+Cohesion: 0.11
+Nodes (15): vue-router@^4.5.0, confirmPassword, dadosUsuario, errorMessage, loginRetornado, password, route, router (+7 more)
 
 ### Community 11 - "get_request_condominios"
-Cohesion: 0.08
-Nodes (12): BloqueioEspacoViewSet, CargoCondominialViewSet, CondominioViewSet, ConfiguracaoSMTPViewSet, FuncionarioViewSet, get_request_condominios(), PerfilViewSet, PessoaViewSet (+4 more)
-
-### Community 12 - "ReceitaCota"
-Cohesion: 0.10
-Nodes (6): executar_baixa_cota_atrasada(), obter_periodo_para_data(), ReceitaCota, Meta, StatusCota, BaixaCotasAtrasadasTestCase
+Cohesion: 0.09
+Nodes (10): CargoCondominialViewSet, FuncionarioViewSet, get_request_condominios(), PessoaViewSet, UnidadeViewSet, UsuarioViewSet, VinculoPessoaUnidadeViewSet, ContaBancariaViewSet (+2 more)
 
 ### Community 13 - "Unit Links UI"
 Cohesion: 0.09
@@ -189,9 +193,9 @@ Nodes (24): deleteItem, getAxiosConfig, handleLogin, loadAllAux, loadData, openM
 Cohesion: 0.07
 Nodes (22): authStore, currentPeriodo, despesas, despesasFixas, despesasVariaveis, emailForm, emailMeta, emailPreview (+14 more)
 
-### Community 17 - "services.py"
-Cohesion: 0.14
-Nodes (7): _desenhar_moldura_aviso_debito(), _desenhar_moldura_certidao(), gerar_pdf_avisos_debito_lote(), gerar_pdf_nada_consta(), gerar_pdf_nada_consta_lista(), _montar_pagina_nada_consta(), _obter_estilos_nada_consta()
+### Community 17 - "pdf_services.py"
+Cohesion: 0.16
+Nodes (10): _desenhar_moldura_aviso_debito(), _desenhar_moldura_certidao(), format_data(), gerar_pdf_avisos_debito_lote(), gerar_pdf_nada_consta(), gerar_pdf_nada_consta_lista(), _montar_elementos_aviso_debito(), _montar_pagina_nada_consta() (+2 more)
 
 ### Community 18 - "Roles Management UI"
 Cohesion: 0.11
@@ -207,15 +211,15 @@ Nodes (18): alertClass, alertMessage, authStore, condominios, deleteUnidade(), f
 
 ### Community 21 - "Resident Portal UI"
 Cohesion: 0.07
-Nodes (29): authStore, baixandoPdfMorador, carregandoCotas, carregandoFinanceiro, carregarSituacaoFinanceira(), cotasFiltradas, cotasPorUnidade, emitindoCertidao (+21 more)
+Nodes (31): authStore, baixandoPdfMorador, carregandoCotas, carregandoFinanceiro, carregarSituacaoFinanceira(), cotasFiltradas, cotasPorUnidade, emitindoCertidao (+23 more)
 
 ### Community 22 - "Django Admin & Routing"
-Cohesion: 0.16
-Nodes (14): BloqueioEspacoAdmin, CargoCondominialAdmin, CondominioAdmin, ConfiguracaoSMTPAdmin, CustomUserAdmin, EspacoComumAdmin, FuncionarioAdmin, PerfilAdmin (+6 more)
+Cohesion: 0.08
+Nodes (21): BloqueioEspacoAdmin, CargoCondominialAdmin, CondominioAdmin, ConfiguracaoSMTPAdmin, CustomUserAdmin, EspacoComumAdmin, FuncionarioAdmin, PerfilAdmin (+13 more)
 
-### Community 24 - "os"
-Cohesion: 0.15
-Nodes (6): get_effective_turso_credentials(), get_global_default_target(), is_turso_configured(), sync_turso_connection_settings(), DatabaseConnectionStatusView, _is_local_request()
+### Community 24 - "exportar_relatorio_pdf"
+Cohesion: 0.20
+Nodes (5): _desenhar_moldura_prestacao(), exportar_relatorio_excel(), exportar_relatorio_pdf(), criar_bloco(), f_curr()
 
 ### Community 25 - "ReservasDeckView.vue"
 Cohesion: 0.04
@@ -225,16 +229,16 @@ Nodes (34): anoAtual, authStore, bloqueiosDiaSelecionado, bloqueiosMes, carregan
 Cohesion: 0.08
 Nodes (22): maskCPF(), activeTab, authStore, errorMessage, forgotCpf, forgotErrorMessage, forgotLoading, forgotSuccessMessage (+14 more)
 
-### Community 27 - "PeriodoSaldoConta"
-Cohesion: 0.10
-Nodes (7): DespesaSerializer, Meta, parse_decimal_safe(), PeriodoPrestacaoSerializer, Meta, PeriodoSaldoContaSerializer, Meta
+### Community 27 - "PeriodoPrestacaoSerializer"
+Cohesion: 0.08
+Nodes (11): Despesa, CategoriaDespesa, Meta, TipoDespesa, DespesaSerializer, Meta, parse_decimal_safe(), PeriodoPrestacaoSerializer (+3 more)
 
-### Community 29 - "core/models.py"
-Cohesion: 0.07
-Nodes (24): Command, BloqueioEspaco, Meta, CargoCondominial, Meta, TipoCargo, Condominio, Meta (+16 more)
+### Community 29 - "financeiro/tests.py"
+Cohesion: 0.09
+Nodes (20): CargoCondominial, Meta, TipoCargo, Condominio, Meta, ConfiguracaoSMTP, Meta, Funcionario (+12 more)
 
 ### Community 30 - "financeiro/views.py"
-Cohesion: 0.19
+Cohesion: 0.13
 Nodes (6): _converter_html_para_texto_plano(), enviar_prestacao_email_condominos(), extrair_mes_ano_prestacao(), _montar_html_email_prestacao(), obter_destinatarios_condominos_prestacao(), _sanitizar_html_mensagem_email()
 
 ### Community 31 - "financeiro.js"
@@ -242,8 +246,8 @@ Cohesion: 0.11
 Nodes (11): vue@^3.5.13, financeiroApi, currentPrestacao, loading, prestacoesPublicadas, selectedPrestacaoId, historico, loading (+3 more)
 
 ### Community 32 - "whatsapp_services.py"
-Cohesion: 0.12
-Nodes (9): BoletoTemporarioPublico, Meta, criar_ou_atualizar_boleto_temporario(), gerar_token_aviso_debito(), limpar_boletos_publicos_expirados(), montar_url_publica_aviso_debito(), montar_url_publica_boleto(), obter_base_url_publica() (+1 more)
+Cohesion: 0.10
+Nodes (11): obter_relatorio_geral_inadimplencia(), DestinatariosBoletosView, BoletoTemporarioPublico, Meta, criar_ou_atualizar_boleto_temporario(), gerar_token_aviso_debito(), limpar_boletos_publicos_expirados(), montar_url_publica_aviso_debito() (+3 more)
 
 ### Community 33 - "RichTextEditor.vue"
 Cohesion: 0.20
@@ -254,8 +258,8 @@ Cohesion: 0.20
 Nodes (8): API_BASE_URL, apiClient, useAuthStore, authStore, error, loading, roleTitle, stats
 
 ### Community 35 - "App Layout Shell"
-Cohesion: 0.10
-Nodes (14): authStore, canViewManagement, canViewUsers, condominioAtivoNome, listaCondominiosGeral, meusCondominios, roleBadgeClass, roleDisplayName (+6 more)
+Cohesion: 0.09
+Nodes (15): authStore, canViewManagement, canViewUsers, condominioAtivoNome, isInquilinoView, listaCondominiosGeral, meusCondominios, roleBadgeClass (+7 more)
 
 ### Community 36 - "My Delinquency UI"
 Cohesion: 0.17
@@ -270,72 +274,64 @@ Cohesion: 0.35
 Nodes (13): aprovarReserva(), carregarCalendarioMes(), confirmarCancelamentoOuRecusa(), confirmarReagendamento(), extrairMensagemErro(), formatarDataBR(), irParaHoje(), mostrarFeedback() (+5 more)
 
 ### Community 40 - "cobranca_services.py"
-Cohesion: 0.07
-Nodes (14): Migration, Migration, Migration, Migration, Migration, Migration, Migration, Migration (+6 more)
+Cohesion: 0.05
+Nodes (17): Migration, Migration, Migration, Migration, Migration, Migration, Migration, Migration (+9 more)
 
-### Community 41 - "core/serializers.py"
-Cohesion: 0.06
-Nodes (21): Perfil, CodigoPerfil, Meta, IsSuperUser, BloqueioEspacoSerializer, Meta, CargoCondominialSerializer, Meta (+13 more)
+### Community 41 - "core/views.py"
+Cohesion: 0.09
+Nodes (10): CurrentUserView, DashboardStatsView, EspacoComumPermission, _mascarar_email(), _obter_base_url_recuperacao(), PasswordResetConfirmView, PasswordResetRequestView, RegisterCondominoView (+2 more)
 
-### Community 42 - "financeiro/tests.py"
+### Community 42 - "cobranca_views.py"
 Cohesion: 0.06
-Nodes (34): Command, AuditLog, AcaoAudit, Meta, CertidaoNadaConsta, Meta, ContaBancaria, Meta (+26 more)
+Nodes (34): AcordoDescontoCota, Meta, StatusAcordo, AuditLog, AcaoAudit, Meta, CertidaoNadaConsta, Meta (+26 more)
 
 ### Community 43 - "db_admin_views.py"
-Cohesion: 0.15
-Nodes (9): normalize_turso_url(), reset_active_db_alias(), set_active_db_alias(), _authenticate_against_any_db(), DatabaseMigrateTursoView, DatabaseSyncDataView, DatabaseTestConnectionView, _ensure_local_superuser_or_status_read() (+1 more)
+Cohesion: 0.14
+Nodes (13): get_effective_turso_credentials(), get_global_default_target(), is_turso_configured(), load_local_db_config(), mask_turso_url(), normalize_turso_url(), resolve_alias_for_target(), sync_turso_connection_settings() (+5 more)
 
 ### Community 44 - "resolve_alias_for_target"
-Cohesion: 0.14
-Nodes (6): DatabaseSwitchMiddleware, DynamicDatabaseRouter, get_active_db_alias(), get_active_target_name(), resolve_alias_for_target(), _usar_banco_serverless_para_pdf()
+Cohesion: 0.22
+Nodes (4): DynamicDatabaseRouter, get_active_db_alias(), get_active_target_name(), _usar_banco_serverless_para_pdf()
 
 ### Community 45 - "Billing Architecture Spec"
 Cohesion: 0.25
 Nodes (5): CalculadoraDebitoService, ConfiguracaoCobranca, ParametroCobranca (Parâmetros de Cobrança Versionados), ReceitaCotaCondominial (Cotas e Débitos Retroativos), ReceitaExtra (COTA_ATRASADA e JUROS_MULTA)
 
-### Community 47 - "EspacoComum"
-Cohesion: 0.24
-Nodes (5): EspacoComum, Meta, EspacoComumSerializer, Meta, EspacoComumViewSet
+### Community 47 - "EspacoComumViewSet"
+Cohesion: 0.33
+Nodes (3): EspacoComumSerializer, Meta, EspacoComumViewSet
 
 ### Community 48 - "index.js"
 Cohesion: 0.24
 Nodes (5): PASSWORD_RESET_PATH, app, pinia, router, routes
 
-### Community 49 - "RegisterCondominoView"
-Cohesion: 0.18
-Nodes (4): CurrentUserView, DashboardStatsView, PasswordResetConfirmView, RegisterCondominoView
+### Community 49 - "CondominioSerializer"
+Cohesion: 0.33
+Nodes (3): CondominioSerializer, Meta, CondominioViewSet
 
-### Community 51 - "UsuarioSerializer"
-Cohesion: 0.25
-Nodes (4): Usuario, Meta, UsuarioSerializer, Meta
+### Community 51 - "core/serializers.py"
+Cohesion: 0.06
+Nodes (22): BloqueioEspaco, Meta, Perfil, CodigoPerfil, Meta, Usuario, Meta, CustomTokenObtainPairSerializer (+14 more)
 
-### Community 53 - "financeiro/urls.py"
-Cohesion: 0.05
-Nodes (23): BaixaCotaAtrasadaView, BaixaCotasAtrasadasLoteView, DestinatariosBoletosView, DownloadAvisoDebitoConsolidadoPdfView, DownloadAvisoDebitoPdfView, DownloadAvisosDebitoLotePdfView, DownloadCertidaoNadaConstaConsolidadoPdfView, DownloadCertidaoNadaConstaPdfView (+15 more)
+### Community 53 - "cobranca_views.py"
+Cohesion: 0.06
+Nodes (24): Unidade, Meta, VinculoPessoaUnidade, Meta, TipoVinculo, AcordoDescontoCotaViewSet, BaixaCotasAtrasadasLoteView, DownloadAvisoDebitoConsolidadoPdfView (+16 more)
 
-### Community 54 - "core/views.py"
-Cohesion: 0.08
-Nodes (11): CondominioGlobalPermission, IsSindico, IsSindicoOrSubSindico, _mascarar_email(), _obter_base_url_recuperacao(), PasswordResetRequestView, AreaMoradorPrestacaoView, ContaBancariaViewSet (+3 more)
+### Community 54 - "AreaMoradorPrestacaoView"
+Cohesion: 0.20
+Nodes (4): AreaMoradorPrestacaoView, _bloqueia_inquilino_prestacao(), DashboardFinanceiroView, SemAcessoInquilinoPrestacaoPermission
 
-### Community 55 - "ConfiguracaoSMTP"
-Cohesion: 0.18
-Nodes (4): ConfiguracaoSMTP, Meta, ConfiguracaoSMTPSerializer, Meta
-
-### Community 56 - "db_switcher.py"
-Cohesion: 0.16
-Nodes (4): _config_file_path(), load_local_db_config(), mask_turso_url(), save_local_db_config()
+### Community 55 - ".post"
+Cohesion: 0.24
+Nodes (4): DatabaseSwitchMiddleware, reset_active_db_alias(), set_active_db_alias(), ensure_default_perfis()
 
 ### Community 65 - "vercel.json"
 Cohesion: 0.20
 Nodes (9): entrypoint, root, rewrites, root, rewrites, $schema, services, backend (+1 more)
 
-### Community 66 - "cobranca_services.py"
-Cohesion: 0.09
-Nodes (14): calcular_encargos_cota(), obter_extrato_consolidado_unidades(), obter_parametro_para_vencimento(), obter_relatorio_geral_inadimplencia(), obter_responsaveis_unidade(), obter_sindico_ativo(), obter_ultima_cota_paga(), ParametroCobranca (+6 more)
-
 ### Community 67 - "ReservaEspacoViewSet"
 Cohesion: 0.14
-Nodes (8): Unidade, Meta, BloqueioEspacoPermission, _enviar_notificacao_reserva(), ReservaEspacoViewSet, _unidade_possui_inadimplencia(), _unidades_ativas_usuario(), _usuario_eh_gestor()
+Nodes (8): EspacoComum, Meta, BloqueioEspacoPermission, _enviar_notificacao_reserva(), ReservaEspacoViewSet, _unidade_possui_inadimplencia(), _unidades_ativas_usuario(), _usuario_eh_gestor()
 
 ### Community 68 - "toIsoDate"
 Cohesion: 0.33
@@ -345,13 +341,13 @@ Nodes (6): abrirModalNovaReserva(), diasCalendario, mesQueryParam, mudarMes(), p
 Cohesion: 0.21
 Nodes (16): abrirModalIndividual(), boletosModalIndividual, confirmarDisparoLote(), destinatariosFiltrados, dispararIndividual(), enviarWhatsAppGrupo(), grupoEstaPronto(), grupoPodeEnviarWhatsApp() (+8 more)
 
-### Community 70 - "AcordoDescontoCota"
+### Community 70 - "core/urls.py"
 Cohesion: 0.22
-Nodes (6): AcordoDescontoCotaViewSet, AcordoDescontoCota, Meta, StatusAcordo, AcordoDescontoCotaSerializer, Meta
+Nodes (4): DatabaseMigrateTursoView, DatabaseSyncDataView, DatabaseTestConnectionView, PerfilViewSet
 
 ### Community 72 - "calcular_totais_periodo"
-Cohesion: 0.10
-Nodes (12): Despesa, CategoriaDespesa, Meta, TipoDespesa, calcular_totais_periodo(), _desenhar_moldura_prestacao(), exportar_relatorio_excel(), exportar_relatorio_pdf() (+4 more)
+Cohesion: 0.17
+Nodes (3): calcular_totais_periodo(), gerar_cotas_iniciais(), FinanceiroCalculosTestCase
 
 ### Community 75 - "whatsapp.js"
 Cohesion: 0.33
@@ -361,37 +357,53 @@ Nodes (8): formatarTelefoneExibicao(), montarUrlWaMe(), normalizarTelefoneWhatsA
 Cohesion: 0.50
 Nodes (3): maskCEP(), maskCNPJ(), openModal()
 
+### Community 78 - "BloqueioEspacoSerializer"
+Cohesion: 0.25
+Nodes (4): BloqueioEspacoSerializer, Meta, BloqueioEspacoViewSet, _turnos_conflitantes()
+
 ### Community 79 - "loadData"
 Cohesion: 0.47
 Nodes (6): changePeriodo(), fecharPeriodo(), loadData(), loadPeriodos(), publicarPeriodo(), reabrirPeriodo()
+
+### Community 81 - "ConfiguracaoSMTPViewSet"
+Cohesion: 0.14
+Nodes (3): ConfiguracaoSMTPSerializer, Meta, ConfiguracaoSMTPViewSet
+
+### Community 82 - "obter_extrato_consolidado_unidades"
+Cohesion: 0.18
+Nodes (6): obter_extrato_consolidado_unidades(), obter_responsaveis_unidade(), obter_sindico_ativo(), obter_ultima_cota_paga(), CertidaoNadaConstaSerializer, Meta
 
 ### Community 83 - "restaurarTextoPadraoEmail"
 Cohesion: 0.40
 Nodes (5): abrirModalEnvioEmail(), montarAssuntoPadrao(), montarMensagemHtmlPadrao(), montarMensagemPadrao(), restaurarTextoPadraoEmail()
 
 ### Community 85 - "get_user_profiles"
+Cohesion: 0.10
+Nodes (11): CondominioGlobalPermission, CondominioModulePermission, ContaBancariaPermission, get_user_profiles(), has_sindico_full_access(), IsSindico, IsSindicoOrSubSindico, IsSuperUser (+3 more)
+
+### Community 89 - "ReceitaCota"
 Cohesion: 0.12
-Nodes (4): CondominioModulePermission, ContaBancariaPermission, get_user_profiles(), UserManagementPermission
+Nodes (8): executar_baixa_cota_atrasada(), obter_periodo_para_data(), BaixaCotaAtrasadaView, ReceitaCota, Meta, StatusCota, ReceitaCotaSerializer, Meta
 
 ## Knowledge Gaps
 - **11 isolated node(s):** `openModal`, `Super Painel Global Vue 3 App`, `Ponto de Entrada SPA do Frontend (index.html -> /src/main.js)`, `HistoricoNotificacaoCobranca`, `PdfNadaConstaService` (+6 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 915 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **20 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 934 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **24 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `vue` connect `financeiro.js` to `CondominiosView.vue`, `PessoasView.vue`, `Payment Entry View`, `Delinquency Management UI`, `Period Configuration UI`, `EnvioBoletosView.vue`, `Expenses Management UI`, `package.json`, `RedefinirSenhaView.vue`, `Unit Links UI`, `Users Management UI`, `Financial Report UI`, `Roles Management UI`, `Staff Management UI`, `Units Management UI`, `Resident Portal UI`, `ReservasDeckView.vue`, `Login & Registration UI`, `RichTextEditor.vue`, `API Client & Dashboard`, `App Layout Shell`, `My Delinquency UI`, `ConfiguracaoSmtpView.vue`, `index.js`?**
-  _High betweenness centrality (0.085) - this node is a cross-community bridge._
-- **Are the 15 inferred relationships involving `PeriodoPrestacao` (e.g. with `obter_destinatarios_boletos()` and `obter_periodo_para_data()`) actually correct?**
-  _`PeriodoPrestacao` has 15 INFERRED edges - model-reasoned connections that need verification._
+  _High betweenness centrality (0.078) - this node is a cross-community bridge._
+- **Are the 15 inferred relationships involving `Unidade` (e.g. with `_probe_database()` and `enviar_boletos_lote()`) actually correct?**
+  _`Unidade` has 15 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `openModal`, `Super Painel Global Vue 3 App`, `Ponto de Entrada SPA do Frontend (index.html -> /src/main.js)` to the rest of the system?**
   _11 weakly-connected nodes found - possible documentation gaps or missing edges._
+- **Should `PeriodoPrestacaoViewSet` be split into smaller, more focused modules?**
+  _Cohesion score 0.12380952380952381 - nodes in this community are weakly interconnected._
+- **Why does `Condominio` connect `financeiro/tests.py` to `whatsapp_services.py`, `core/views.py`, `db_admin_views.py`, `core/serializers.py`, `cobranca_views.py`, `Django Admin & Routing`, `ParametroCobrancaViewSet`?**
+  _High betweenness centrality (0.017) - this node is a cross-community bridge._
 - **Should `PessoasView.vue` be split into smaller, more focused modules?**
   _Cohesion score 0.12857142857142856 - nodes in this community are weakly interconnected._
-- **Why does `financeiroApi` connect `financeiro.js` to `Payment Entry View`, `My Delinquency UI`, `Period Configuration UI`, `EnvioBoletosView.vue`, `Expenses Management UI`, `Delinquency Management UI`, `Financial Report UI`, `Resident Portal UI`?**
-  _High betweenness centrality (0.014) - this node is a cross-community bridge._
-- **Are the 7 inferred relationships involving `Unidade` (e.g. with `Command` and `UnidadeSerializer`) actually correct?**
-  _`Unidade` has 7 INFERRED edges - model-reasoned connections that need verification._
-- **Should `Payment Entry View` be split into smaller, more focused modules?**
-  _Cohesion score 0.053156146179401995 - nodes in this community are weakly interconnected._
+- **Why does `Unidade` connect `cobranca_views.py` to `ReservaEspacoViewSet`, `core/views.py`, `obter_extrato_inadimplencia_unidade`, `db_admin_views.py`, `core/serializers.py`, `Django Admin & Routing`, `AreaMoradorPrestacaoView`, `financeiro/tests.py`, `financeiro/views.py`?**
+  _High betweenness centrality (0.016) - this node is a cross-community bridge._

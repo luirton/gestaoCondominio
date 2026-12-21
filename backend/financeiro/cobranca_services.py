@@ -65,13 +65,17 @@ def calcular_encargos_cota(cota, data_corte=None, parametro=None):
     if data_corte is None:
         data_corte = date.today()
 
-    vencimento = cota.periodo.data_vencimento
+    vencimento = cota.periodo.data_vencimento if cota.periodo_id else cota.data_vencimento
+    rotulo_periodo = cota.rotulo_referencia
     dias_atraso = (data_corte - vencimento).days
 
     if dias_atraso <= 0:
         return {
             "cota_id": cota.id,
-            "periodo_rotulo": cota.periodo.mes_referencia_rotulo,
+            "periodo_rotulo": rotulo_periodo,
+            "tipo_lancamento": cota.tipo_lancamento,
+            "tipo_lancamento_display": cota.get_tipo_lancamento_display(),
+            "avulso": cota.periodo_id is None,
             "vencimento": vencimento,
             "data_atualizacao": data_corte,
             "dias_atraso": 0,
@@ -84,7 +88,7 @@ def calcular_encargos_cota(cota, data_corte=None, parametro=None):
             "observacao": cota.observacao or "",
         }
 
-    condominio = cota.periodo.condominio
+    condominio = cota.periodo.condominio if cota.periodo_id else cota.unidade.condominio
     if parametro is None:
         parametro = obter_parametro_para_vencimento(condominio, vencimento)
 
@@ -117,7 +121,10 @@ def calcular_encargos_cota(cota, data_corte=None, parametro=None):
 
     return {
         "cota_id": cota.id,
-        "periodo_rotulo": cota.periodo.mes_referencia_rotulo,
+        "periodo_rotulo": rotulo_periodo,
+        "tipo_lancamento": cota.tipo_lancamento,
+        "tipo_lancamento_display": cota.get_tipo_lancamento_display(),
+        "avulso": cota.periodo_id is None,
         "vencimento": vencimento,
         "data_atualizacao": data_corte,
         "dias_atraso": dias_atraso,
@@ -206,13 +213,15 @@ def obter_extrato_inadimplencia_unidade(unidade, data_corte=None):
             condominio=unidade.condominio
         ).order_by("-data_inicio").first()
 
-    # Busca cotas PENDENTES cujo vencimento seja menor ou igual a hoje
+    # Busca cotas/débitos PENDENTES vencidos (tanto vinculados a período quanto avulsos/multas)
     cotas_pendentes = ReceitaCota.objects.filter(
         unidade=unidade,
         status="PENDENTE",
         isento=False,
-        periodo__data_vencimento__lt=data_corte
-    ).select_related("periodo").order_by("periodo__data_vencimento")
+    ).filter(
+        Q(periodo__isnull=False, periodo__data_vencimento__lt=data_corte)
+        | Q(periodo__isnull=True, data_vencimento__lt=data_corte)
+    ).select_related("periodo").order_by("data_vencimento", "id")
 
     itens = []
     total_taxa = Decimal("0.00")
@@ -484,12 +493,12 @@ def obter_ultima_cota_paga(unidade):
         unidade=unidade,
         status="PAGO",
         data_pagamento__isnull=False
-    ).select_related("periodo").order_by("-periodo__data_vencimento").first()
+    ).select_related("periodo").order_by("-data_vencimento", "-id").first()
 
     if cota_paga:
         return {
-            "referencia": cota_paga.periodo.mes_referencia_rotulo,
-            "vencimento": cota_paga.periodo.data_vencimento,
+            "referencia": cota_paga.rotulo_referencia,
+            "vencimento": cota_paga.periodo.data_vencimento if cota_paga.periodo_id else cota_paga.data_vencimento,
             "data_pagamento": cota_paga.data_pagamento,
             "valor": cota_paga.valor_pago or cota_paga.valor_titulo,
         }
@@ -575,19 +584,25 @@ def executar_baixa_cota_atrasada(
     receitas_extras_criadas = []
 
     # Localiza o período da prestação de contas correspondente ao mês da DATA DE PAGAMENTO
-    periodo_destino = obter_periodo_para_data(cota.periodo.condominio, data_pagamento)
+    condominio_cota = cota.periodo.condominio if cota.periodo_id else cota.unidade.condominio
+    rotulo_origem = cota.rotulo_referencia
+    periodo_destino = obter_periodo_para_data(condominio_cota, data_pagamento)
 
     if periodo_destino:
-        obs_extra = f"Baixa cota atrasada #{cota.id}. {observacao}".strip()
+        obs_extra = f"Baixa débito atrasado #{cota.id} ({cota.get_tipo_lancamento_display()}). {observacao}".strip()
 
-        # Caso 1: Cota é de um período diferente daquele em que o pagamento foi realizado
-        # (ex: cota de Setembro ou Outubro recebida em Novembro)
+        # Caso 1: Cota/Débito é avulso (periodo=None) ou de um período diferente daquele em que o pagamento foi realizado
         if cota.periodo_id != periodo_destino.id:
-            # 1.1 Principal em ReceitaExtra COTA_ATRASADA
-            descricao_principal = f"Recuperação Cota Atrasada - {cota.unidade.identificador} - Ref. {cota.periodo.mes_referencia_rotulo}"
+            if cota.tipo_lancamento == ReceitaCota.TipoLancamento.MULTA:
+                tipo_receita_principal = ReceitaExtra.TipoReceitaExtra.JUROS_MULTA
+                descricao_principal = f"Recebimento Multa Aplicada - {cota.unidade.identificador} - {rotulo_origem}"
+            else:
+                tipo_receita_principal = ReceitaExtra.TipoReceitaExtra.COTA_ATRASADA
+                descricao_principal = f"Recuperação {cota.get_tipo_lancamento_display()} - {cota.unidade.identificador} - Ref. {rotulo_origem}"
+
             re_cota = ReceitaExtra.objects.create(
                 periodo=periodo_destino,
-                tipo=ReceitaExtra.TipoReceitaExtra.COTA_ATRASADA,
+                tipo=tipo_receita_principal,
                 descricao=descricao_principal,
                 unidade=cota.unidade,
                 valor=cota_val,
@@ -598,7 +613,7 @@ def executar_baixa_cota_atrasada(
 
             # 1.2 Encargos (Multa/Juros) em ReceitaExtra JUROS_MULTA
             if juros_multa_val > Decimal("0.00"):
-                descricao_encargos = f"Encargos/Juros/Multa Cota - {cota.unidade.identificador} - Ref. {cota.periodo.mes_referencia_rotulo}"
+                descricao_encargos = f"Encargos/Juros/Multa - {cota.unidade.identificador} - Ref. {rotulo_origem}"
                 re_encargos = ReceitaExtra.objects.create(
                     periodo=periodo_destino,
                     tipo=ReceitaExtra.TipoReceitaExtra.JUROS_MULTA,
@@ -612,7 +627,7 @@ def executar_baixa_cota_atrasada(
         else:
             # Caso 2: Cota é do PRÓPRIO período da data de pagamento, mas foi paga com juros/multa de atraso
             if juros_multa_val > Decimal("0.00"):
-                descricao_encargos = f"Multa/Juros Cota - {cota.unidade.identificador} - Ref. {cota.periodo.mes_referencia_rotulo}"
+                descricao_encargos = f"Multa/Juros Cota - {cota.unidade.identificador} - Ref. {rotulo_origem}"
                 re_encargos = ReceitaExtra.objects.create(
                     periodo=periodo_destino,
                     tipo=ReceitaExtra.TipoReceitaExtra.JUROS_MULTA,
@@ -646,7 +661,7 @@ def executar_baixa_cota_atrasada(
     if usuario and usuario.is_authenticated:
         AuditLog.objects.create(
             usuario=usuario,
-            condominio=cota.periodo.condominio,
+            condominio=condominio_cota,
             entidade="ReceitaCota",
             registro_id=str(cota.id),
             acao=AuditLog.AcaoAudit.UPDATE,

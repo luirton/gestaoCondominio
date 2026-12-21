@@ -156,8 +156,8 @@
           </div>
         </div>
 
-        <!-- Observação de Diferença / Conciliação -->
-        <div v-if="stats.ultima_prestacao.totais?.observacao_diferenca" class="p-3 bg-blue-50/60 border border-blue-200 rounded-xl text-xs text-blue-900 flex items-start gap-2">
+        <!-- Observação de Diferença / Conciliação (Desabilitada temporariamente) -->
+        <div v-if="false && stats.ultima_prestacao.totais?.observacao_diferenca" class="p-3 bg-blue-50/60 border border-blue-200 rounded-xl text-xs text-blue-900 flex items-start gap-2">
           <svg class="w-4 h-4 text-blue-600 mt-0.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
           </svg>
@@ -435,6 +435,7 @@ const roleTitle = computed(() => {
     SUBSINDICO: authStore.isSubSindicoAcessoTotal ? "Subsíndico (Acesso Total)" : "Subsíndico (Operacional)",
     CONSELHEIRO: "Conselheiro Fiscal/Consultivo (Auditoria)",
     CONDOMINO: "Condômino",
+    INQUILINO: "Inquilino (Meu Espaço)",
     FUNCIONARIO: "Funcionário / Operacional",
   }
   return map[authStore.currentRole] || authStore.currentRole

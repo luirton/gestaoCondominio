@@ -13,11 +13,9 @@ describe("Cálculos e Regras de Negócio da Prestação de Contas", () => {
     expect(calcularJurosMulta(350, 380)).toBe(0)
   })
 
-  it("deve formatar a observação da diferença de cotas com 0 cotas", () => {
+  it("deve manter a observação da diferença desabilitada temporariamente", () => {
     const obs = formatarObservacaoDiferenca(46881.93, 46881.93, 380, "OUTUBRO", "05/11/2026")
-    expect(obs).toBe(
-      "A diferença entre o SALDO MÊS e o TOTAL DO SALDO BANCÁRIO é de 0 cota(s) referente ao mês de OUTUBRO com vencimento em 05/11/2026"
-    )
+    expect(obs).toBe("")
   })
 
   it("deve calcular com precisão de 100% o cenário real de Setembro/2026 da planilha", () => {
@@ -92,6 +90,6 @@ describe("Cálculos e Regras de Negócio da Prestação de Contas", () => {
     expect(resultado.subtotal).toBe(62771.91)
     expect(resultado.saldoMes).toBe(46881.93)
     expect(resultado.diferencaSaldo).toBe(0.00)
-    expect(resultado.observacaoDiferenca).toContain("0 cota(s)")
+    expect(resultado.observacaoDiferenca).toBe("")
   })
 })

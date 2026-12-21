@@ -910,7 +910,8 @@ class BaixaCotaAtrasadaView(APIView):
     def post(self, request, cota_id):
         cota = get_object_or_404(ReceitaCota.objects.select_related("periodo", "unidade"), id=cota_id)
 
-        if not usuario_tem_permissao_gestao(request.user, request=request, condominio_id=cota.periodo.condominio_id):
+        condominio_id_cota = cota.periodo.condominio_id if cota.periodo_id else cota.unidade.condominio_id
+        if not usuario_tem_permissao_gestao(request.user, request=request, condominio_id=condominio_id_cota):
             return Response(
                 {"error": "Acesso não autorizado para dar baixa em cotas."},
                 status=status.HTTP_403_FORBIDDEN
@@ -1003,7 +1004,8 @@ class BaixaCotasAtrasadasLoteView(APIView):
         if not cotas.exists():
             return Response({"error": "Nenhuma cota válida encontrada."}, status=status.HTTP_404_NOT_FOUND)
 
-        condominio_id = cotas.first().periodo.condominio_id
+        primeira_cota = cotas.first()
+        condominio_id = primeira_cota.periodo.condominio_id if primeira_cota.periodo_id else primeira_cota.unidade.condominio_id
         if not usuario_tem_permissao_gestao(request.user, request=request, condominio_id=condominio_id):
             return Response({"error": "Acesso não autorizado para dar baixa em cotas."}, status=status.HTTP_403_FORBIDDEN)
 

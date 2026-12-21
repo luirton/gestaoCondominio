@@ -11,6 +11,18 @@
 
       <div class="flex flex-wrap items-center gap-2.5">
         <button
+          v-if="authStore.canEdit"
+          @click="abrirModalNovoDebito"
+          class="inline-flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-semibold shadow-sm transition"
+          title="Lançar cota não paga anterior, cota extra ou multa aplicada diretamente na inadimplência"
+        >
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
+          </svg>
+          Lançar Débito / Multa
+        </button>
+
+        <button
           v-if="devedoresFiltrados.length > 0"
           @click="baixarPdfLote()"
           :disabled="baixandoPdfLote"
@@ -395,7 +407,21 @@
                   />
                 </td>
                 <td class="p-2.5 text-center font-bold text-slate-600">{{ it.item }}</td>
-                <td class="p-2.5 font-medium text-slate-800">{{ formatData(it.vencimento) }}</td>
+                <td class="p-2.5 font-medium text-slate-800">
+                  <div>{{ formatData(it.vencimento) }}</div>
+                  <div class="flex flex-wrap items-center gap-1 mt-0.5">
+                    <span
+                      v-if="it.tipo_lancamento && it.tipo_lancamento !== 'COTA'"
+                      class="inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold"
+                      :class="it.tipo_lancamento === 'MULTA' ? 'bg-rose-100 text-rose-700' : 'bg-indigo-100 text-indigo-700'"
+                    >
+                      {{ it.tipo_lancamento_display || it.tipo_lancamento }}
+                    </span>
+                    <span v-if="it.periodo_rotulo" class="text-[11px] text-slate-500">
+                      {{ it.periodo_rotulo }}
+                    </span>
+                  </div>
+                </td>
                 <td class="p-2.5 text-center text-slate-600">{{ it.dias_atraso }}</td>
                 <td class="p-2.5 text-right text-slate-700">{{ formatMoeda(it.taxa) }}</td>
                 <td class="p-2.5 text-right text-slate-700">{{ formatMoeda(it.multa) }}</td>
@@ -403,16 +429,28 @@
                 <td class="p-2.5 text-right font-bold text-slate-900">{{ formatMoeda(it.total) }}</td>
                 <td class="p-2.5 text-slate-500 italic">{{ it.observacao || '-' }}</td>
                 <td class="p-2.5 text-center">
-                  <button
-                    @click="abrirModalBaixaIndividual(it)"
-                    class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md text-[11px] font-semibold inline-flex items-center gap-1 shadow-sm transition"
-                    title="Dar baixa nesta cota em atraso"
-                  >
-                    <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
-                    </svg>
-                    Baixar
-                  </button>
+                  <div class="inline-flex items-center gap-1.5">
+                    <button
+                      @click="abrirModalBaixaIndividual(it)"
+                      class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md text-[11px] font-semibold inline-flex items-center gap-1 shadow-sm transition"
+                      title="Dar baixa nesta cota em atraso"
+                    >
+                      <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
+                      </svg>
+                      Baixar
+                    </button>
+                    <button
+                      v-if="it.avulso && authStore.canEdit"
+                      @click="excluirDebitoAvulso(it)"
+                      class="p-1.5 text-rose-600 hover:bg-rose-50 rounded-md transition"
+                      title="Excluir lançamento avulso"
+                    >
+                      <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                      </svg>
+                    </button>
+                  </div>
                 </td>
               </tr>
             </tbody>
@@ -1112,18 +1150,159 @@
         </form>
       </div>
     </div>
+
+    <!-- MODAL 5: LANÇAR DÉBITO / MULTA AVULSA -->
+    <div
+      v-if="modalNovoDebitoAberto"
+      class="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4"
+    >
+      <div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[92vh] flex flex-col overflow-hidden animate-fadeIn">
+        <div class="p-4 sm:p-6 bg-slate-900 text-white flex items-center justify-between">
+          <div>
+            <h2 class="text-lg font-bold">Lançar Débito / Multa Avulsa</h2>
+            <p class="text-xs text-slate-400">
+              Inclua cotas antigas não pagas, cotas extras ou multas aplicadas diretamente na inadimplência da unidade.
+            </p>
+          </div>
+          <button @click="modalNovoDebitoAberto = false" class="text-slate-400 hover:text-white">
+            <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+
+        <form @submit.prevent="salvarNovoDebito" class="p-4 sm:p-6 overflow-y-auto space-y-4">
+          <div v-if="erroNovoDebito" class="p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-700 font-medium">
+            {{ erroNovoDebito }}
+          </div>
+
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
+              Unidade *
+            </label>
+            <select
+              v-model="formNovoDebito.unidade"
+              required
+              class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            >
+              <option value="" disabled>Selecione a unidade...</option>
+              <option v-for="u in unidadesDisponiveis" :key="u.id" :value="u.id">
+                {{ u.identificador }}{{ u.proprietario_nome ? ` — ${u.proprietario_nome}` : '' }}
+              </option>
+            </select>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                Tipo de Lançamento *
+              </label>
+              <select
+                v-model="formNovoDebito.tipo_lancamento"
+                required
+                class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              >
+                <option value="COTA">Cota Condominial</option>
+                <option value="COTA_EXTRA">Cota Extra</option>
+                <option value="MULTA">Multa Aplicada</option>
+                <option value="OUTRO">Outro Débito</option>
+              </select>
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                Data de Vencimento *
+              </label>
+              <input
+                v-model="formNovoDebito.data_vencimento"
+                type="date"
+                required
+                class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                Valor (R$) *
+              </label>
+              <input
+                v-model="formNovoDebito.valor_titulo"
+                type="number"
+                step="0.01"
+                min="0.01"
+                required
+                placeholder="0,00"
+                class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                Referência / Descrição
+              </label>
+              <input
+                v-model="formNovoDebito.descricao"
+                type="text"
+                maxlength="150"
+                :placeholder="formNovoDebito.tipo_lancamento === 'MULTA' ? 'Ex: Multa por barulho' : 'Ex: OUTUBRO/2025'"
+                class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
+              Observação
+            </label>
+            <textarea
+              v-model="formNovoDebito.observacao"
+              rows="2"
+              placeholder="Detalhes adicionais (opcional)..."
+              class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            ></textarea>
+          </div>
+
+          <p class="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+            Itens com vencimento anterior à data atual aparecerão imediatamente na lista de inadimplência com cálculo automático de multa e juros.
+          </p>
+
+          <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
+            <button
+              type="button"
+              @click="modalNovoDebitoAberto = false"
+              class="px-4 py-2 border border-slate-300 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              :disabled="salvandoNovoDebito"
+              class="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-lg text-sm font-medium inline-flex items-center gap-2 shadow-sm transition"
+            >
+              {{ salvandoNovoDebito ? 'Salvando...' : 'Lançar Débito' }}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup>
 import { ref, computed, onMounted } from "vue"
+import apiClient from "@/api/client"
 import { financeiroApi } from "@/api/financeiro"
+import { useAuthStore } from "@/stores/auth"
 import {
   normalizarTelefoneWhatsApp,
   formatarTelefoneExibicao,
   primeiroNome,
   montarUrlWaMe,
 } from "@/utils/whatsapp"
+
+const authStore = useAuthStore()
 
 const relatorio = ref(null)
 const whatsappAbertoPorUnidade = ref({})
@@ -1136,7 +1315,97 @@ const modalDetalhesAberto = ref(false)
 const modalEmailAberto = ref(false)
 const modalParametrosAberto = ref(false)
 const modalBaixaAberto = ref(false)
+const modalNovoDebitoAberto = ref(false)
 const unidadeSelecionada = ref(null)
+
+// Lançamento de Débito / Multa Avulsa
+const unidadesDisponiveis = ref([])
+const salvandoNovoDebito = ref(false)
+const erroNovoDebito = ref("")
+const formNovoDebito = ref({
+  unidade: "",
+  tipo_lancamento: "COTA",
+  data_vencimento: "",
+  valor_titulo: "",
+  descricao: "",
+  observacao: "",
+})
+
+const abrirModalNovoDebito = async () => {
+  erroNovoDebito.value = ""
+  formNovoDebito.value = {
+    unidade: "",
+    tipo_lancamento: "COTA",
+    data_vencimento: "",
+    valor_titulo: "",
+    descricao: "",
+    observacao: "",
+  }
+  modalNovoDebitoAberto.value = true
+  if (unidadesDisponiveis.value.length === 0) {
+    try {
+      const { data } = await apiClient.get("/unidades/", { params: { no_page: "true" } })
+      unidadesDisponiveis.value = Array.isArray(data) ? data : (data.results || [])
+    } catch (e) {
+      erroNovoDebito.value = "Não foi possível carregar a lista de unidades."
+    }
+  }
+}
+
+const salvarNovoDebito = async () => {
+  if (!formNovoDebito.value.unidade || !formNovoDebito.value.data_vencimento || !formNovoDebito.value.valor_titulo) {
+    erroNovoDebito.value = "Preencha unidade, data de vencimento e valor."
+    return
+  }
+  salvandoNovoDebito.value = true
+  erroNovoDebito.value = ""
+  try {
+    const mesRef = `${formNovoDebito.value.data_vencimento.slice(0, 7)}-01`
+    await financeiroApi.createCota({
+      periodo: null,
+      unidade: formNovoDebito.value.unidade,
+      tipo_lancamento: formNovoDebito.value.tipo_lancamento,
+      mes_referencia: mesRef,
+      data_vencimento: formNovoDebito.value.data_vencimento,
+      valor_titulo: formNovoDebito.value.valor_titulo,
+      descricao: formNovoDebito.value.descricao?.trim() || "",
+      observacao: formNovoDebito.value.observacao?.trim() || "",
+      status: "PENDENTE",
+    })
+    modalNovoDebitoAberto.value = false
+    await carregarDados()
+  } catch (e) {
+    erroNovoDebito.value =
+      e.response?.data?.detail ||
+      e.response?.data?.error ||
+      "Erro ao salvar lançamento avulso."
+  } finally {
+    salvandoNovoDebito.value = false
+  }
+}
+
+const excluirDebitoAvulso = async (item) => {
+  if (!confirm(`Deseja excluir o lançamento avulso "${item.periodo_rotulo || formatData(item.vencimento)}"?`)) {
+    return
+  }
+  try {
+    await financeiroApi.deleteCota(item.cota_id)
+    await carregarDados()
+    if (unidadeSelecionada.value) {
+      const atualizada = relatorio.value?.devedores?.find(
+        (d) => d.unidade.id === unidadeSelecionada.value.unidade.id
+      )
+      if (atualizada) {
+        unidadeSelecionada.value = atualizada
+      } else {
+        modalDetalhesAberto.value = false
+        unidadeSelecionada.value = null
+      }
+    }
+  } catch (e) {
+    alert(e.response?.data?.detail || "Não foi possível excluir o lançamento.")
+  }
+}
 
 // Baixa de Cotas em Atraso
 const cotasSelecionadasIds = ref([])

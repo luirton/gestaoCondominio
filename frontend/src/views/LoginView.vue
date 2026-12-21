@@ -25,18 +25,18 @@
           <button
             type="button"
             @click="switchTab('login')"
-            :class="activeTab === 'login' ? 'border-b-2 border-blue-500 text-white font-bold' : 'text-slate-400 hover:text-slate-200'"
-            class="flex-1 pb-3 text-center text-sm font-semibold transition"
+            class="flex-1 pb-3 text-center text-sm border-b-2 border-blue-500 text-white font-bold transition"
           >
             Acessar Sistema
           </button>
           <button
             type="button"
-            @click="switchTab('register')"
-            :class="activeTab === 'register' ? 'border-b-2 border-blue-500 text-white font-bold' : 'text-slate-400 hover:text-slate-200'"
-            class="flex-1 pb-3 text-center text-sm font-semibold transition"
+            disabled
+            title="O auto-cadastro de primeiro acesso está desabilitado. Solicite suas credenciais à administração."
+            class="flex-1 pb-3 text-center text-sm font-semibold text-slate-500 opacity-60 cursor-not-allowed select-none flex items-center justify-center gap-1.5"
           >
-            Primeiro Acesso (Morador)
+            <span>🔒</span>
+            <span>Primeiro Acesso (Desabilitado)</span>
           </button>
         </div>
 
@@ -103,14 +103,10 @@
             </div>
           </form>
 
-          <div class="mt-4 text-center">
-            <button
-              type="button"
-              @click="switchTab('register')"
-              class="text-xs text-blue-400 hover:text-blue-300 font-medium transition"
-            >
-              É morador e ainda não tem senha? Cadastre-se aqui
-            </button>
+          <div class="mt-4 p-2.5 rounded-xl bg-slate-900/60 border border-slate-700/70 text-center">
+            <span class="text-xs text-slate-400">
+              🔒 Primeiro acesso desabilitado. Solicite suas credenciais ao Síndico ou à administração do condomínio.
+            </span>
           </div>
         </div>
 
@@ -417,7 +413,8 @@ const handleForgotSubmit = async () => {
 }
 
 const switchTab = (tab) => {
-  activeTab.value = tab
+  if (tab === "register") return
+  activeTab.value = "login"
   errorMessage.value = ""
   regErrorMessage.value = ""
 }
@@ -441,7 +438,7 @@ const handleSubmit = async () => {
     await authStore.login(username.value, password.value)
     
     // Redireciona de acordo com o perfil
-    if (authStore.currentRole === "CONDOMINO") {
+    if (["CONDOMINO", "INQUILINO"].includes(authStore.currentRole)) {
       router.push("/meu-espaco")
     } else {
       router.push("/")

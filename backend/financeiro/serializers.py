@@ -101,6 +101,8 @@ class PeriodoSaldoContaSerializer(serializers.ModelSerializer):
 class ReceitaCotaSerializer(serializers.ModelSerializer):
     unidade_identificador = serializers.CharField(source="unidade.identificador", read_only=True)
     unidade_bloco = serializers.CharField(source="unidade.bloco_torre", read_only=True)
+    tipo_lancamento_display = serializers.CharField(source="get_tipo_lancamento_display", read_only=True)
+    rotulo_referencia = serializers.CharField(read_only=True)
 
     class Meta:
         model = ReceitaCota
@@ -110,6 +112,10 @@ class ReceitaCotaSerializer(serializers.ModelSerializer):
             "unidade",
             "unidade_identificador",
             "unidade_bloco",
+            "tipo_lancamento",
+            "tipo_lancamento_display",
+            "descricao",
+            "rotulo_referencia",
             "numero_ordem",
             "isento",
             "mes_referencia",

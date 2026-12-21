@@ -274,8 +274,8 @@
         </table>
       </div>
 
-      <!-- OBSERVAÇÃO AUTOMÁTICA DA DIFERENÇA -->
-      <div class="p-3.5 bg-slate-50 border border-slate-200 rounded-lg text-xs italic text-slate-700">
+      <!-- OBSERVAÇÃO AUTOMÁTICA DA DIFERENÇA (Desabilitada temporariamente) -->
+      <div v-if="false && totais.observacao_diferenca" class="p-3.5 bg-slate-50 border border-slate-200 rounded-lg text-xs italic text-slate-700">
         <strong>OBS:</strong> {{ totais.observacao_diferenca }}
       </div>
 

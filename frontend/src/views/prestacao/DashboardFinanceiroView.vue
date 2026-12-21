@@ -98,7 +98,7 @@
                 {{ periodoAtual.status }}
               </span>
             </div>
-            <p class="text-xs text-slate-500 mt-0.5">
+            <p v-if="false && periodoAtual.totais?.observacao_diferenca" class="text-xs text-slate-500 mt-0.5">
               {{ periodoAtual.totais.observacao_diferenca }}
             </p>
           </div>
@@ -318,8 +318,8 @@
               </div>
             </div>
 
-            <!-- Alerta Diferença -->
-            <div class="p-3.5 rounded-lg border bg-blue-50/50 border-blue-200 flex items-start gap-3">
+            <!-- Alerta Diferença (Desabilitado temporariamente) -->
+            <div v-if="false && periodoAtual.totais?.observacao_diferenca" class="p-3.5 rounded-lg border bg-blue-50/50 border-blue-200 flex items-start gap-3">
               <div class="p-1.5 rounded-md bg-blue-100 text-blue-700">
                 <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />

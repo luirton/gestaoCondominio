@@ -57,6 +57,7 @@ export const useAuthStore = defineStore("auth", {
     isSubSindico: (state) => (state.activeProfile ? state.activeProfile === "SUBSINDICO" : state.currentRole === "SUBSINDICO"),
     isConselheiro: (state) => (state.activeProfile ? state.activeProfile === "CONSELHEIRO" : state.currentRole === "CONSELHEIRO"),
     isCondomino: (state) => (state.activeProfile ? state.activeProfile === "CONDOMINO" : state.currentRole === "CONDOMINO"),
+    isInquilino: (state) => (state.activeProfile ? state.activeProfile === "INQUILINO" : state.currentRole === "INQUILINO"),
     isFuncionario: (state) => (state.activeProfile ? state.activeProfile === "FUNCIONARIO" : state.currentRole === "FUNCIONARIO"),
 
     // Permissões granulares

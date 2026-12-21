@@ -12,15 +12,9 @@ export function calcularJurosMulta(valorPago, cotaBase) {
   return 0
 }
 
-export function formatarObservacaoDiferenca(saldoMes, totalSaldoBancario, valorCotaPadrao, mesProx, dataProx) {
-  const diff = Number((saldoMes - totalSaldoBancario).toFixed(2))
-  const cotaPadrao = Number(valorCotaPadrao) || 380
-  const cotas = Math.abs(diff) / cotaPadrao
-  const qtdFormatada = Number.isInteger(cotas) ? cotas : Number(cotas.toFixed(2))
-  const mes = mesProx || "MÊS SEGUINTE"
-  const venc = dataProx || ""
-
-  return `A diferença entre o SALDO MÊS e o TOTAL DO SALDO BANCÁRIO é de ${qtdFormatada} cota(s) referente ao mês de ${mes} com vencimento em ${venc}`
+export function formatarObservacaoDiferenca(_saldoMes, _totalSaldoBancario, _valorCotaPadrao, _mesProx, _dataProx) {
+  // Temporariamente desabilitado até a revisão da regra de cálculo da diferença
+  return ""
 }
 
 export function calcularTotaisPrestacao({

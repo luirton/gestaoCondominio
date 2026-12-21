@@ -26,16 +26,14 @@ class CondominioAPITestCase(TestCase):
     def setUp(self):
         self.client = APIClient()
 
-        # Cria Perfis
-        self.perfil_sindico = Perfil.objects.create(
+        # Cria ou obtém Perfis (já semeados pela migration 0006/0007)
+        self.perfil_sindico, _ = Perfil.objects.get_or_create(
             codigo=Perfil.CodigoPerfil.SINDICO,
-            nome="Síndico",
-            descricao="Acesso total"
+            defaults={"nome": "Síndico", "descricao": "Acesso total"},
         )
-        self.perfil_condomino = Perfil.objects.create(
+        self.perfil_condomino, _ = Perfil.objects.get_or_create(
             codigo=Perfil.CodigoPerfil.CONDOMINO,
-            nome="Condômino",
-            descricao="Acesso condômino"
+            defaults={"nome": "Condômino", "descricao": "Acesso condômino"},
         )
 
         # Cria Condomínio
@@ -162,6 +160,15 @@ class CondominioAPITestCase(TestCase):
 
     def test_register_condomino_and_email(self):
         from django.core import mail
+        from django.test import override_settings
+
+        # 0. Por padrão, o Primeiro Acesso está desabilitado (retorna 403 Forbidden)
+        resp_disabled = self.client.post("/api/auth/register-condomino/", {
+            "cpf": "123.456.789-00",
+            "email": "carlos@email.com",
+            "password": "senha123password",
+        })
+        self.assertEqual(resp_disabled.status_code, status.HTTP_403_FORBIDDEN)
 
         # 1. Cria uma pessoa pré-cadastrada pelo síndico
         pessoa = Pessoa.objects.create(
@@ -176,50 +183,51 @@ class CondominioAPITestCase(TestCase):
             data_inicio=date.today()
         )
 
-        # 2. Cadastro sem CPF pré-existente falha
-        resp_fail = self.client.post("/api/auth/register-condomino/", {
-            "cpf": "000.000.000-99",
-            "email": "carlos@email.com",
-            "password": "senha123password"
-        })
-        self.assertEqual(resp_fail.status_code, status.HTTP_404_NOT_FOUND)
+        with override_settings(ALLOW_FIRST_ACCESS_REGISTRATION=True):
+            # 2. Cadastro sem CPF pré-existente falha
+            resp_fail = self.client.post("/api/auth/register-condomino/", {
+                "cpf": "000.000.000-99",
+                "email": "carlos@email.com",
+                "password": "senha123password"
+            })
+            self.assertEqual(resp_fail.status_code, status.HTTP_404_NOT_FOUND)
 
-        # 3. Cadastro com CPF existente (sem username) define o CPF como login e envia e-mail
-        resp_success = self.client.post("/api/auth/register-condomino/", {
-            "cpf": "123.456.789-00",
-            "email": "carlos@email.com",
-            "password": "senha123password"
-        })
-        self.assertEqual(resp_success.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(resp_success.data["username"], "12345678900")
-        self.assertEqual(resp_success.data["cpf"], "123.456.789-00")
+            # 3. Cadastro com CPF existente (sem username) define o CPF como login e envia e-mail
+            resp_success = self.client.post("/api/auth/register-condomino/", {
+                "cpf": "123.456.789-00",
+                "email": "carlos@email.com",
+                "password": "senha123password"
+            })
+            self.assertEqual(resp_success.status_code, status.HTTP_201_CREATED)
+            self.assertEqual(resp_success.data["username"], "12345678900")
+            self.assertEqual(resp_success.data["cpf"], "123.456.789-00")
 
-        # Verifica se o e-mail foi disparado para a outbox
-        self.assertEqual(len(mail.outbox), 1)
-        self.assertIn("Confirmação de Cadastro", mail.outbox[0].subject)
-        self.assertIn("carlos@email.com", mail.outbox[0].to)
+            # Verifica se o e-mail foi disparado para a outbox
+            self.assertEqual(len(mail.outbox), 1)
+            self.assertIn("Confirmação de Cadastro", mail.outbox[0].subject)
+            self.assertIn("carlos@email.com", mail.outbox[0].to)
 
-        # 3.1. Login JWT funciona tanto com CPF formatado quanto apenas dígitos
-        resp_login_fmt = self.client.post("/api/token/", {
-            "username": "123.456.789-00",
-            "password": "senha123password",
-        })
-        self.assertEqual(resp_login_fmt.status_code, status.HTTP_200_OK)
-        self.assertIn("access", resp_login_fmt.data)
+            # 3.1. Login JWT funciona tanto com CPF formatado quanto apenas dígitos
+            resp_login_fmt = self.client.post("/api/token/", {
+                "username": "123.456.789-00",
+                "password": "senha123password",
+            })
+            self.assertEqual(resp_login_fmt.status_code, status.HTTP_200_OK)
+            self.assertIn("access", resp_login_fmt.data)
 
-        resp_login_digits = self.client.post("/api/token/", {
-            "username": "12345678900",
-            "password": "senha123password",
-        })
-        self.assertEqual(resp_login_digits.status_code, status.HTTP_200_OK)
+            resp_login_digits = self.client.post("/api/token/", {
+                "username": "12345678900",
+                "password": "senha123password",
+            })
+            self.assertEqual(resp_login_digits.status_code, status.HTTP_200_OK)
 
-        # 4. Novo cadastro com o mesmo CPF agora deve ser bloqueado
-        resp_dup = self.client.post("/api/auth/register-condomino/", {
-            "cpf": "123.456.789-00",
-            "email": "carlos@email.com",
-            "password": "senha123password"
-        })
-        self.assertEqual(resp_dup.status_code, status.HTTP_400_BAD_REQUEST)
+            # 4. Novo cadastro com o mesmo CPF agora deve ser bloqueado
+            resp_dup = self.client.post("/api/auth/register-condomino/", {
+                "cpf": "123.456.789-00",
+                "email": "carlos@email.com",
+                "password": "senha123password"
+            })
+            self.assertEqual(resp_dup.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_bloqueio_alteracao_pessoa_vinculada_e_alteracao_perfil(self):
         # Cria Pessoa A e Pessoa B
@@ -411,13 +419,13 @@ class CondominioAPITestCase(TestCase):
             responsavel=True,
         )
 
-        # 1. Cadastra acesso inicial da moradora
-        resp_reg = self.client.post("/api/auth/register-condomino/", {
-            "cpf": "321.654.987-00",
-            "email": "fernanda@condominio.com.br",
-            "password": "senhaAntiga123",
-        })
-        self.assertEqual(resp_reg.status_code, status.HTTP_201_CREATED)
+        # 1. Cadastra acesso inicial da moradora (pelo síndico / criação de usuário)
+        Usuario.objects.create_user(
+            username="32165498700",
+            email="fernanda@condominio.com.br",
+            password="senhaAntiga123",
+            pessoa=pessoa,
+        )
 
         # 2. Solicita recuperação de senha testando URL/path customizados de produção
         mail.outbox.clear()
@@ -741,5 +749,170 @@ class CondominioAPITestCase(TestCase):
             HTTP_X_ACTIVE_ROLE="SUBSINDICO",
         )
         self.assertEqual(resp_del_user.status_code, status.HTTP_204_NO_CONTENT)
+
+    def test_listagem_usuarios_exibe_todos_usuarios_vinculados_ao_condominio(self):
+        from .models import Funcionario
+
+        # Cria Síndico não-superuser do condomínio 1
+        user_sindico_c1 = Usuario.objects.create_user(
+            username="sindico_nao_super",
+            email="sind_c1@condo.com",
+            password="password123",
+        )
+        UsuarioCondominio.objects.create(
+            usuario=user_sindico_c1,
+            condominio=self.condominio,
+            perfil=self.perfil_sindico,
+            ativo=True,
+        )
+
+        # Usuário A: vinculado apenas por Unidade (sem registro explícito em UsuarioCondominio)
+        p_unid = Pessoa.objects.create(nome="Morador Sem UC", cpf="911.911.911-11", email="m_sem_uc@condo.com")
+        VinculoPessoaUnidade.objects.create(
+            pessoa=p_unid,
+            unidade=self.unidade,
+            tipo=VinculoPessoaUnidade.TipoVinculo.INQUILINO,
+            data_inicio=date.today(),
+        )
+        u_sem_uc = Usuario.objects.create_user(username="morador_sem_uc", password="password123", pessoa=p_unid)
+
+        # Usuário B: vinculado apenas como Funcionário do condomínio (sem registro em UsuarioCondominio)
+        p_func = Pessoa.objects.create(nome="Porteiro Sem UC", cpf="922.922.922-22", email="f_sem_uc@condo.com")
+        Funcionario.objects.create(
+            pessoa=p_func,
+            condominio=self.condominio,
+            cargo=Funcionario.CargoFuncionario.PORTEIRO,
+            endereco_proprio="Rua X, 10",
+            data_admissao=date.today(),
+            ativo=True,
+        )
+        u_func_sem_uc = Usuario.objects.create_user(username="porteiro_sem_uc", password="password123", pessoa=p_func)
+
+        # Usuário C: de outro condomínio (NÃO deve aparecer)
+        condo_outro = Condominio.objects.create(
+            nome="Outro Condomínio",
+            cnpj="77.666.555/0001-44",
+            endereco="Rua Outra",
+            cidade="Fortaleza",
+            uf="CE",
+        )
+        u_outro = Usuario.objects.create_user(username="usuario_outro_condo", password="password123")
+        UsuarioCondominio.objects.create(usuario=u_outro, condominio=condo_outro, perfil=self.perfil_condomino, ativo=True)
+
+        self.client.force_authenticate(user=user_sindico_c1)
+        resp = self.client.get("/api/usuarios/", {"no_page": "true"}, HTTP_X_CONDOMINIO_ID=str(self.condominio.id))
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+
+        dados = resp.data if isinstance(resp.data, list) else resp.data["results"]
+        usernames = [u["username"] for u in dados]
+        self.assertIn("sindico_test", usernames)
+        self.assertIn("sindico_nao_super", usernames)
+        self.assertIn("morador_sem_uc", usernames)
+        self.assertIn("porteiro_sem_uc", usernames)
+        self.assertNotIn("usuario_outro_condo", usernames)
+
+        # Verifica se o vínculo inferido aparece em vinculos_condominios para exibição na tabela
+        item_inq = next(u for u in dados if u["username"] == "morador_sem_uc")
+        self.assertEqual(item_inq["vinculos_condominios"][0]["perfil"], "INQUILINO")
+        self.assertEqual(item_inq["vinculos_condominios"][0]["condominio"], self.condominio.id)
+
+    def test_perfil_inquilino_acesso_restrito_apenas_meu_espaco(self):
+        from financeiro.models import PeriodoPrestacao, ReceitaCota
+
+        perfil_inquilino, _ = Perfil.objects.get_or_create(
+            codigo=Perfil.CodigoPerfil.INQUILINO,
+            defaults={"nome": "Inquilino", "descricao": "Somente Meu Espaço"},
+        )
+        p_inq = Pessoa.objects.create(nome="Lucas Inquilino", cpf="616.616.616-16", email="lucas@inq.com")
+        VinculoPessoaUnidade.objects.create(
+            pessoa=p_inq,
+            unidade=self.unidade,
+            tipo=VinculoPessoaUnidade.TipoVinculo.INQUILINO,
+            data_inicio=date.today(),
+            responsavel=False,
+        )
+        u_inq = Usuario.objects.create_user(
+            username="lucas_inquilino",
+            email="lucas@inq.com",
+            password="password123",
+            pessoa=p_inq,
+        )
+        UsuarioCondominio.objects.create(
+            usuario=u_inq,
+            condominio=self.condominio,
+            perfil=perfil_inquilino,
+            ativo=True,
+        )
+
+        # Cria uma prestação publicada com uma cota para a unidade do inquilino
+        periodo_pub = PeriodoPrestacao.objects.create(
+            condominio=self.condominio,
+            mes_referencia=date(2026, 10, 1),
+            mes_referencia_rotulo="OUTUBRO/2026",
+            data_inicio_prestacao=date(2026, 10, 1),
+            data_fim_prestacao=date(2026, 10, 31),
+            data_vencimento=date(2026, 10, 10),
+            valor_cota_padrao=Decimal("380.00"),
+            sindico_nome="Síndico Teste",
+            status=PeriodoPrestacao.StatusPeriodo.PUBLICADO,
+        )
+        data_futura = date.today() + timedelta(days=15)
+        ReceitaCota.objects.create(
+            periodo=periodo_pub,
+            unidade=self.unidade,
+            numero_ordem=1,
+            mes_referencia=date(2026, 10, 1),
+            valor_titulo=Decimal("380.00"),
+            data_vencimento=data_futura,
+            status=ReceitaCota.StatusCota.PENDENTE,
+        )
+
+        self.client.force_authenticate(user=u_inq)
+
+        # 1. /api/auth/me/ retorna perfil_principal == INQUILINO e unidades vinculadas (para o Meu Espaço)
+        resp_me = self.client.get("/api/auth/me/", HTTP_X_CONDOMINIO_ID=str(self.condominio.id))
+        self.assertEqual(resp_me.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp_me.data["perfil_principal"], "INQUILINO")
+        self.assertEqual(len(resp_me.data["unidades_vinculadas"]), 1)
+
+        # 2. Meu Espaço: pode consultar situação financeira/cotas da sua própria unidade, MAS NÃO recebe prestações publicadas
+        resp_area = self.client.get("/api/financeiro/morador/", HTTP_X_CONDOMINIO_ID=str(self.condominio.id))
+        self.assertEqual(resp_area.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp_area.data["prestacoes_publicadas"], [])
+        self.assertEqual(len(resp_area.data["minhas_cotas"]), 1)
+
+        resp_inad_unid = self.client.get(f"/api/financeiro/inadimplencia/unidade/{self.unidade.id}/")
+        self.assertEqual(resp_inad_unid.status_code, status.HTTP_200_OK)
+
+        # 3. Bloqueado no Dashboard Geral e na Prestação de Contas (403 Forbidden)
+        resp_dash = self.client.get("/api/dashboard/stats/", HTTP_X_CONDOMINIO_ID=str(self.condominio.id))
+        self.assertEqual(resp_dash.status_code, status.HTTP_403_FORBIDDEN)
+
+        resp_periodos = self.client.get("/api/financeiro/periodos/", HTTP_X_CONDOMINIO_ID=str(self.condominio.id))
+        self.assertEqual(resp_periodos.status_code, status.HTTP_403_FORBIDDEN)
+
+        resp_pdf_prest = self.client.get(f"/api/financeiro/periodos/{periodo_pub.id}/exportar-pdf/")
+        self.assertEqual(resp_pdf_prest.status_code, status.HTTP_403_FORBIDDEN)
+
+        # 4. Liberado na Reserva de Deck (consulta calendário, cria, reagenda e cancela reserva da sua unidade)
+        resp_espacos = self.client.get("/api/espacos-comuns/", HTTP_X_CONDOMINIO_ID=str(self.condominio.id))
+        self.assertEqual(resp_espacos.status_code, status.HTTP_200_OK)
+        deck_id = resp_espacos.data["results"][0]["id"]
+
+        data_reserva = date.today() + timedelta(days=10)
+        resp_cria_reserva = self.client.post(
+            "/api/reservas-espacos/",
+            {
+                "espaco": deck_id,
+                "unidade": self.unidade.id,
+                "data_reserva": data_reserva.isoformat(),
+                "titulo_evento": "Churrasco Inquilino",
+                "quantidade_convidados": 12,
+                "aceitou_termo": True,
+            },
+            HTTP_X_CONDOMINIO_ID=str(self.condominio.id),
+        )
+        self.assertEqual(resp_cria_reserva.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(resp_cria_reserva.data["status"], "CONFIRMADA")
 
 

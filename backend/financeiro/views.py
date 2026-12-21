@@ -68,8 +68,27 @@ class ContaBancariaViewSet(viewsets.ModelViewSet):
         return qs
 
 
+def _bloqueia_inquilino_prestacao(request):
+    """
+    O perfil INQUILINO possui acesso somente ao Meu Espaço (cotas da unidade vinculada),
+    sem acesso aos relatórios, balancetes e prestações de contas do condomínio.
+    """
+    profiles = get_user_profiles(request.user, request=request)
+    return profiles == ["INQUILINO"]
+
+
+class SemAcessoInquilinoPrestacaoPermission(permissions.BasePermission):
+    message = "O perfil de Inquilino não possui acesso ao módulo de Prestação de Contas."
+
+    def has_permission(self, request, view):
+        if not request.user or not request.user.is_authenticated:
+            return False
+        return not _bloqueia_inquilino_prestacao(request)
+
+
 class PeriodoPrestacaoViewSet(viewsets.ModelViewSet):
     serializer_class = PeriodoPrestacaoSerializer
+    permission_classes = [SemAcessoInquilinoPrestacaoPermission]
     filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
     filterset_fields = ["condominio", "status"]
     search_fields = ["mes_referencia_rotulo", "sindico_nome"]
@@ -472,24 +491,45 @@ class PeriodoPrestacaoViewSet(viewsets.ModelViewSet):
 
 class ReceitaCotaViewSet(viewsets.ModelViewSet):
     serializer_class = ReceitaCotaSerializer
+    permission_classes = [SemAcessoInquilinoPrestacaoPermission]
     filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
-    filterset_fields = ["periodo", "unidade", "status", "isento"]
-    search_fields = ["unidade__identificador", "observacao"]
-    ordering_fields = ["numero_ordem", "data_pagamento", "valor_pago"]
+    filterset_fields = ["periodo", "unidade", "status", "isento", "tipo_lancamento"]
+    search_fields = ["unidade__identificador", "descricao", "observacao"]
+    ordering_fields = ["numero_ordem", "data_vencimento", "data_pagamento", "valor_pago"]
     ordering = ["numero_ordem"]
 
     def get_queryset(self):
+        from django.db.models import Q
         conds = get_request_condominios(self.request)
         qs = ReceitaCota.objects.select_related("periodo", "unidade").all()
         if conds is not None:
-            qs = qs.filter(periodo__condominio_id__in=conds)
+            qs = qs.filter(Q(periodo__condominio_id__in=conds) | Q(unidade__condominio_id__in=conds))
         return qs
+
+    def perform_create(self, serializer):
+        unidade = serializer.validated_data.get("unidade")
+        conds = get_request_condominios(self.request)
+        if conds is not None and unidade and unidade.condominio_id not in conds:
+            raise PermissionDenied("Você não tem permissão para lançar débitos nesta unidade.")
+        user_profiles = get_user_profiles(self.request.user, request=self.request)
+        if not self.request.user.is_superuser and not any(p in user_profiles for p in ["SINDICO", "SUBSINDICO"]):
+            raise PermissionDenied("Apenas o Síndico ou Subsíndico pode lançar débitos ou multas.")
+        serializer.save()
 
     def perform_update(self, serializer):
         cota = self.get_object()
-        if cota.periodo.status == PeriodoPrestacao.StatusPeriodo.FECHADO and not self.request.user.is_superuser:
+        if cota.periodo_id and cota.periodo.status == PeriodoPrestacao.StatusPeriodo.FECHADO and not self.request.user.is_superuser:
             raise ValidationError("Não é possível alterar cotas de um período já fechado.")
         serializer.save()
+
+    def perform_destroy(self, instance):
+        if instance.periodo_id:
+            raise PermissionDenied("Apenas débitos avulsos/multas lançados manualmente podem ser excluídos diretamente.")
+        if not has_sindico_full_access(self.request.user, request=self.request, condominio_id=instance.unidade.condominio_id):
+            user_profiles = get_user_profiles(self.request.user, request=self.request)
+            if "SUBSINDICO" not in user_profiles:
+                raise PermissionDenied("Apenas o Síndico ou Subsíndico pode excluir débitos avulsos.")
+        instance.delete()
 
     @action(detail=True, methods=["post"], url_path="dar-baixa")
     def dar_baixa(self, request, pk=None):
@@ -497,7 +537,7 @@ class ReceitaCotaViewSet(viewsets.ModelViewSet):
         Dá baixa no pagamento de uma cota individual.
         """
         cota = self.get_object()
-        if cota.periodo.status == PeriodoPrestacao.StatusPeriodo.FECHADO and not request.user.is_superuser:
+        if cota.periodo_id and cota.periodo.status == PeriodoPrestacao.StatusPeriodo.FECHADO and not request.user.is_superuser:
             return Response({"error": "Período fechado não permite baixa."}, status=status.HTTP_400_BAD_REQUEST)
         if cota.isento:
             return Response({"error": "Cota isenta não permite baixa de pagamento."}, status=status.HTTP_400_BAD_REQUEST)
@@ -526,7 +566,7 @@ class ReceitaCotaViewSet(viewsets.ModelViewSet):
         Remove / estorna a baixa de uma cota individual.
         """
         cota = self.get_object()
-        if cota.periodo.status == PeriodoPrestacao.StatusPeriodo.FECHADO and not request.user.is_superuser:
+        if cota.periodo_id and cota.periodo.status == PeriodoPrestacao.StatusPeriodo.FECHADO and not request.user.is_superuser:
             return Response({"error": "Período fechado não permite remoção de baixa."}, status=status.HTTP_400_BAD_REQUEST)
 
         cota.data_pagamento = None
@@ -554,7 +594,7 @@ class ReceitaCotaViewSet(viewsets.ModelViewSet):
         cotas = ReceitaCota.objects.filter(id__in=cota_ids)
         atualizadas = 0
         for c in cotas:
-            if c.periodo.status == PeriodoPrestacao.StatusPeriodo.FECHADO and not request.user.is_superuser:
+            if c.periodo_id and c.periodo.status == PeriodoPrestacao.StatusPeriodo.FECHADO and not request.user.is_superuser:
                 continue
             if c.isento:
                 continue
@@ -580,6 +620,7 @@ class ReceitaCotaViewSet(viewsets.ModelViewSet):
 
 class ReceitaExtraViewSet(viewsets.ModelViewSet):
     serializer_class = ReceitaExtraSerializer
+    permission_classes = [SemAcessoInquilinoPrestacaoPermission]
     filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
     filterset_fields = ["periodo", "tipo"]
     search_fields = ["descricao", "observacao"]
@@ -596,6 +637,7 @@ class ReceitaExtraViewSet(viewsets.ModelViewSet):
 
 class DespesaViewSet(viewsets.ModelViewSet):
     serializer_class = DespesaSerializer
+    permission_classes = [SemAcessoInquilinoPrestacaoPermission]
     filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
     filterset_fields = ["periodo", "tipo", "categoria"]
     search_fields = ["descricao", "fornecedor", "numero_documento"]
@@ -622,6 +664,8 @@ class DespesaViewSet(viewsets.ModelViewSet):
 
 
 class DashboardFinanceiroView(APIView):
+    permission_classes = [SemAcessoInquilinoPrestacaoPermission]
+
     def get(self, request):
         conds = get_request_condominios(request)
         periodos_qs = PeriodoPrestacao.objects.all()
@@ -679,6 +723,7 @@ class AreaMoradorPrestacaoView(APIView):
 
         conds = get_request_condominios(request)
         cond_param = request.headers.get("X-Condominio-Id") or request.query_params.get("condominio")
+        is_inquilino_restrito = _bloqueia_inquilino_prestacao(request)
 
         # Encontra as unidades da pessoa logada no condomínio ativo
         unidades_ids = []
@@ -692,55 +737,56 @@ class AreaMoradorPrestacaoView(APIView):
                     pass
             unidades_ids = list(v_qs.values_list("unidade_id", flat=True))
 
-        periodos_publicados = PeriodoPrestacao.objects.filter(
-            status=PeriodoPrestacao.StatusPeriodo.PUBLICADO
-        ).select_related("condominio")
-
-        if cond_param:
-            try:
-                cid = int(cond_param)
-                if user.is_superuser or conds is None or cid in conds:
-                    periodos_publicados = periodos_publicados.filter(condominio_id=cid)
-                elif conds is not None:
-                    periodos_publicados = periodos_publicados.filter(condominio_id__in=conds)
-            except (ValueError, TypeError):
-                if conds is not None:
-                    periodos_publicados = periodos_publicados.filter(condominio_id__in=conds)
-        elif conds is not None:
-            periodos_publicados = periodos_publicados.filter(condominio_id__in=conds)
-
         lista_prestas = []
-        for p in periodos_publicados.order_by("-data_inicio_prestacao"):
-            t = calcular_totais_periodo(p)
-            lista_prestas.append({
-                "id": p.id,
-                "condominio_id": p.condominio.id,
-                "condominio_nome": p.condominio.nome,
-                "mes_referencia_rotulo": p.mes_referencia_rotulo,
-                "status": p.status,
-                "data_inicio": p.data_inicio_prestacao,
-                "data_fim": p.data_fim_prestacao,
-                "data_vencimento": p.data_vencimento,
-                "data_publicacao": p.publicado_em,
-                "sindico_nome": p.sindico_nome,
-                "valor_cota_padrao": float(p.valor_cota_padrao),
-                "cota_extra": float(p.cota_extra) if p.cota_extra else None,
-                "valor_cota_total": float(p.valor_cota_total),
-                "total_receitas": float(t["total_receitas"]),
-                "total_cotas_regulares": float(t["total_cotas_regulares"]),
-                "total_receitas_extras": float(t["total_receitas_extras"]),
-                "total_despesas": float(t["total_despesas"]),
-                "total_despesas_fixas": float(t["total_despesas_fixas"]),
-                "total_despesas_variaveis": float(t["total_despesas_variaveis"]),
-                "saldo_mes": float(t["saldo_mes"]),
-                "total_saldo_bancario": float(t["total_saldo_bancario"]),
-                "diferenca_saldo": float(t["diferenca_saldo"]),
-                "cotas_pagas": p.cotas.filter(data_pagamento__isnull=False, isento=False).count(),
-                "cotas_pendentes": p.cotas.filter(data_pagamento__isnull=True, isento=False).count(),
-                "cotas_isentas": p.cotas.filter(isento=True).count(),
-                "cotas_total": p.cotas.filter(isento=False).count(),
-                "unidades_total": p.cotas.count(),
-            })
+        if not is_inquilino_restrito:
+            periodos_publicados = PeriodoPrestacao.objects.filter(
+                status=PeriodoPrestacao.StatusPeriodo.PUBLICADO
+            ).select_related("condominio")
+
+            if cond_param:
+                try:
+                    cid = int(cond_param)
+                    if user.is_superuser or conds is None or cid in conds:
+                        periodos_publicados = periodos_publicados.filter(condominio_id=cid)
+                    elif conds is not None:
+                        periodos_publicados = periodos_publicados.filter(condominio_id__in=conds)
+                except (ValueError, TypeError):
+                    if conds is not None:
+                        periodos_publicados = periodos_publicados.filter(condominio_id__in=conds)
+            elif conds is not None:
+                periodos_publicados = periodos_publicados.filter(condominio_id__in=conds)
+
+            for p in periodos_publicados.order_by("-data_inicio_prestacao"):
+                t = calcular_totais_periodo(p)
+                lista_prestas.append({
+                    "id": p.id,
+                    "condominio_id": p.condominio.id,
+                    "condominio_nome": p.condominio.nome,
+                    "mes_referencia_rotulo": p.mes_referencia_rotulo,
+                    "status": p.status,
+                    "data_inicio": p.data_inicio_prestacao,
+                    "data_fim": p.data_fim_prestacao,
+                    "data_vencimento": p.data_vencimento,
+                    "data_publicacao": p.publicado_em,
+                    "sindico_nome": p.sindico_nome,
+                    "valor_cota_padrao": float(p.valor_cota_padrao),
+                    "cota_extra": float(p.cota_extra) if p.cota_extra else None,
+                    "valor_cota_total": float(p.valor_cota_total),
+                    "total_receitas": float(t["total_receitas"]),
+                    "total_cotas_regulares": float(t["total_cotas_regulares"]),
+                    "total_receitas_extras": float(t["total_receitas_extras"]),
+                    "total_despesas": float(t["total_despesas"]),
+                    "total_despesas_fixas": float(t["total_despesas_fixas"]),
+                    "total_despesas_variaveis": float(t["total_despesas_variaveis"]),
+                    "saldo_mes": float(t["saldo_mes"]),
+                    "total_saldo_bancario": float(t["total_saldo_bancario"]),
+                    "diferenca_saldo": float(t["diferenca_saldo"]),
+                    "cotas_pagas": p.cotas.filter(data_pagamento__isnull=False, isento=False).count(),
+                    "cotas_pendentes": p.cotas.filter(data_pagamento__isnull=True, isento=False).count(),
+                    "cotas_isentas": p.cotas.filter(isento=True).count(),
+                    "cotas_total": p.cotas.filter(isento=False).count(),
+                    "unidades_total": p.cotas.count(),
+                })
 
         # Cotas do morador (apenas das unidades vinculadas ao usuário logado e de períodos PUBLICADOS)
         minhas_cotas = []
@@ -753,9 +799,12 @@ class AreaMoradorPrestacaoView(APIView):
                 for u in unidades_qs
             ]
 
+            from django.db.models import Q
             cotas_qs = ReceitaCota.objects.filter(
                 unidade_id__in=unidades_ids,
-                periodo__status=PeriodoPrestacao.StatusPeriodo.PUBLICADO
+            ).filter(
+                Q(periodo__status=PeriodoPrestacao.StatusPeriodo.PUBLICADO)
+                | Q(periodo__isnull=True)
             )
             if cond_param:
                 try:
@@ -765,7 +814,7 @@ class AreaMoradorPrestacaoView(APIView):
                     pass
 
             cotas_qs = cotas_qs.select_related("periodo", "unidade").order_by(
-                "-periodo__data_inicio_prestacao", "unidade__identificador"
+                "-data_vencimento", "unidade__identificador"
             )
 
             for c in cotas_qs:
@@ -774,7 +823,9 @@ class AreaMoradorPrestacaoView(APIView):
                     "unidade_id": c.unidade_id,
                     "unidade": c.unidade.identificador,
                     "periodo_id": c.periodo_id,
-                    "periodo_rotulo": c.periodo.mes_referencia_rotulo,
+                    "periodo_rotulo": c.rotulo_referencia,
+                    "tipo_lancamento": c.tipo_lancamento,
+                    "tipo_lancamento_display": c.get_tipo_lancamento_display(),
                     "data_vencimento": c.data_vencimento,
                     "valor_titulo": c.valor_titulo,
                     "data_pagamento": c.data_pagamento,

@@ -229,6 +229,7 @@
             <option value="SUBSINDICO">{{ authStore.isSubSindicoAcessoTotal ? 'Subsíndico (Acesso Total)' : 'Subsíndico' }}</option>
             <option value="CONSELHEIRO">Conselheiro</option>
             <option value="CONDOMINO">Condômino</option>
+            <option value="INQUILINO">Inquilino</option>
             <option value="FUNCIONARIO">Funcionário</option>
           </select>
         </div>
@@ -237,6 +238,7 @@
       <!-- Navigation Links -->
       <nav class="flex-1 lg:overflow-y-auto px-3 space-y-1 py-1.5">
         <router-link
+          v-if="!isInquilinoView"
           to="/"
           title="Dashboard"
           :class="[
@@ -742,6 +744,7 @@
         </router-link>
 
         <router-link
+          v-if="!isInquilinoView"
           to="/prestacao/morador"
           title="Prestações Publicadas"
           :class="[
@@ -767,7 +770,7 @@
         </router-link>
 
         <router-link
-          v-if="!canViewManagement"
+          v-if="!canViewManagement && !isInquilinoView"
           to="/prestacao/relatorio"
           title="Relatório de Prestação"
           :class="[
@@ -964,6 +967,7 @@ const roleDisplayName = computed(() => {
     SUBSINDICO: "Subsíndico",
     CONSELHEIRO: "Conselheiro",
     CONDOMINO: "Condômino",
+    INQUILINO: "Inquilino",
     FUNCIONARIO: "Funcionário",
   }
   return map[authStore.currentRole] || authStore.currentRole
@@ -975,10 +979,13 @@ const roleBadgeClass = computed(() => {
     SUBSINDICO: "bg-indigo-900/60 text-indigo-300 border border-indigo-700",
     CONSELHEIRO: "bg-amber-900/60 text-amber-300 border border-amber-700",
     CONDOMINO: "bg-emerald-900/60 text-emerald-300 border border-emerald-700",
+    INQUILINO: "bg-teal-900/60 text-teal-300 border border-teal-700",
     FUNCIONARIO: "bg-purple-900/60 text-purple-300 border border-purple-700",
   }
   return map[authStore.currentRole] || "bg-slate-700 text-slate-300"
 })
+
+const isInquilinoView = computed(() => authStore.currentRole === "INQUILINO")
 
 const canViewManagement = computed(() => {
   return ["SINDICO", "SUBSINDICO", "CONSELHEIRO"].includes(authStore.currentRole)
@@ -990,6 +997,10 @@ const canViewUsers = computed(() => {
 
 const handleProfileChange = (role) => {
   authStore.setActiveProfile(role)
+  if (role === "INQUILINO") {
+    window.location.href = "/meu-espaco"
+    return
+  }
   window.location.reload()
 }
 

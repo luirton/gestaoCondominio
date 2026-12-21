@@ -106,6 +106,16 @@ class RegisterCondominoView(APIView):
     permission_classes = [permissions.AllowAny]
 
     def post(self, request):
+        from django.conf import settings
+
+        if not getattr(settings, "ALLOW_FIRST_ACCESS_REGISTRATION", False):
+            return Response(
+                {
+                    "detail": "O auto-cadastro de primeiro acesso está desabilitado. Solicite suas credenciais de acesso ao Síndico ou à administração do condomínio."
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         cpf = (request.data.get("cpf") or "").strip()
         password = (request.data.get("password") or "").strip()
         email = (request.data.get("email") or "").strip()
@@ -346,7 +356,7 @@ class PasswordResetRequestView(APIView):
         if not user:
             return Response(
                 {
-                    "detail": "Este CPF ainda não realizou o Primeiro Acesso. Utilize a aba 'Primeiro Acesso (Morador)' para criar sua senha."
+                    "detail": "Este CPF ainda não possui credencial de acesso ativa. Procure o Síndico ou a administração do condomínio para cadastrar seu usuário."
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
@@ -582,15 +592,27 @@ class CurrentUserView(APIView):
                     condos_adicionados.add(cg.condominio_id)
             for vu in user.pessoa.vinculos_unidade.filter(data_fim__isnull=True).select_related("unidade__condominio"):
                 if vu.unidade.condominio_id not in condos_adicionados:
+                    is_inq = vu.tipo == VinculoPessoaUnidade.TipoVinculo.INQUILINO
                     vinculos_data.append({
                         "id": f"vinculo_{vu.id}",
                         "condominio_id": vu.unidade.condominio.id,
                         "condominio_nome": vu.unidade.condominio.nome,
-                        "perfil_codigo": "CONDOMINO",
-                        "perfil_nome": "Condômino",
+                        "perfil_codigo": "INQUILINO" if is_inq else "CONDOMINO",
+                        "perfil_nome": "Inquilino" if is_inq else "Condômino",
                         "acesso_total_sindico": False,
                     })
                     condos_adicionados.add(vu.unidade.condominio_id)
+            for fn in user.pessoa.dados_funcionario.filter(ativo=True).select_related("condominio"):
+                if fn.condominio_id not in condos_adicionados:
+                    vinculos_data.append({
+                        "id": f"func_{fn.id}",
+                        "condominio_id": fn.condominio.id,
+                        "condominio_nome": fn.condominio.nome,
+                        "perfil_codigo": "FUNCIONARIO",
+                        "perfil_nome": "Funcionário",
+                        "acesso_total_sindico": False,
+                    })
+                    condos_adicionados.add(fn.condominio_id)
 
         perfis = list(set([v["perfil_codigo"] for v in vinculos_data]))
         if user.is_superuser:
@@ -598,7 +620,7 @@ class CurrentUserView(APIView):
             if not perfis:
                 perfis = ["SINDICO"]
         else:
-            prioridade = ["SINDICO", "SUBSINDICO", "CONSELHEIRO", "CONDOMINO", "FUNCIONARIO"]
+            prioridade = ["SINDICO", "SUBSINDICO", "CONSELHEIRO", "CONDOMINO", "INQUILINO", "FUNCIONARIO"]
             perfil_principal = "CONDOMINO"
             for p in prioridade:
                 if p in perfis:
@@ -718,11 +740,13 @@ class DashboardStatsView(APIView):
         active_condo_id = active_condo.id if active_condo else None
         is_sindico = has_sindico_full_access(user, request=request, condominio_id=active_condo_id)
         active_role = request.headers.get("X-Active-Role") or request.query_params.get("active_role")
+        perfis_usuario = get_user_profiles(user, request=request, condominio_id=active_condo_id)
+        if active_role == "INQUILINO" or (not active_role and perfis_usuario == ["INQUILINO"]):
+            raise PermissionDenied("O perfil de Inquilino possui acesso exclusivo à tela 'Meu Espaço'.")
         if active_role:
             is_gestao = is_sindico or active_role in ["SINDICO", "SUBSINDICO", "CONSELHEIRO"]
         else:
-            perfis = get_user_profiles(user, request=request)
-            is_gestao = is_sindico or any(p in ["SINDICO", "SUBSINDICO", "CONSELHEIRO"] for p in perfis)
+            is_gestao = is_sindico or any(p in ["SINDICO", "SUBSINDICO", "CONSELHEIRO"] for p in perfis_usuario)
 
         # 3. Informações da Última Prestação de Contas
         ultima_prestacao = None
@@ -991,17 +1015,43 @@ class UsuarioViewSet(viewsets.ModelViewSet):
     permission_classes = [UserManagementPermission]
     filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
     filterset_fields = ["is_active", "is_staff", "is_superuser"]
-    search_fields = ["username", "email", "first_name", "last_name", "pessoa__nome"]
+    search_fields = ["username", "email", "first_name", "last_name", "pessoa__nome", "pessoa__cpf"]
     ordering_fields = ["username", "created_at"]
+    ordering = ["username"]
+
+    def get_serializer_context(self):
+        ctx = super().get_serializer_context()
+        # Só filtra a exibição dos chips de condomínio para usuários não-superuser;
+        # superusuário visualiza todos os vínculos da conta filtrada.
+        if self.request.user and self.request.user.is_superuser:
+            cond_param = self.request.headers.get("X-Condominio-Id") or self.request.query_params.get("condominio")
+            if cond_param:
+                try:
+                    ctx["allowed_condos"] = [int(cond_param)]
+                except (ValueError, TypeError):
+                    ctx["allowed_condos"] = None
+            else:
+                ctx["allowed_condos"] = None
+        else:
+            ctx["allowed_condos"] = get_request_condominios(self.request)
+        return ctx
 
     def get_queryset(self):
         condos = get_request_condominios(self.request)
         qs = Usuario.objects.select_related("pessoa").prefetch_related(
-            "condominios__condominio", "condominios__perfil"
+            "condominios__condominio",
+            "condominios__perfil",
+            "pessoa__vinculos_unidade__unidade__condominio",
+            "pessoa__cargos_gestao__condominio",
+            "pessoa__dados_funcionario__condominio",
         )
         if condos is not None:
             qs = qs.filter(
-                Q(condominios__condominio_id__in=condos) | Q(id=self.request.user.id)
+                Q(condominios__condominio_id__in=condos)
+                | Q(pessoa__vinculos_unidade__unidade__condominio_id__in=condos)
+                | Q(pessoa__cargos_gestao__condominio_id__in=condos)
+                | Q(pessoa__dados_funcionario__condominio_id__in=condos)
+                | Q(id=self.request.user.id)
             ).distinct()
         return qs
 
@@ -1032,7 +1082,7 @@ class UsuarioCondominioViewSet(viewsets.ModelViewSet):
         acesso_total_sindico = bool(request.data.get("acesso_total_sindico", False))
 
         if usuario_id and condominio_id:
-            if perfil_codigo in ["SINDICO", "SUBSINDICO", "CONSELHEIRO", "CONDOMINO", "FUNCIONARIO"]:
+            if perfil_codigo in ["SINDICO", "SUBSINDICO", "CONSELHEIRO", "CONDOMINO", "INQUILINO", "FUNCIONARIO"]:
                 get_or_create_perfil_by_codigo(perfil_codigo)
             vinculo = UsuarioCondominio.objects.filter(usuario_id=usuario_id, condominio_id=condominio_id).first()
             if vinculo:
@@ -1588,7 +1638,7 @@ class ReservaEspacoViewSet(viewsets.ModelViewSet):
     """
     Calendário compartilhado e gestão completa de reservas do Deck / Áreas Comuns:
     - Todos os perfis do condomínio visualizam o calendário de ocupação (com privacidade para vizinhos).
-    - Morador (CONDOMINO) pode reservar para sua unidade, reagendar e cancelar dentro das regras do espaço.
+    - Morador (CONDOMINO) e Inquilino (INQUILINO) podem reservar para sua unidade, reagendar e cancelar dentro das regras do espaço.
     - Síndico e Subsíndico têm controle geral: reservam para qualquer unidade, aprovam/recusam,
       reagendam ou cancelam a qualquer momento com justificativa.
     """
@@ -1770,8 +1820,8 @@ class ReservaEspacoViewSet(viewsets.ModelViewSet):
         profiles = get_user_profiles(request.user, request=request, condominio_id=espaco.condominio_id)
 
         if not is_gestor:
-            if "CONDOMINO" not in profiles:
-                raise PermissionDenied("Apenas moradores vinculados ou a administração podem realizar reservas.")
+            if not any(p in profiles for p in ["CONDOMINO", "INQUILINO"]):
+                raise PermissionDenied("Apenas moradores/inquilinos vinculados ou a administração podem realizar reservas.")
             minhas_unidades_ids = set(
                 _unidades_ativas_usuario(request.user, condominio_id=espaco.condominio_id).values_list("id", flat=True)
             )

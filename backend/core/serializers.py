@@ -39,7 +39,7 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
         token["perfis"] = perfis
         
         # Define perfil prioritário para o token
-        prioridade = ["SINDICO", "SUBSINDICO", "CONSELHEIRO", "CONDOMINO", "FUNCIONARIO"]
+        prioridade = ["SINDICO", "SUBSINDICO", "CONSELHEIRO", "CONDOMINO", "INQUILINO", "FUNCIONARIO"]
         perfil_principal = "CONDOMINO"
         for p in prioridade:
             if p in perfis:
@@ -115,9 +115,30 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
                         "acesso_total_sindico": bool(codigo_cargo == "SINDICO" or (codigo_cargo == "SUBSINDICO" and cg.acesso_total_sindico)),
                     })
                     condos_adicionados.add(cg.condominio_id)
+            for vu in user.pessoa.vinculos_unidade.filter(data_fim__isnull=True).select_related("unidade__condominio"):
+                if vu.unidade.condominio_id not in condos_adicionados:
+                    is_inq = vu.tipo == VinculoPessoaUnidade.TipoVinculo.INQUILINO
+                    vinculos_data.append({
+                        "condominio_id": vu.unidade.condominio.id,
+                        "condominio_nome": vu.unidade.condominio.nome,
+                        "perfil_codigo": "INQUILINO" if is_inq else "CONDOMINO",
+                        "perfil_nome": "Inquilino" if is_inq else "Condômino",
+                        "acesso_total_sindico": False,
+                    })
+                    condos_adicionados.add(vu.unidade.condominio_id)
+            for fn in user.pessoa.dados_funcionario.filter(ativo=True).select_related("condominio"):
+                if fn.condominio_id not in condos_adicionados:
+                    vinculos_data.append({
+                        "condominio_id": fn.condominio.id,
+                        "condominio_nome": fn.condominio.nome,
+                        "perfil_codigo": "FUNCIONARIO",
+                        "perfil_nome": "Funcionário",
+                        "acesso_total_sindico": False,
+                    })
+                    condos_adicionados.add(fn.condominio_id)
 
         perfis = list(set([v["perfil_codigo"] for v in vinculos_data]))
-        prioridade = ["SINDICO", "SUBSINDICO", "CONSELHEIRO", "CONDOMINO", "FUNCIONARIO"]
+        prioridade = ["SINDICO", "SUBSINDICO", "CONSELHEIRO", "CONDOMINO", "INQUILINO", "FUNCIONARIO"]
         perfil_principal = "CONDOMINO"
         for p in prioridade:
             if p in perfis:
@@ -161,6 +182,10 @@ DEFAULT_PERFIS = {
     Perfil.CodigoPerfil.CONDOMINO: (
         "Condômino",
         "Vê apenas seus dados, suas unidades, seus boletos e comunicados.",
+    ),
+    Perfil.CodigoPerfil.INQUILINO: (
+        "Inquilino",
+        "Acesso ao Meu Espaço e à Reserva de Deck da unidade vinculada, sem acesso à prestação de contas.",
     ),
     Perfil.CodigoPerfil.FUNCIONARIO: (
         "Funcionário",
@@ -635,8 +660,9 @@ class UsuarioCondominioSerializer(serializers.ModelSerializer):
 # ---------------------------------------------------------------------------
 class UsuarioSerializer(serializers.ModelSerializer):
     pessoa_nome = serializers.CharField(source="pessoa.nome", read_only=True)
+    pessoa_cpf = serializers.CharField(source="pessoa.cpf", read_only=True)
     password = serializers.CharField(write_only=True, required=False)
-    vinculos_condominios = UsuarioCondominioSerializer(source="condominios", many=True, read_only=True)
+    vinculos_condominios = serializers.SerializerMethodField()
     condominio_id = serializers.IntegerField(write_only=True, required=False, allow_null=True)
     perfil = serializers.CharField(write_only=True, required=False, allow_null=True)
     acesso_total_sindico = serializers.BooleanField(write_only=True, required=False, default=False)
@@ -651,6 +677,7 @@ class UsuarioSerializer(serializers.ModelSerializer):
             "last_name",
             "pessoa",
             "pessoa_nome",
+            "pessoa_cpf",
             "is_active",
             "is_staff",
             "is_superuser",
@@ -663,6 +690,94 @@ class UsuarioSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = ["created_at", "updated_at"]
+
+    def get_vinculos_condominios(self, obj):
+        allowed_condos = self.context.get("allowed_condos")
+        items = []
+        condos_explicitos = set()
+
+        for uc in obj.condominios.all():
+            if allowed_condos is not None and uc.condominio_id not in allowed_condos:
+                continue
+            condos_explicitos.add(uc.condominio_id)
+            items.append({
+                "id": uc.id,
+                "usuario": obj.id,
+                "usuario_username": obj.username,
+                "condominio": uc.condominio_id,
+                "condominio_nome": uc.condominio.nome if uc.condominio else "",
+                "perfil": uc.perfil.codigo if uc.perfil else "",
+                "perfil_nome": uc.perfil.nome if uc.perfil else "",
+                "acesso_total_sindico": uc.acesso_total_sindico,
+                "ativo": uc.ativo,
+                "inferido": False,
+            })
+
+        pessoa = getattr(obj, "pessoa", None)
+        if pessoa:
+            for cg in pessoa.cargos_gestao.all():
+                if not cg.ativo or cg.condominio_id in condos_explicitos:
+                    continue
+                if allowed_condos is not None and cg.condominio_id not in allowed_condos:
+                    continue
+                codigo_cargo = "CONSELHEIRO" if cg.cargo in ["CONSELHEIRO_FISCAL", "CONSELHEIRO_CONSULTIVO"] else cg.cargo
+                condos_explicitos.add(cg.condominio_id)
+                items.append({
+                    "id": f"cargo_{cg.id}",
+                    "usuario": obj.id,
+                    "usuario_username": obj.username,
+                    "condominio": cg.condominio_id,
+                    "condominio_nome": cg.condominio.nome if cg.condominio else "",
+                    "perfil": codigo_cargo,
+                    "perfil_nome": cg.get_cargo_display(),
+                    "acesso_total_sindico": bool(codigo_cargo == "SINDICO" or (codigo_cargo == "SUBSINDICO" and cg.acesso_total_sindico)),
+                    "ativo": True,
+                    "inferido": True,
+                })
+
+            for vu in pessoa.vinculos_unidade.all():
+                if vu.data_fim is not None:
+                    continue
+                cid = vu.unidade.condominio_id if vu.unidade else None
+                if not cid or cid in condos_explicitos:
+                    continue
+                if allowed_condos is not None and cid not in allowed_condos:
+                    continue
+                is_inq = vu.tipo == VinculoPessoaUnidade.TipoVinculo.INQUILINO
+                condos_explicitos.add(cid)
+                items.append({
+                    "id": f"unidade_{vu.id}",
+                    "usuario": obj.id,
+                    "usuario_username": obj.username,
+                    "condominio": cid,
+                    "condominio_nome": vu.unidade.condominio.nome if vu.unidade and vu.unidade.condominio else "",
+                    "perfil": "INQUILINO" if is_inq else "CONDOMINO",
+                    "perfil_nome": "Inquilino" if is_inq else "Condômino",
+                    "acesso_total_sindico": False,
+                    "ativo": True,
+                    "inferido": True,
+                })
+
+            for fn in pessoa.dados_funcionario.all():
+                if not fn.ativo or fn.condominio_id in condos_explicitos:
+                    continue
+                if allowed_condos is not None and fn.condominio_id not in allowed_condos:
+                    continue
+                condos_explicitos.add(fn.condominio_id)
+                items.append({
+                    "id": f"func_{fn.id}",
+                    "usuario": obj.id,
+                    "usuario_username": obj.username,
+                    "condominio": fn.condominio_id,
+                    "condominio_nome": fn.condominio.nome if fn.condominio else "",
+                    "perfil": "FUNCIONARIO",
+                    "perfil_nome": f"Funcionário ({fn.get_cargo_display()})",
+                    "acesso_total_sindico": False,
+                    "ativo": True,
+                    "inferido": True,
+                })
+
+        return items
 
     def _sincronizar_mandato_subsindico(self, user, condominio_id, perfil_codigo, acesso_total):
         if user.pessoa_id and condominio_id and perfil_codigo == "SUBSINDICO":

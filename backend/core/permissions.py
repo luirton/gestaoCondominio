@@ -107,7 +107,7 @@ def get_user_profiles(user, request=None, condominio_id=None):
     cid = _resolve_request_condominio_id(request, condominio_id=condominio_id)
 
     if user.is_superuser:
-        all_roles = ["SINDICO", "SUBSINDICO", "CONSELHEIRO", "CONDOMINO", "FUNCIONARIO"]
+        all_roles = ["SINDICO", "SUBSINDICO", "CONSELHEIRO", "CONDOMINO", "INQUILINO", "FUNCIONARIO"]
         if request:
             active_role = request.headers.get("X-Active-Role") or getattr(request, "query_params", {}).get("active_role")
             if active_role in all_roles:
@@ -117,7 +117,8 @@ def get_user_profiles(user, request=None, condominio_id=None):
     vinculos_qs = user.condominios.filter(ativo=True)
     if cid:
         vinculos_qs = vinculos_qs.filter(condominio_id=cid)
-    profiles = set(vinculos_qs.values_list("perfil__codigo", flat=True))
+    explicit_profiles = set(vinculos_qs.values_list("perfil__codigo", flat=True))
+    profiles = set(explicit_profiles)
 
     if hasattr(user, "pessoa") and user.pessoa:
         cargos = user.pessoa.cargos_gestao.filter(ativo=True)
@@ -131,8 +132,12 @@ def get_user_profiles(user, request=None, condominio_id=None):
         vinculos = user.pessoa.vinculos_unidade.filter(data_fim__isnull=True)
         if cid:
             vinculos = vinculos.filter(unidade__condominio_id=cid)
-        if vinculos.exists():
-            profiles.add("CONDOMINO")
+        if vinculos.exists() and "INQUILINO" not in explicit_profiles:
+            tipos_vinculo = set(vinculos.values_list("tipo", flat=True))
+            if tipos_vinculo == {"INQUILINO"} and "CONDOMINO" not in explicit_profiles:
+                profiles.add("INQUILINO")
+            else:
+                profiles.add("CONDOMINO")
         funcs = user.pessoa.dados_funcionario.filter(ativo=True)
         if cid:
             funcs = funcs.filter(condominio_id=cid)

@@ -44,6 +44,11 @@ class Command(BaseCommand):
                 "descricao": "Vê apenas seus dados, suas unidades, seus boletos e comunicados.",
             },
             {
+                "codigo": Perfil.CodigoPerfil.INQUILINO,
+                "nome": "Inquilino",
+                "descricao": "Acesso ao Meu Espaço e à Reserva de Deck da unidade vinculada, sem acesso à prestação de contas.",
+            },
+            {
                 "codigo": Perfil.CodigoPerfil.FUNCIONARIO,
                 "nome": "Funcionário",
                 "descricao": "Acesso operacional restrito, sem acesso ao módulo financeiro.",

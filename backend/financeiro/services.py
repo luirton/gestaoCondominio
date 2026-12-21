@@ -74,15 +74,9 @@ def calcular_totais_periodo(periodo: PeriodoPrestacao):
     else:
         diferenca_em_cotas = Decimal("0.00")
 
-    prox_venc = periodo.data_prox_vencimento.strftime("%d/%m/%Y") if periodo.data_prox_vencimento else ""
-    rotulo_prox = periodo.mes_prox_vencimento or "MÊS SEGUINTE"
-
-    qtd_formatada = int(diferenca_em_cotas) if diferenca_em_cotas == int(diferenca_em_cotas) else diferenca_em_cotas
-
-    observacao_diferenca = (
-        f"A diferença entre o SALDO MÊS e o TOTAL DO SALDO BANCÁRIO é de {qtd_formatada} cota(s) "
-        f"referente ao mês de {rotulo_prox} com vencimento em {prox_venc}"
-    )
+    # Observação automática da diferença entre SALDO MÊS e TOTAL DO SALDO BANCÁRIO
+    # temporariamente desabilitada até a revisão da regra de cálculo.
+    observacao_diferenca = ""
 
     return {
         "total_cotas_regulares": total_cotas_regulares.quantize(Decimal("0.01")),
@@ -299,8 +293,9 @@ def exportar_relatorio_excel(periodo: PeriodoPrestacao) -> io.BytesIO:
     data_saldo_str = periodo.data_saldo_bancario.strftime('%d/%m/%Y') if periodo.data_saldo_bancario else periodo.data_fim_prestacao.strftime('%d/%m/%Y')
     ws_prestacao.append([f"TOTAL DO SALDO BANCÁRIO (INTER CONTA CORRENTE) {data_saldo_str}", float(totais["total_saldo_bancario"])])
     ws_prestacao.append([])
-    ws_prestacao.append([f"OBS: {totais['observacao_diferenca']}"])
-    ws_prestacao.append([])
+    if totais.get("observacao_diferenca"):
+        ws_prestacao.append([f"OBS: {totais['observacao_diferenca']}"])
+        ws_prestacao.append([])
     ws_prestacao.append([f"Data: {timezone.now().strftime('%d/%m/%Y')}"])
     ws_prestacao.append(["____________________________________________________________"])
     ws_prestacao.append(["Síndico"])
@@ -744,32 +739,35 @@ def exportar_relatorio_pdf(periodo: PeriodoPrestacao) -> io.BytesIO:
     )
     elements.append(Spacer(1, 9))
 
-    # 7. Quadro de Observação Contábil e Assinatura
-    obs_style = ParagraphStyle(
-        "ObsStyle",
-        parent=styles["Normal"],
-        fontName="Helvetica",
-        fontSize=8,
-        leading=11,
-        textColor=colors.HexColor("#334155"),
-    )
-    obs_card = Table(
-        [[Paragraph(f"<b>NOTA DE CONCILIAÇÃO:</b> {totais['observacao_diferenca']}", obs_style)]],
-        colWidths=[18.4 * cm],
-    )
-    obs_card.setStyle(
-        TableStyle(
-            [
-                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F8FAFC")),
-                ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#CBD5E1")),
-                ("LINEBEFORE", (0, 0), (0, -1), 3, colors.HexColor("#0F766E")),
-                ("TOPPADDING", (0, 0), (-1, -1), 6),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
-                ("LEFTPADDING", (0, 0), (-1, -1), 9),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 9),
-            ]
+    # 7. Assinatura (e Quadro de Observação Contábil apenas se habilitado/preenchido)
+    bloco_final = []
+    if totais.get("observacao_diferenca"):
+        obs_style = ParagraphStyle(
+            "ObsStyle",
+            parent=styles["Normal"],
+            fontName="Helvetica",
+            fontSize=8,
+            leading=11,
+            textColor=colors.HexColor("#334155"),
         )
-    )
+        obs_card = Table(
+            [[Paragraph(f"<b>NOTA DE CONCILIAÇÃO:</b> {totais['observacao_diferenca']}", obs_style)]],
+            colWidths=[18.4 * cm],
+        )
+        obs_card.setStyle(
+            TableStyle(
+                [
+                    ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F8FAFC")),
+                    ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#CBD5E1")),
+                    ("LINEBEFORE", (0, 0), (0, -1), 3, colors.HexColor("#0F766E")),
+                    ("TOPPADDING", (0, 0), (-1, -1), 6),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 9),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 9),
+                ]
+            )
+        )
+        bloco_final.extend([obs_card, Spacer(1, 14)])
 
     cidade_uf = f"{condo.cidade}/{condo.uf}" if (condo.cidade and condo.uf) else (condo.cidade or "Fortaleza/CE")
     data_ass_str = (
@@ -802,7 +800,8 @@ def exportar_relatorio_pdf(periodo: PeriodoPrestacao) -> io.BytesIO:
             ]
         )
     )
-    elements.append(KeepTogether([obs_card, Spacer(1, 14), t_ass]))
+    bloco_final.append(t_ass)
+    elements.append(KeepTogether(bloco_final))
 
     doc.build(elements, onFirstPage=_desenhar_moldura_prestacao, onLaterPages=_desenhar_moldura_prestacao)
     buffer.seek(0)

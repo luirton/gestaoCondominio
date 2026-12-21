@@ -81,8 +81,14 @@ export const financeiroApi = {
   getCotas(params = {}) {
     return apiClient.get("/financeiro/cotas/", { params: { page_size: 500, ...params } })
   },
+  createCota(data) {
+    return apiClient.post("/financeiro/cotas/", data)
+  },
   updateCota(id, data) {
     return apiClient.patch(`/financeiro/cotas/${id}/`, data)
+  },
+  deleteCota(id) {
+    return apiClient.delete(`/financeiro/cotas/${id}/`)
   },
   darBaixaCota(id, data = {}) {
     return apiClient.post(`/financeiro/cotas/${id}/dar-baixa/`, data)

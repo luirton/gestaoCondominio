@@ -271,11 +271,33 @@ class ReceitaCota(TimeStampedModel):
         ACORDO = "ACORDO", "Acordo"
         ISENTO = "ISENTO", "Isento de Condomínio"
 
+    class TipoLancamento(models.TextChoices):
+        COTA = "COTA", "Cota Condominial"
+        COTA_EXTRA = "COTA_EXTRA", "Cota Extra"
+        MULTA = "MULTA", "Multa Aplicada"
+        OUTRO = "OUTRO", "Outro Débito"
+
     periodo = models.ForeignKey(
         PeriodoPrestacao,
         on_delete=models.CASCADE,
+        null=True,
+        blank=True,
         related_name="cotas",
-        verbose_name="Período de Prestação"
+        verbose_name="Período de Prestação",
+        help_text="Em branco para débitos avulsos/históricos ou multas lançadas diretamente na inadimplência."
+    )
+    tipo_lancamento = models.CharField(
+        max_length=20,
+        choices=TipoLancamento.choices,
+        default=TipoLancamento.COTA,
+        verbose_name="Tipo de Lançamento",
+        help_text="Identifica se o título é uma cota condominial, cota extra, multa aplicada ou outro débito."
+    )
+    descricao = models.CharField(
+        max_length=150,
+        blank=True,
+        verbose_name="Descrição / Referência",
+        help_text="Ex: OUTUBRO/2025, Multa por barulho, Taxa Extra Pintura."
     )
     unidade = models.ForeignKey(
         "core.Unidade",
@@ -356,12 +378,27 @@ class ReceitaCota(TimeStampedModel):
         constraints = [
             models.UniqueConstraint(
                 fields=["periodo", "unidade"],
+                condition=models.Q(periodo__isnull=False),
                 name="unique_cota_por_periodo_unidade"
             )
         ]
 
+    @property
+    def rotulo_referencia(self):
+        if self.descricao:
+            return self.descricao
+        if self.periodo_id:
+            return self.periodo.mes_referencia_rotulo
+        if self.mes_referencia:
+            meses = [
+                "JANEIRO", "FEVEREIRO", "MARÇO", "ABRIL", "MAIO", "JUNHO",
+                "JULHO", "AGOSTO", "SETEMBRO", "OUTUBRO", "NOVEMBRO", "DEZEMBRO"
+            ]
+            return f"{meses[self.mes_referencia.month - 1]}/{self.mes_referencia.year}"
+        return self.get_tipo_lancamento_display()
+
     def __str__(self):
-        return f"{self.unidade.identificador} - {self.periodo.mes_referencia_rotulo} (R$ {self.valor_pago or self.valor_titulo})"
+        return f"{self.unidade.identificador} - {self.rotulo_referencia} (R$ {self.valor_pago or self.valor_titulo})"
 
     def clean(self):
         if self.valor_titulo < Decimal("0.00"):
