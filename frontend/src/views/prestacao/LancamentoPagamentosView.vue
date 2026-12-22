@@ -540,6 +540,7 @@ const selectedPeriodoId = ref(null)
 const currentPeriodo = ref(null)
 const activeTab = ref("cotas")
 
+const totaisOficiais = ref(null)
 const cotas = ref([])
 const receitasExtras = ref([])
 const selectedCotaIds = ref([])
@@ -631,20 +632,23 @@ const totalCotasPagantesCount = computed(() => {
 
 // Exclui completamente as cotas isentas do somatório regular
 const totalCotasCalculado = computed(() => {
+  if (totaisOficiais.value) return Number(totaisOficiais.value.total_cotas_regulares ?? 0)
   return cotas.value.reduce((acc, c) => {
     if (c.data_pagamento && !c.isento) {
-      return acc + (Number(c.cota) || Number(c.valor_titulo) || 0)
+      const valor = c.cota !== null && c.cota !== undefined && c.cota !== "" ? c.cota : c.valor_titulo
+      return acc + (Number(valor) || 0)
     }
     return acc
   }, 0)
 })
 
 const totalExtrasCalculado = computed(() => {
+  if (totaisOficiais.value) return Number(totaisOficiais.value.total_receitas_extras ?? 0)
   return receitasExtras.value.reduce((acc, e) => acc + (Number(e.valor) || 0), 0)
 })
 
 const totalGeralReceitas = computed(() => {
-  return totalCotasCalculado.value + totalExtrasCalculado.value
+  return totaisOficiais.value ? Number(totaisOficiais.value.total_receitas ?? 0) : totalCotasCalculado.value + totalExtrasCalculado.value
 })
 
 async function loadPeriodos() {
@@ -664,12 +668,14 @@ async function loadData() {
   try {
     currentPeriodo.value = periodos.value.find(p => p.id === selectedPeriodoId.value)
 
-    const [cotasRes, extrasRes] = await Promise.all([
+    const [cotasRes, extrasRes, totaisRes] = await Promise.all([
       financeiroApi.getCotas({ periodo: selectedPeriodoId.value }),
       financeiroApi.getReceitasExtras({ periodo: selectedPeriodoId.value }),
+      financeiroApi.getTotais(selectedPeriodoId.value),
     ])
     cotas.value = cotasRes.data.results || cotasRes.data
     receitasExtras.value = extrasRes.data.results || extrasRes.data
+    totaisOficiais.value = totaisRes.data
   } catch (err) {
     console.error("Erro ao carregar pagamentos:", err)
   } finally {

@@ -1,16 +1,19 @@
 import logging
 
-from rest_framework import viewsets, permissions, status
+from rest_framework import serializers, viewsets, permissions, status
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, extend_schema, inline_serializer
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework.filters import SearchFilter, OrderingFilter
 from django.contrib.auth import get_user_model
-from django.db.models import Count, Q
+from django.db.models import Count, Q, Prefetch
 from django.core.mail import EmailMessage
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.http import Http404
 from django.contrib.auth.password_validation import validate_password
 from django.shortcuts import get_object_or_404
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
@@ -32,6 +35,7 @@ from .models import (
     BloqueioEspaco,
 )
 from .email_utils import obter_conexao_email_condominio, enviar_email_teste_smtp
+from .audit import registrar_auditoria
 from .permissions import can_read_financeiro_gestao
 logger = logging.getLogger(__name__)
 
@@ -58,6 +62,7 @@ from .permissions import (
     CondominioModulePermission,
     CondominioGlobalPermission,
     UserManagementPermission,
+    clear_request_perm_cache,
     get_user_profiles,
     has_sindico_full_access,
     subsindico_has_full_access,
@@ -85,6 +90,28 @@ class ThrottledTokenRefreshView(TokenRefreshView):
 class LogoutView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
+    @extend_schema(
+        summary="Encerra a sessão invalidando o refresh token",
+        request=inline_serializer(
+            name="LogoutPayload",
+            fields={
+                "refresh": serializers.CharField(
+                    help_text="Refresh token JWT a ser invalidado."
+                ),
+            },
+        ),
+        responses={
+            204: None,
+            400: inline_serializer(
+                name="LogoutBadRequestResponse",
+                fields={"detail": serializers.CharField()},
+            ),
+            403: inline_serializer(
+                name="LogoutForbiddenResponse",
+                fields={"detail": serializers.CharField()},
+            ),
+        },
+    )
     def post(self, request):
         refresh_str = request.data.get("refresh")
         if not refresh_str:
@@ -109,6 +136,56 @@ class RegisterCondominoView(APIView):
     permission_classes = [permissions.AllowAny]
     throttle_scope = "auth_register"
 
+    @extend_schema(
+        summary="Cadastro de primeiro acesso do morador via CPF",
+        request=inline_serializer(
+            name="RegisterCondominoPayload",
+            fields={
+                "cpf": serializers.CharField(
+                    help_text="CPF do morador (com ou sem pontuação)."
+                ),
+                "password": serializers.CharField(
+                    write_only=True,
+                    help_text="Senha desejada para o primeiro acesso.",
+                ),
+                "email": serializers.CharField(
+                    required=False,
+                    allow_blank=True,
+                    help_text="E-mail para confirmação de cadastro (opcional se já cadastrado na pessoa).",
+                ),
+            },
+        ),
+        responses={
+            201: inline_serializer(
+                name="RegisterCondominoResponse",
+                fields={
+                    "success": serializers.BooleanField(),
+                    "detail": serializers.CharField(),
+                    "message": serializers.CharField(),
+                    "username": serializers.CharField(),
+                    "cpf": serializers.CharField(),
+                    "email": serializers.CharField(),
+                },
+            ),
+            400: inline_serializer(
+                name="RegisterCondominoBadRequestResponse",
+                fields={
+                    "detail": serializers.CharField(),
+                    "errors": serializers.ListField(
+                        child=serializers.CharField(), required=False
+                    ),
+                },
+            ),
+            403: inline_serializer(
+                name="RegisterCondominoForbiddenResponse",
+                fields={"detail": serializers.CharField()},
+            ),
+            404: inline_serializer(
+                name="RegisterCondominoNotFoundResponse",
+                fields={"detail": serializers.CharField()},
+            ),
+        },
+    )
     def post(self, request):
         from django.conf import settings
 
@@ -316,6 +393,30 @@ class PasswordResetRequestView(APIView):
     permission_classes = [permissions.AllowAny]
     throttle_scope = "auth_password_reset"
 
+    @extend_schema(
+        summary="Solicita recuperação de senha por CPF",
+        request=inline_serializer(
+            name="PasswordResetPayload",
+            fields={
+                "cpf": serializers.CharField(
+                    help_text="CPF do morador (com ou sem pontuação)."
+                ),
+            },
+        ),
+        responses={
+            200: inline_serializer(
+                name="PasswordResetGenericResponse",
+                fields={
+                    "success": serializers.BooleanField(),
+                    "detail": serializers.CharField(),
+                },
+            ),
+            400: inline_serializer(
+                name="PasswordResetRequestBadRequestResponse",
+                fields={"detail": serializers.CharField()},
+            ),
+        },
+    )
     def post(self, request):
         import html as html_lib
         from django.conf import settings
@@ -470,6 +571,44 @@ class PasswordResetConfirmView(APIView):
             return None
         return user
 
+    @extend_schema(
+        summary="Valida se o link de recuperação ainda é válido",
+        parameters=[
+            OpenApiParameter(
+                name="uid",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=True,
+                description="UID do usuário codificado em base64.",
+            ),
+            OpenApiParameter(
+                name="token",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=True,
+                description="Token de recuperação gerado pelo Django.",
+            ),
+        ],
+        responses={
+            200: inline_serializer(
+                name="PasswordResetConfirmValidateResponse",
+                fields={
+                    "valid": serializers.BooleanField(),
+                    "nome": serializers.CharField(),
+                    "cpf": serializers.CharField(
+                        help_text="CPF mascarado (apenas os dois últimos dígitos)."
+                    ),
+                },
+            ),
+            400: inline_serializer(
+                name="PasswordResetConfirmInvalidLinkResponse",
+                fields={
+                    "valid": serializers.BooleanField(),
+                    "detail": serializers.CharField(),
+                },
+            ),
+        },
+    )
     def get(self, request):
         """Valida se o link (uid + token) ainda é válido antes do morador digitar a nova senha."""
         uidb64 = (request.query_params.get("uid") or "").strip()
@@ -492,6 +631,36 @@ class PasswordResetConfirmView(APIView):
             status=status.HTTP_200_OK,
         )
 
+    @extend_schema(
+        summary="Redefine a senha com uid, token e nova senha",
+        request=inline_serializer(
+            name="PasswordResetConfirmPayload",
+            fields={
+                "uid": serializers.CharField(),
+                "token": serializers.CharField(),
+                "password": serializers.CharField(write_only=True),
+            },
+        ),
+        responses={
+            200: inline_serializer(
+                name="PasswordResetConfirmResponse",
+                fields={
+                    "success": serializers.BooleanField(),
+                    "login": serializers.CharField(),
+                    "detail": serializers.CharField(),
+                },
+            ),
+            400: inline_serializer(
+                name="PasswordResetConfirmBadRequestResponse",
+                fields={
+                    "detail": serializers.CharField(),
+                    "errors": serializers.ListField(
+                        child=serializers.CharField(), required=False
+                    ),
+                },
+            ),
+        },
+    )
     def post(self, request):
         uidb64 = (request.data.get("uid") or "").strip()
         token = (request.data.get("token") or "").strip()
@@ -533,6 +702,33 @@ class PasswordResetConfirmView(APIView):
 class CurrentUserView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
+    @extend_schema(
+        summary="Retorna o usuário autenticado, perfis e vínculos",
+        responses={
+            200: inline_serializer(
+                name="CurrentUserResponse",
+                fields={
+                    "id": serializers.IntegerField(),
+                    "username": serializers.CharField(),
+                    "email": serializers.CharField(),
+                    "first_name": serializers.CharField(),
+                    "last_name": serializers.CharField(),
+                    "is_superuser": serializers.BooleanField(),
+                    "pessoa_id": serializers.IntegerField(allow_null=True),
+                    "pessoa_nome": serializers.CharField(allow_null=True),
+                    "perfis": serializers.ListField(child=serializers.CharField()),
+                    "perfil_principal": serializers.CharField(),
+                    "subsindico_acesso_total": serializers.BooleanField(),
+                    "vinculos_condominios": serializers.ListField(
+                        child=serializers.DictField()
+                    ),
+                    "unidades_vinculadas": serializers.ListField(
+                        child=serializers.DictField()
+                    ),
+                },
+            ),
+        },
+    )
     def get(self, request):
         user = request.user
         vinculos_qs = user.condominios.filter(ativo=True).select_related("condominio", "perfil")
@@ -650,6 +846,21 @@ class CurrentUserView(APIView):
 class DashboardStatsView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
+    @extend_schema(
+        summary="Estatísticas do dashboard e informações da última prestação",
+        responses={
+            200: inline_serializer(
+                name="DashboardStatsResponse",
+                fields={
+                    "is_sindico": serializers.BooleanField(),
+                    "is_gestao": serializers.BooleanField(),
+                    "condominio_atual": serializers.DictField(),
+                    "equipe_gestao": serializers.DictField(),
+                    "ultima_prestacao": serializers.DictField(allow_null=True),
+                },
+            ),
+        },
+    )
     def get(self, request):
         user = request.user
         condos = get_request_condominios(request)
@@ -817,8 +1028,14 @@ class CondominioViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         condos = get_request_condominios(self.request)
         if condos is None:
-            return Condominio.objects.all()
-        return Condominio.objects.filter(id__in=condos)
+            return Condominio.objects.all().annotate(
+                total_unidades_ann=Count("unidades", distinct=True),
+                total_funcionarios_ann=Count("funcionarios", filter=Q(funcionarios__ativo=True), distinct=True),
+            )
+        return Condominio.objects.filter(id__in=condos).annotate(
+            total_unidades_ann=Count("unidades", distinct=True),
+            total_funcionarios_ann=Count("funcionarios", filter=Q(funcionarios__ativo=True), distinct=True),
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -834,7 +1051,13 @@ class UnidadeViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         condos = get_request_condominios(self.request)
-        qs = Unidade.objects.select_related("condominio")
+        qs = Unidade.objects.select_related("condominio").prefetch_related(
+            Prefetch(
+                "vinculos",
+                queryset=VinculoPessoaUnidade.objects.filter(data_fim__isnull=True).select_related("pessoa"),
+                to_attr="vinculos_ativos_prefetched",
+            )
+        )
         if condos is not None:
             qs = qs.filter(condominio_id__in=condos)
         return qs
@@ -870,8 +1093,20 @@ class PessoaViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         condos = get_request_condominios(self.request)
+        base_qs = Pessoa.objects.select_related("usuario").prefetch_related(
+            Prefetch(
+                "vinculos_unidade",
+                queryset=VinculoPessoaUnidade.objects.filter(data_fim__isnull=True).select_related("unidade__condominio"),
+                to_attr="vinculos_ativos_prefetched",
+            ),
+            Prefetch(
+                "dados_funcionario",
+                queryset=Funcionario.objects.filter(ativo=True).select_related("condominio"),
+                to_attr="funcionarios_ativos_prefetched",
+            ),
+        )
         if self.request.user.is_superuser or condos is None:
-            return Pessoa.objects.all()
+            return base_qs
 
         user = self.request.user
         is_manager = any(
@@ -883,11 +1118,11 @@ class PessoaViewSet(viewsets.ModelViewSet):
             profiles.update(get_user_profiles(user, self.request, condo_id))
         if not is_manager and not profiles.intersection({"CONSELHEIRO", "FUNCIONARIO"}):
             pessoa_id = getattr(user, "pessoa_id", None)
-            return Pessoa.objects.filter(id=pessoa_id) if pessoa_id else Pessoa.objects.none()
+            return base_qs.filter(id=pessoa_id) if pessoa_id else base_qs.none()
 
         # Retorna pessoas com vínculos, cargos, funcionários ou usuários naquele condomínio
         # ou a própria pessoa do usuário
-        return Pessoa.objects.filter(
+        return base_qs.filter(
             Q(vinculos_unidade__unidade__condominio_id__in=condos)
             | Q(dados_funcionario__condominio_id__in=condos)
             | Q(cargos_gestao__condominio_id__in=condos)
@@ -984,6 +1219,58 @@ class FuncionarioViewSet(viewsets.ModelViewSet):
 
 
 # ---------------------------------------------------------------------------
+# Helpers de auditoria dos ViewSets administrativos
+# ---------------------------------------------------------------------------
+def _snapshot_usuario(usuario):
+    return {
+        "username": usuario.username,
+        "email": usuario.email,
+        "is_active": usuario.is_active,
+        "is_staff": usuario.is_staff,
+        "is_superuser": usuario.is_superuser,
+    }
+
+
+def _snapshot_usuario_condominio(vinculo):
+    return {
+        "usuario_id": vinculo.usuario_id,
+        "condominio_id": vinculo.condominio_id,
+        "perfil": vinculo.perfil_id,
+        "acesso_total_sindico": vinculo.acesso_total_sindico,
+        "ativo": vinculo.ativo,
+    }
+
+
+def _snapshot_cargo_condominial(mandato):
+    return {
+        "pessoa_id": mandato.pessoa_id,
+        "cargo": mandato.cargo,
+        "ativo": mandato.ativo,
+        "isento_condominio": mandato.isento_condominio,
+        "acesso_total_sindico": mandato.acesso_total_sindico,
+    }
+
+
+def _snapshot_configuracao_smtp(configuracao):
+    return {
+        "host": configuracao.host,
+        "porta": configuracao.porta,
+        "usuario_smtp": configuracao.usuario_smtp,
+        "usar_tls": configuracao.usar_tls,
+        "usar_ssl": configuracao.usar_ssl,
+        "ativo": configuracao.ativo,
+    }
+
+
+def _condominio_do_request_para_auditoria(request):
+    """Resolve o condomínio do request para auditoria, sem interferir na operação."""
+    try:
+        return resolve_request_condominio(request)
+    except (PermissionDenied, ValidationError, Http404):
+        return None
+
+
+# ---------------------------------------------------------------------------
 # ViewSet: Cargo Condominial (Mandato) (Scoped)
 # ---------------------------------------------------------------------------
 class CargoCondominialViewSet(viewsets.ModelViewSet):
@@ -1010,7 +1297,17 @@ class CargoCondominialViewSet(viewsets.ModelViewSet):
             self.request.user, request=self.request, condominio_id=condominio.id
         ):
             raise PermissionDenied("Apenas o Síndico pode conceder acesso total de Síndico a um Subsíndico.")
-        serializer.save()
+        mandato = serializer.save()
+        registrar_auditoria(
+            entidade="CargoCondominial",
+            registro_id=mandato.pk,
+            acao="CREATE",
+            request=self.request,
+            condominio=mandato.condominio,
+            dados_novos=_snapshot_cargo_condominial(mandato),
+            detalhes=f"Mandato {mandato.cargo} criado para a pessoa {mandato.pessoa_id}.",
+        )
+        clear_request_perm_cache(self.request)
 
     def perform_update(self, serializer):
         instance = serializer.instance
@@ -1025,7 +1322,36 @@ class CargoCondominialViewSet(viewsets.ModelViewSet):
             self.request.user, request=self.request, condominio_id=old_condominio_id
         ):
             raise PermissionDenied("Apenas o Síndico pode conceder ou revogar o acesso total de Síndico de um Subsíndico.")
-        serializer.save()
+        dados_anteriores = _snapshot_cargo_condominial(instance)
+        mandato = serializer.save()
+        registrar_auditoria(
+            entidade="CargoCondominial",
+            registro_id=mandato.pk,
+            acao="UPDATE",
+            request=self.request,
+            condominio=mandato.condominio,
+            dados_anteriores=dados_anteriores,
+            dados_novos=_snapshot_cargo_condominial(mandato),
+            detalhes=f"Mandato {mandato.cargo} atualizado.",
+        )
+        clear_request_perm_cache(self.request)
+
+    def perform_destroy(self, instance):
+        registro_id = instance.pk
+        condominio = instance.condominio
+        dados_anteriores = _snapshot_cargo_condominial(instance)
+        detalhes = f"Mandato de {instance.cargo} excluído."
+        instance.delete()
+        registrar_auditoria(
+            entidade="CargoCondominial",
+            registro_id=registro_id,
+            acao="DELETE",
+            request=self.request,
+            condominio=condominio,
+            dados_anteriores=dados_anteriores,
+            detalhes=detalhes,
+        )
+        clear_request_perm_cache(self.request)
 
 
 # ---------------------------------------------------------------------------
@@ -1053,12 +1379,37 @@ class UsuarioViewSet(viewsets.ModelViewSet):
     ordering_fields = ["username", "created_at"]
     ordering = ["username"]
 
+    def perform_create(self, serializer):
+        usuario = serializer.save()
+        registrar_auditoria(
+            entidade="Usuario",
+            registro_id=usuario.pk,
+            acao="CREATE",
+            request=self.request,
+            condominio=_condominio_do_request_para_auditoria(self.request),
+            dados_novos=_snapshot_usuario(usuario),
+            detalhes=f"Usuário {usuario.username} criado.",
+        )
+        clear_request_perm_cache(self.request)
+
     def perform_update(self, serializer):
         instance = serializer.instance
         actor = self.request.user
         if instance.is_superuser and not actor.is_superuser:
             raise PermissionDenied("Apenas Superusuários podem alterar ou excluir contas de Superusuário.")
-        serializer.save()
+        dados_anteriores = _snapshot_usuario(instance)
+        usuario = serializer.save()
+        registrar_auditoria(
+            entidade="Usuario",
+            registro_id=usuario.pk,
+            acao="UPDATE",
+            request=self.request,
+            condominio=_condominio_do_request_para_auditoria(self.request),
+            dados_anteriores=dados_anteriores,
+            dados_novos=_snapshot_usuario(usuario),
+            detalhes=f"Usuário {usuario.username} atualizado.",
+        )
+        clear_request_perm_cache(self.request)
 
     def perform_destroy(self, instance):
         actor = self.request.user
@@ -1069,7 +1420,22 @@ class UsuarioViewSet(viewsets.ModelViewSet):
         allowed = get_request_condominios(self.request)
         if not actor.is_superuser and allowed is not None and instance.condominios.filter(ativo=True).exclude(condominio_id__in=allowed).exists():
             raise PermissionDenied("Este usuário possui vínculos em outros condomínios; remova apenas o vínculo deste condomínio.")
+        registro_id = instance.pk
+        dados_anteriores = _snapshot_usuario(instance)
+        detalhes = f"Usuário {instance.username} excluído."
+        condominio = _condominio_do_request_para_auditoria(self.request)
         instance.delete()
+        registrar_auditoria(
+            entidade="Usuario",
+            registro_id=registro_id,
+            acao="DELETE",
+            request=self.request,
+            condominio=condominio,
+            dados_anteriores=dados_anteriores,
+            detalhes=detalhes,
+        )
+        clear_request_perm_cache(self.request)
+
     def get_serializer_context(self):
         ctx = super().get_serializer_context()
         # Só filtra a exibição dos chips de condomínio para usuários não-superuser;
@@ -1124,18 +1490,58 @@ class UsuarioCondominioViewSet(viewsets.ModelViewSet):
             qs = qs.filter(condominio_id__in=condos)
         return qs
 
+    def perform_create(self, serializer):
+        vinculo = serializer.save()
+        registrar_auditoria(
+            entidade="UsuarioCondominio",
+            registro_id=vinculo.pk,
+            acao="CREATE",
+            request=self.request,
+            condominio=vinculo.condominio,
+            dados_novos=_snapshot_usuario_condominio(vinculo),
+            detalhes=f"Vínculo do usuário {vinculo.usuario_id} com o condomínio {vinculo.condominio_id} criado.",
+        )
+        clear_request_perm_cache(self.request)
+
     def perform_update(self, serializer):
         instance=serializer.instance; actor=self.request.user
         if instance.usuario.is_superuser and not actor.is_superuser: raise PermissionDenied("Apenas Superusuários podem alterar vínculos de Superusuário.")
         allowed=get_request_condominios(self.request); new=serializer.validated_data.get("condominio",instance.condominio).id
         if not actor.is_superuser and (allowed is None or instance.condominio_id not in allowed or new not in allowed or not has_sindico_full_access(actor,request=self.request,condominio_id=instance.condominio_id) or not has_sindico_full_access(actor,request=self.request,condominio_id=new)): raise PermissionDenied()
-        serializer.save()
+        dados_anteriores = _snapshot_usuario_condominio(instance)
+        vinculo = serializer.save()
+        registrar_auditoria(
+            entidade="UsuarioCondominio",
+            registro_id=vinculo.pk,
+            acao="UPDATE",
+            request=self.request,
+            condominio=vinculo.condominio,
+            dados_anteriores=dados_anteriores,
+            dados_novos=_snapshot_usuario_condominio(vinculo),
+            detalhes=f"Vínculo do usuário {vinculo.usuario_id} com o condomínio {vinculo.condominio_id} atualizado.",
+        )
+        clear_request_perm_cache(self.request)
 
     def perform_destroy(self, instance):
         actor=self.request.user; allowed=get_request_condominios(self.request)
         if instance.usuario.is_superuser and not actor.is_superuser: raise PermissionDenied("Apenas Superusuários podem excluir vínculos de Superusuário.")
         if not actor.is_superuser and (allowed is None or instance.condominio_id not in allowed or not has_sindico_full_access(actor,request=self.request,condominio_id=instance.condominio_id)): raise PermissionDenied()
+        registro_id = instance.pk
+        condominio = instance.condominio
+        dados_anteriores = _snapshot_usuario_condominio(instance)
+        detalhes = f"Vínculo do usuário {instance.usuario_id} com o condomínio {instance.condominio_id} excluído."
         instance.delete()
+        registrar_auditoria(
+            entidade="UsuarioCondominio",
+            registro_id=registro_id,
+            acao="DELETE",
+            request=self.request,
+            condominio=condominio,
+            dados_anteriores=dados_anteriores,
+            detalhes=detalhes,
+        )
+        clear_request_perm_cache(self.request)
+
     def create(self, request, *args, **kwargs):
         usuario_id = request.data.get("usuario")
         condominio_id = request.data.get("condominio")
@@ -1162,6 +1568,7 @@ class UsuarioCondominioViewSet(viewsets.ModelViewSet):
                 get_or_create_perfil_by_codigo(perfil_codigo)
             vinculo = UsuarioCondominio.objects.filter(usuario_id=usuario_id, condominio_id=condominio_id).first()
             if vinculo:
+                dados_anteriores = _snapshot_usuario_condominio(vinculo)
                 if perfil_codigo:
                     try:
                         vinculo.perfil = get_or_create_perfil_by_codigo(perfil_codigo)
@@ -1173,6 +1580,16 @@ class UsuarioCondominioViewSet(viewsets.ModelViewSet):
                     vinculo.acesso_total_sindico = acesso_total_sindico
                 vinculo.ativo = ativo
                 vinculo.save()
+                registrar_auditoria(
+                    entidade="UsuarioCondominio",
+                    registro_id=vinculo.pk,
+                    acao="UPDATE",
+                    request=request,
+                    condominio=vinculo.condominio,
+                    dados_anteriores=dados_anteriores,
+                    dados_novos=_snapshot_usuario_condominio(vinculo),
+                    detalhes=f"Vínculo do usuário {vinculo.usuario_id} com o condomínio {vinculo.condominio_id} atualizado.",
+                )
                 if vinculo.usuario.pessoa_id and vinculo.perfil.codigo == "SUBSINDICO":
                     CargoCondominial.objects.filter(
                         pessoa_id=vinculo.usuario.pessoa_id,
@@ -1216,14 +1633,34 @@ class ConfiguracaoSMTPViewSet(viewsets.ModelViewSet):
         payload["condominio"] = condominio.id
 
         if existente:
+            dados_anteriores = _snapshot_configuracao_smtp(existente)
             serializer = self.get_serializer(existente, data=payload, partial=True)
             serializer.is_valid(raise_exception=True)
-            serializer.save()
+            configuracao = serializer.save()
+            registrar_auditoria(
+                entidade="ConfiguracaoSMTP",
+                registro_id=configuracao.pk,
+                acao="UPDATE",
+                request=request,
+                condominio=condominio,
+                dados_anteriores=dados_anteriores,
+                dados_novos=_snapshot_configuracao_smtp(configuracao),
+                detalhes="Configuração SMTP do condomínio atualizada.",
+            )
             return Response(serializer.data, status=status.HTTP_200_OK)
 
         serializer = self.get_serializer(data=payload)
         serializer.is_valid(raise_exception=True)
-        serializer.save()
+        configuracao = serializer.save()
+        registrar_auditoria(
+            entidade="ConfiguracaoSMTP",
+            registro_id=configuracao.pk,
+            acao="CREATE",
+            request=request,
+            condominio=condominio,
+            dados_novos=_snapshot_configuracao_smtp(configuracao),
+            detalhes="Configuração SMTP do condomínio criada.",
+        )
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
     def perform_update(self, serializer):
@@ -1233,13 +1670,36 @@ class ConfiguracaoSMTPViewSet(viewsets.ModelViewSet):
             serializer.instance.condominio_id not in condos or novo_condo.id not in condos
         ):
             raise PermissionDenied("Você não tem permissão para editar a configuração SMTP deste condomínio.")
-        serializer.save()
+        dados_anteriores = _snapshot_configuracao_smtp(serializer.instance)
+        configuracao = serializer.save()
+        registrar_auditoria(
+            entidade="ConfiguracaoSMTP",
+            registro_id=configuracao.pk,
+            acao="UPDATE",
+            request=self.request,
+            condominio=configuracao.condominio,
+            dados_anteriores=dados_anteriores,
+            dados_novos=_snapshot_configuracao_smtp(configuracao),
+            detalhes="Configuração SMTP do condomínio atualizada.",
+        )
 
     def perform_destroy(self, instance):
         condos = get_request_condominios(self.request)
         if condos is not None and instance.condominio_id not in condos:
             raise PermissionDenied("Você não tem permissão para remover a configuração SMTP deste condomínio.")
+        registro_id = instance.pk
+        condominio = instance.condominio
+        dados_anteriores = _snapshot_configuracao_smtp(instance)
         instance.delete()
+        registrar_auditoria(
+            entidade="ConfiguracaoSMTP",
+            registro_id=registro_id,
+            acao="DELETE",
+            request=self.request,
+            condominio=condominio,
+            dados_anteriores=dados_anteriores,
+            detalhes="Configuração SMTP do condomínio excluída.",
+        )
 
     @action(detail=False, methods=["get", "post", "put", "patch"], url_path="atual")
     def atual(self, request):
@@ -1283,14 +1743,34 @@ class ConfiguracaoSMTPViewSet(viewsets.ModelViewSet):
         payload["condominio"] = condominio.id
 
         if existente:
+            dados_anteriores = _snapshot_configuracao_smtp(existente)
             serializer = self.get_serializer(existente, data=payload, partial=True)
             serializer.is_valid(raise_exception=True)
-            serializer.save()
+            configuracao = serializer.save()
+            registrar_auditoria(
+                entidade="ConfiguracaoSMTP",
+                registro_id=configuracao.pk,
+                acao="UPDATE",
+                request=request,
+                condominio=condominio,
+                dados_anteriores=dados_anteriores,
+                dados_novos=_snapshot_configuracao_smtp(configuracao),
+                detalhes="Configuração SMTP do condomínio atualizada.",
+            )
             status_code = status.HTTP_200_OK
         else:
             serializer = self.get_serializer(data=payload)
             serializer.is_valid(raise_exception=True)
-            serializer.save()
+            configuracao = serializer.save()
+            registrar_auditoria(
+                entidade="ConfiguracaoSMTP",
+                registro_id=configuracao.pk,
+                acao="CREATE",
+                request=request,
+                condominio=condominio,
+                dados_novos=_snapshot_configuracao_smtp(configuracao),
+                detalhes="Configuração SMTP do condomínio criada.",
+            )
             status_code = status.HTTP_201_CREATED
 
         return Response(

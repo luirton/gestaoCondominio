@@ -1292,7 +1292,7 @@
 
 <script setup>
 import { ref, computed, onMounted } from "vue"
-import apiClient from "@/api/client"
+import unidadesApi from "@/api/unidades"
 import { financeiroApi } from "@/api/financeiro"
 import { useAuthStore } from "@/stores/auth"
 import {
@@ -1344,8 +1344,7 @@ const abrirModalNovoDebito = async () => {
   modalNovoDebitoAberto.value = true
   if (unidadesDisponiveis.value.length === 0) {
     try {
-      const { data } = await apiClient.get("/unidades/", { params: { no_page: "true" } })
-      unidadesDisponiveis.value = Array.isArray(data) ? data : (data.results || [])
+      unidadesDisponiveis.value = await unidadesApi.listAll()
     } catch (e) {
       erroNovoDebito.value = "Não foi possível carregar a lista de unidades."
     }

@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="api-base-url" content="" />
+  <script src="./config.js" onerror="void 0"></script>
   <title>CondoGestão - Super Painel Administrativo Global</title>
   <link rel="stylesheet" href="./admin.css">
   <script src="./vendor/vue.global.prod.js"></script>
@@ -1062,7 +1064,16 @@
 
     createApp({
       setup() {
-        const API_URL = "http://127.0.0.1:8000/api"
+        const resolveApiUrl = () => {
+          const configured = window.__CONDOGESTAO_ADMIN_CONFIG__?.API_URL
+          if (configured) return configured
+          const metaUrl = document.querySelector('meta[name="api-base-url"]')?.content
+          if (metaUrl) return metaUrl
+          const localDev = window.location.protocol === "file:" ||
+            ((window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1") && window.location.port !== "8000")
+          return localDev ? "http://127.0.0.1:8000/api" : "/api"
+        }
+        const API_URL = resolveApiUrl()
         const token = ref(localStorage.getItem("admin_root_token") || "")
         const user = ref(JSON.parse(localStorage.getItem("admin_root_user") || "null"))
         const loading = ref(false)
@@ -1587,20 +1598,32 @@
           loadData()
         }
 
+        const fetchAllPagesAdmin = async (url, baseCfg = {}) => {
+          const items = []
+          for (let page = 1; page <= 20; page += 1) {
+            const res = await axios.get(url, { ...baseCfg, params: { ...(baseCfg.params || {}), page, page_size: 200 } })
+            const data = res?.data
+            if (Array.isArray(data)) return data
+            items.push(...(data?.results || []))
+            if (!data?.next) break
+          }
+          return items
+        }
+
         const loadAllAux = async () => {
           if (!token.value) return
           try {
-            const auxCfg = { ...getAxiosConfig(), params: { page_size: 1000 } }
+            const auxCfg = getAxiosConfig()
             const [rc, rp, ru, rusr] = await Promise.all([
-              axios.get(`${API_URL}/condominios/`, auxCfg),
-              axios.get(`${API_URL}/pessoas/`, auxCfg),
-              axios.get(`${API_URL}/unidades/`, auxCfg),
-              axios.get(`${API_URL}/usuarios/`, auxCfg),
+              fetchAllPagesAdmin(`${API_URL}/condominios/`, auxCfg),
+              fetchAllPagesAdmin(`${API_URL}/pessoas/`, auxCfg),
+              fetchAllPagesAdmin(`${API_URL}/unidades/`, auxCfg),
+              fetchAllPagesAdmin(`${API_URL}/usuarios/`, auxCfg),
             ])
-            condominiosList.value = rc.data.results || rc.data
-            pessoasList.value = rp.data.results || rp.data
-            unidadesList.value = ru.data.results || ru.data
-            usuariosList.value = rusr.data.results || rusr.data
+            condominiosList.value = rc
+            pessoasList.value = rp
+            unidadesList.value = ru
+            usuariosList.value = rusr
           } catch (e) {
             console.error("Erro ao carregar listas auxiliares:", e)
           }
@@ -1610,13 +1633,9 @@
           if (!token.value) return
           loading.value = true
           try {
-            const params = { page_size: 1000 }
+            const params = {}
             if (searchQuery.value) params.search = searchQuery.value
-            const res = await axios.get(`${API_URL}/${activeTab.value}/`, {
-              ...getAxiosConfig(),
-              params
-            })
-            items.value = res.data.results || res.data
+            items.value = await fetchAllPagesAdmin(`${API_URL}/${activeTab.value}/`, { ...getAxiosConfig(), params })
             counts.value[activeTab.value] = items.value.length
           } catch (err) {
             const detail = err.response?.data?.detail || err.message || ""

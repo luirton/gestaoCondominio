@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <Teleport to="body">
     <div v-if="modelValue" class="fixed inset-0 z-50 flex items-center justify-center bg-shell-950/65 backdrop-blur-sm p-4 overflow-y-auto" @click.self="onOverlay">
       <section ref="panel" role="dialog" aria-modal="true" :aria-labelledby="titleId" tabindex="-1" :class="['relative my-auto w-full rounded-2xl border border-surface-border bg-white text-ink-primary shadow-2xl', sizes[size] || sizes.md, theme === 'dark' ? 'bg-shell-900 text-white border-shell-700' : '']">
@@ -8,7 +8,7 @@
           <button type="button" aria-label="Fechar janela" @click="close" class="rounded-lg p-2 text-ink-muted hover:bg-surface-subtle"><X class="h-5 w-5" aria-hidden="true" /></button>
         </header>
         <div class="p-5"><slot /></div>
-        <footer v-if="$slots.footer" class="border-t border-surface-border px-5 py-4"><slot name="footer" /></footer>
+        <footer v-if="$slots.footer" class="flex flex-wrap items-center justify-end gap-2.5 border-t border-surface-border bg-surface-subtle px-5 py-4"><slot name="footer" /></footer>
       </section>
     </div>
   </Teleport>

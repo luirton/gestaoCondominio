@@ -28,6 +28,7 @@ node_modules/
 frontend/dist/
 frontend/.env.local
 frontend/.env.*.local
+admin-painel/config.js
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*

@@ -1,3 +1,4 @@
+import io
 from decimal import Decimal
 from datetime import date
 from unittest.mock import patch
@@ -1327,8 +1328,846 @@ class P1NadaConstaAndUploadValidationTests(TestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
 
+import unittest as _unittest
+
+
+class Onda2AFinanceiroPerformanceO1Tests(TestCase):
+    """Metas de queries O(1) da Onda 2A (Seção 1.5) nos endpoints do financeiro."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.condominio = Condominio.objects.create(nome="Perf Fin", endereco="Rua Perf")
+        self.unidade = Unidade.objects.create(condominio=self.condominio, identificador="PF-1")
+        perfil, _ = Perfil.objects.get_or_create(codigo="SINDICO", defaults={"nome": "Síndico"})
+        self.sindico = Usuario.objects.create_user("perf-fin-sindico", password="pw")
+        UsuarioCondominio.objects.create(
+            usuario=self.sindico, condominio=self.condominio, perfil=perfil, ativo=True,
+        )
+        self.conta = ContaBancaria.objects.create(
+            condominio=self.condominio, banco_nome="Banco Teste",
+            tipo_conta=ContaBancaria.TipoConta.CORRENTE, descricao="Conta Corrente",
+        )
+        self.headers = {"HTTP_X_CONDOMINIO_ID": str(self.condominio.id)}
+        ParametroCobranca.objects.create(
+            condominio=self.condominio, data_inicio=date(2024, 1, 1),
+        )
+
+    def _contar_queries(self, url):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        self.client.force_authenticate(self.sindico)
+        with CaptureQueriesContext(connection) as capturadas:
+            resposta = self.client.get(url, **self.headers)
+        self.assertEqual(
+            resposta.status_code, status.HTTP_200_OK,
+            f"{url} retornou {resposta.status_code}: {getattr(resposta, 'data', None)}",
+        )
+        return len(capturadas.captured_queries), [q["sql"] for q in capturadas.captured_queries]
+
+    def _criar_periodos(self, inicio, fim):
+        from datetime import timedelta
+
+        for i in range(inicio, fim):
+            referencia = date(2025, 1, 1) + timedelta(days=30 * i)
+            periodo = PeriodoPrestacao.objects.create(
+                condominio=self.condominio,
+                mes_referencia=referencia,
+                mes_referencia_rotulo=f"PERF {i:02d}",
+                data_vencimento=referencia + timedelta(days=5),
+                data_inicio_prestacao=referencia,
+                data_fim_prestacao=referencia + timedelta(days=27),
+                valor_cota_padrao=Decimal("380.00"),
+            )
+            ReceitaCota.objects.create(
+                periodo=periodo,
+                unidade=self.unidade,
+                mes_referencia=referencia,
+                data_vencimento=referencia + timedelta(days=5),
+                valor_titulo=Decimal("380.00"),
+                cota=Decimal("380.00"),
+                data_pagamento=referencia + timedelta(days=3),
+                valor_pago=Decimal("380.00"),
+                status=ReceitaCota.StatusCota.PAGO,
+            )
+            Despesa.objects.create(
+                periodo=periodo,
+                tipo=Despesa.TipoDespesa.FIXA,
+                categoria=Despesa.CategoriaDespesa.OUTRO,
+                descricao=f"Despesa {i:02d}",
+                valor=Decimal("10.00"),
+                data_pagamento=referencia,
+            )
+            PeriodoSaldoConta.objects.create(
+                periodo=periodo,
+                conta=self.conta,
+                saldo_anterior=Decimal("100.00"),
+                saldo_final=Decimal("110.00"),
+            )
+
+    def test_periodos_listagem_mantem_queries_constantes(self):
+        self._criar_periodos(0, 3)
+        n3, sql3 = self._contar_queries("/api/financeiro/periodos/")
+        self._criar_periodos(3, 10)
+        n10, sql10 = self._contar_queries("/api/financeiro/periodos/")
+
+        self.assertLessEqual(n3, 9, f"/api/financeiro/periodos/ N=3 usou {n3} queries: {sql3}")
+        self.assertLessEqual(n10, 9, f"/api/financeiro/periodos/ N=10 usou {n10} queries: {sql10}")
+        self.assertEqual(
+            n3, n10,
+            f"/api/financeiro/periodos/ não é O(1): N=3 -> {n3}, N=10 -> {n10}\n"
+            f"N=3: {sql3}\nN=10: {sql10}",
+        )
+
+    def _criar_devedoras(self, inicio, fim):
+        perfil, _ = Perfil.objects.get_or_create(codigo="CONDOMINO", defaults={"nome": "Condômino"})
+        for i in range(inicio, fim):
+            unidade = Unidade.objects.create(condominio=self.condominio, identificador=f"DEV-{i:02d}")
+            morador = Pessoa.objects.create(nome=f"Devedor {i:02d}")
+            VinculoPessoaUnidade.objects.create(
+                pessoa=morador, unidade=unidade, data_inicio=date.today(), responsavel=True,
+            )
+            for parcela in range(3):
+                ReceitaCota.objects.create(
+                    unidade=unidade,
+                    mes_referencia=date(2025, 1, 1),
+                    data_vencimento=date(2025, 1, 5),
+                    valor_titulo=Decimal("100.00"),
+                    status=ReceitaCota.StatusCota.PENDENTE,
+                )
+
+    # Achado L10-Back-B: hoje N=5 -> 24 queries e N=25 -> 84 queries (3 por cota),
+    # porque calcular_encargos_cota resolve cota.unidade.condominio mesmo quando o
+    # parâmetro já é passado e a queryset só faz select_related("periodo", "unidade").
+    # O teto de 8 é mantido; remover este marcador depois da correção do Zeff.
+    def test_inadimplencia_relatorio_geral_mantem_queries_constantes(self):
+        self._criar_devedoras(0, 5)
+        n5, sql5 = self._contar_queries("/api/financeiro/inadimplencia/")
+        self._criar_devedoras(5, 25)
+        n25, sql25 = self._contar_queries("/api/financeiro/inadimplencia/")
+
+        self.assertLessEqual(n5, 8, f"/api/financeiro/inadimplencia/ N=5 usou {n5} queries: {sql5}")
+        self.assertLessEqual(n25, 8, f"/api/financeiro/inadimplencia/ N=25 usou {n25} queries: {sql25}")
+        self.assertEqual(
+            n5, n25,
+            f"/api/financeiro/inadimplencia/ não é O(1): N=5 -> {n5}, N=25 -> {n25}\n"
+            f"N=5: {sql5}\nN=25: {sql25}",
+        )
+
+
+class Onda2AFonteUnicaFinanceiraTests(TestCase):
+    """Fonte única Decimal, paridade lote/individual e schema consolidado (Seção 2.1/2.2)."""
+
+    def setUp(self):
+        self.condominio = Condominio.objects.create(nome="Fonte Única", endereco="Rua F")
+        self.unidade = Unidade.objects.create(condominio=self.condominio, identificador="F-1")
+        self.periodo = PeriodoPrestacao.objects.create(
+            condominio=self.condominio,
+            mes_referencia=date(2026, 9, 1),
+            mes_referencia_rotulo="SETEMBRO/2026",
+            data_vencimento=date(2026, 10, 5),
+            data_inicio_prestacao=date(2026, 10, 1),
+            data_fim_prestacao=date(2026, 10, 31),
+            valor_cota_padrao=Decimal("380.00"),
+        )
+
+    def test_paridade_totais_individual_e_em_lote_com_isento_e_cota_zero(self):
+        from financeiro.services import calcular_totais_periodos_em_lote
+
+        ReceitaCota.objects.create(
+            periodo=self.periodo, unidade=self.unidade,
+            mes_referencia=date(2026, 9, 1), data_vencimento=date(2026, 10, 5),
+            valor_titulo=Decimal("380.00"), cota=Decimal("380.00"),
+            data_pagamento=date(2026, 10, 5), valor_pago=Decimal("380.00"),
+            status=ReceitaCota.StatusCota.PAGO,
+        )
+        # Isenta com data de pagamento preenchida: deve ser excluída da soma
+        unidade_isenta = Unidade.objects.create(condominio=self.condominio, identificador="F-3")
+        ReceitaCota.objects.create(
+            periodo=self.periodo, unidade=unidade_isenta,
+            mes_referencia=date(2026, 9, 1), data_vencimento=date(2026, 10, 5),
+            valor_titulo=Decimal("380.00"), cota=Decimal("380.00"),
+            data_pagamento=date(2026, 10, 5), valor_pago=Decimal("380.00"),
+            isento=True, status=ReceitaCota.StatusCota.ISENTO,
+        )
+        # Cota zero com valor_titulo preenchido: soma 0.00, sem fallback
+        unidade2 = Unidade.objects.create(condominio=self.condominio, identificador="F-2")
+        ReceitaCota.objects.create(
+            periodo=self.periodo, unidade=unidade2,
+            mes_referencia=date(2026, 9, 1), data_vencimento=date(2026, 10, 5),
+            valor_titulo=Decimal("380.00"), cota=Decimal("0.00"),
+            data_pagamento=date(2026, 10, 5), valor_pago=Decimal("0.00"),
+            status=ReceitaCota.StatusCota.PAGO,
+        )
+        ReceitaExtra.objects.create(
+            periodo=self.periodo, tipo=ReceitaExtra.TipoReceitaExtra.ALUGUEL_VAGA,
+            descricao="Vaga", valor=Decimal("0.20"), data=date(2026, 10, 5),
+        )
+        Despesa.objects.create(
+            periodo=self.periodo, tipo=Despesa.TipoDespesa.FIXA,
+            categoria=Despesa.CategoriaDespesa.OUTRO, descricao="Fixa",
+            valor=Decimal("10.10"), data_pagamento=date(2026, 10, 5),
+        )
+        Despesa.objects.create(
+            periodo=self.periodo, tipo=Despesa.TipoDespesa.VARIAVEL,
+            categoria=Despesa.CategoriaDespesa.OUTRO, descricao="Variável",
+            valor=Decimal("5.05"), data_pagamento=date(2026, 10, 5),
+        )
+        conta = ContaBancaria.objects.create(
+            condominio=self.condominio, banco_nome="Banco F",
+            tipo_conta=ContaBancaria.TipoConta.CORRENTE, descricao="CC F",
+        )
+        PeriodoSaldoConta.objects.create(
+            periodo=self.periodo, conta=conta,
+            saldo_anterior=Decimal("100.00"), saldo_final=Decimal("200.00"),
+        )
+
+        individual = calcular_totais_periodo(self.periodo)
+        em_lote = calcular_totais_periodos_em_lote([self.periodo])[self.periodo.id]
+
+        self.assertEqual(individual, em_lote)
+        self.assertEqual(individual["total_cotas_regulares"], Decimal("380.00"))
+        self.assertEqual(individual["total_receitas_extras"], Decimal("0.20"))
+        self.assertEqual(individual["total_despesas"], Decimal("15.15"))
+        self.assertEqual(individual["saldo_anterior_total"], Decimal("100.00"))
+        self.assertEqual(individual["total_saldo_bancario"], Decimal("200.00"))
+
+    def test_api_sincroniza_saldos_contas_em_single_write(self):
+        corrente = ContaBancaria.objects.create(
+            condominio=self.condominio, banco_nome="Banco F",
+            tipo_conta=ContaBancaria.TipoConta.CORRENTE, descricao="CC",
+        )
+        aplicacao = ContaBancaria.objects.create(
+            condominio=self.condominio, banco_nome="Banco F",
+            tipo_conta=ContaBancaria.TipoConta.APLICACAO, descricao="CDB",
+        )
+        reserva = ContaBancaria.objects.create(
+            condominio=self.condominio, banco_nome="Banco F",
+            tipo_conta=ContaBancaria.TipoConta.RESERVA, descricao="Reserva",
+        )
+        admin = Usuario.objects.create_superuser("fonte-admin", "f@example.com", "pw")
+        client = APIClient()
+        client.force_authenticate(admin)
+
+        resposta = client.patch(
+            f"/api/financeiro/periodos/{self.periodo.id}/",
+            {
+                "saldos_contas": [
+                    {"conta": corrente.id, "saldo_anterior": "100.00", "saldo_final": "110.00"},
+                    {"conta": aplicacao.id, "saldo_anterior": "200.00", "saldo_final": "220.00"},
+                    {"conta": reserva.id, "saldo_anterior": "300.00", "saldo_final": "330.00"},
+                ]
+            },
+            format="json",
+            HTTP_X_CONDOMINIO_ID=str(self.condominio.id),
+        )
+        self.assertEqual(resposta.status_code, status.HTTP_200_OK, resposta.data)
+
+        self.periodo.refresh_from_db()
+        self.assertEqual(self.periodo.saldo_anterior_cc, Decimal("100.00"))
+        self.assertEqual(self.periodo.saldo_anterior_aplicacao, Decimal("200.00"))
+        self.assertEqual(self.periodo.saldo_anterior_porquinho, Decimal("300.00"))
+        self.assertEqual(self.periodo.total_saldo_bancario, Decimal("660.00"))
+        self.assertEqual(self.periodo.saldos_contas.count(), 3)
+
+        totais = calcular_totais_periodo(self.periodo)
+        self.assertEqual(totais["saldo_anterior_total"], Decimal("600.00"))
+        self.assertEqual(totais["total_saldo_bancario"], Decimal("660.00"))
+
+    def test_fechamento_popula_snapshot_de_saldos_contas(self):
+        conta = ContaBancaria.objects.create(
+            condominio=self.condominio, banco_nome="Banco F",
+            tipo_conta=ContaBancaria.TipoConta.CORRENTE, descricao="CC Fechamento",
+        )
+        PeriodoSaldoConta.objects.create(
+            periodo=self.periodo, conta=conta,
+            saldo_anterior=Decimal("100.00"), saldo_final=Decimal("150.00"),
+        )
+        usuario = Usuario.objects.create_user("fonte-fechamento", password="pw")
+
+        fechar_periodo_prestacao(self.periodo, usuario)
+
+        snapshot = SaldoPeriodo.objects.get(periodo=self.periodo)
+        self.assertEqual(
+            snapshot.saldos_contas_snapshot,
+            [{
+                "conta_id": conta.id,
+                "banco_nome": "Banco F",
+                "descricao": "CC Fechamento",
+                "tipo_conta": "CORRENTE",
+                "saldo_anterior": "100.00",
+                "saldo_final": "150.00",
+            }],
+        )
+
+
+class Onda2AFinanceiroAuditLogTests(TestCase):
+    """Mutações do financeiro geram AuditLog com condomínio e snapshots (Seção 2.3)."""
+
+    def setUp(self):
+        from financeiro.models import AuditLog
+
+        self.AuditLog = AuditLog
+        self.client = APIClient()
+        self.condominio = Condominio.objects.create(nome="Audit Fin", endereco="Rua A")
+        self.unidade = Unidade.objects.create(condominio=self.condominio, identificador="A-1")
+        self.periodo = PeriodoPrestacao.objects.create(
+            condominio=self.condominio,
+            mes_referencia=date(2026, 9, 1),
+            mes_referencia_rotulo="SETEMBRO/2026",
+            data_vencimento=date(2026, 10, 5),
+            data_inicio_prestacao=date(2026, 10, 1),
+            data_fim_prestacao=date(2026, 10, 31),
+            valor_cota_padrao=Decimal("380.00"),
+        )
+        self.admin = Usuario.objects.create_superuser("audit-fin-admin", "af@example.com", "pw")
+        self.client.force_authenticate(self.admin)
+        self.headers = {"HTTP_X_CONDOMINIO_ID": str(self.condominio.id)}
+
+    def _cota(self, **extra):
+        dados = {
+            "periodo": self.periodo,
+            "unidade": self.unidade,
+            "mes_referencia": date(2026, 9, 1),
+            "data_vencimento": date(2026, 10, 5),
+            "valor_titulo": Decimal("380.00"),
+            "status": ReceitaCota.StatusCota.PENDENTE,
+        }
+        dados.update(extra)
+        return ReceitaCota.objects.create(**dados)
+
+    def test_conta_bancaria_create_auditada(self):
+        resposta = self.client.post(
+            "/api/financeiro/contas-bancarias/",
+            {
+                "condominio": self.condominio.id,
+                "banco_nome": "Banco Audit",
+                "tipo_conta": "CORRENTE",
+                "descricao": "Conta Auditada",
+                "conta": "12345-6",
+            },
+            format="json",
+            **self.headers,
+        )
+        self.assertEqual(resposta.status_code, status.HTTP_201_CREATED, resposta.data)
+        log = self.AuditLog.objects.get(
+            entidade="ContaBancaria", acao="CREATE", registro_id=str(resposta.data["id"]),
+        )
+        self.assertEqual(log.condominio_id, self.condominio.id)
+        self.assertEqual(log.dados_novos["banco_nome"], "Banco Audit")
+
+    def test_receita_cota_dar_baixa_e_remover_baixa_auditadas(self):
+        cota = self._cota()
+        resposta = self.client.post(
+            f"/api/financeiro/cotas/{cota.id}/dar-baixa/",
+            {"data_pagamento": date.today().isoformat(), "cota": "380.00", "valor_pago": "390.00"},
+            format="json",
+            **self.headers,
+        )
+        self.assertEqual(resposta.status_code, status.HTTP_200_OK, resposta.data)
+        resposta = self.client.post(
+            f"/api/financeiro/cotas/{cota.id}/remover-baixa/", {}, format="json", **self.headers,
+        )
+        self.assertEqual(resposta.status_code, status.HTTP_200_OK, resposta.data)
+
+        logs = list(self.AuditLog.objects.filter(
+            entidade="ReceitaCota", registro_id=str(cota.id), acao="UPDATE",
+        ).order_by("id"))
+        self.assertEqual(len(logs), 2)
+        self.assertEqual(logs[0].dados_anteriores["status"], "PENDENTE")
+        self.assertEqual(logs[0].dados_novos["status"], "PAGO")
+        self.assertEqual(logs[0].dados_novos["valor_pago"], "390.00")
+        self.assertEqual(logs[1].dados_novos["status"], "PENDENTE")
+
+    def test_receita_extra_e_despesa_create_auditadas(self):
+        resposta = self.client.post(
+            "/api/financeiro/receitas-extras/",
+            {
+                "periodo": self.periodo.id,
+                "tipo": "ALUGUEL_VAGA",
+                "descricao": "Vaga auditada",
+                "valor": "50.00",
+                "data": date.today().isoformat(),
+            },
+            format="json",
+            **self.headers,
+        )
+        self.assertEqual(resposta.status_code, status.HTTP_201_CREATED, resposta.data)
+        log = self.AuditLog.objects.get(
+            entidade="ReceitaExtra", acao="CREATE", registro_id=str(resposta.data["id"]),
+        )
+        self.assertEqual(log.condominio_id, self.condominio.id)
+
+        resposta = self.client.post(
+            "/api/financeiro/despesas/",
+            {
+                "periodo": self.periodo.id,
+                "tipo": "FIXA",
+                "categoria": "OUTRO",
+                "descricao": "Despesa auditada",
+                "valor": "10.00",
+                "data_pagamento": date.today().isoformat(),
+            },
+            format="json",
+            **self.headers,
+        )
+        self.assertEqual(resposta.status_code, status.HTTP_201_CREATED, resposta.data)
+        log = self.AuditLog.objects.get(
+            entidade="Despesa", acao="CREATE", registro_id=str(resposta.data["id"]),
+        )
+        self.assertEqual(log.condominio_id, self.condominio.id)
+
+    def test_parametro_cobranca_e_acordo_create_auditados(self):
+        resposta = self.client.post(
+            "/api/financeiro/parametros-cobranca/",
+            {
+                "condominio": self.condominio.id,
+                "data_inicio": "2026-01-01",
+                "tipo_multa": "FIXO",
+                "valor_multa": "10.00",
+                "percentual_juros_dia": "0.0024",
+            },
+            format="json",
+            **self.headers,
+        )
+        self.assertEqual(resposta.status_code, status.HTTP_201_CREATED, resposta.data)
+        log = self.AuditLog.objects.get(
+            entidade="ParametroCobranca", acao="CREATE", registro_id=str(resposta.data["id"]),
+        )
+        self.assertEqual(log.condominio_id, self.condominio.id)
+
+        cota = self._cota()
+        resposta = self.client.post(
+            "/api/financeiro/acordos-cota/",
+            {"cota": cota.id, "valor_acordado": "380.00", "desconto_juros_multa": "10.00"},
+            format="json",
+            **self.headers,
+        )
+        self.assertEqual(resposta.status_code, status.HTTP_201_CREATED, resposta.data)
+        log = self.AuditLog.objects.get(
+            entidade="AcordoDescontoCota", acao="CREATE", registro_id=str(resposta.data["id"]),
+        )
+        self.assertEqual(log.condominio_id, self.condominio.id)
+
+    def test_baixa_cota_atrasada_gera_auditlog(self):
+        from datetime import timedelta
+        from financeiro.models import AuditLog
+
+        periodo_fechado = PeriodoPrestacao.objects.create(
+            condominio=self.condominio,
+            mes_referencia=date(2026, 1, 1),
+            mes_referencia_rotulo="JANEIRO/2026",
+            data_vencimento=date(2026, 1, 5),
+            data_inicio_prestacao=date(2026, 1, 1),
+            data_fim_prestacao=date(2026, 1, 31),
+            valor_cota_padrao=Decimal("380.00"),
+            status=PeriodoPrestacao.StatusPeriodo.FECHADO,
+        )
+        cota = ReceitaCota.objects.create(
+            periodo=periodo_fechado,
+            unidade=self.unidade,
+            mes_referencia=date(2026, 1, 1),
+            data_vencimento=date(2026, 1, 5),
+            valor_titulo=Decimal("380.00"),
+            status=ReceitaCota.StatusCota.PENDENTE,
+        )
+        PeriodoPrestacao.objects.create(
+            condominio=self.condominio,
+            mes_referencia=date(2026, 11, 1),
+            mes_referencia_rotulo="NOVEMBRO/2026",
+            data_vencimento=date(2026, 11, 5),
+            data_inicio_prestacao=date(2026, 11, 1),
+            data_fim_prestacao=date(2026, 11, 30),
+            valor_cota_padrao=Decimal("380.00"),
+            status=PeriodoPrestacao.StatusPeriodo.ABERTO,
+        )
+
+        resposta = self.client.post(
+            f"/api/financeiro/cotas/{cota.id}/dar-baixa-atrasada/",
+            {
+                "data_pagamento": "2026-11-14",
+                "valor_pago": "400.00",
+                "cota": "380.00",
+                "juros_multa": "20.00",
+            },
+            format="json",
+            **self.headers,
+        )
+        self.assertEqual(resposta.status_code, status.HTTP_200_OK, resposta.data)
+
+        logs = AuditLog.objects.filter(
+            entidade="ReceitaCota", registro_id=str(cota.id), acao="UPDATE",
+        )
+        self.assertTrue(
+            any((log.dados_novos or {}).get("acao") == "BAIXA_COTA_ATRASADA" for log in logs),
+            [log.dados_novos for log in logs],
+        )
 
 
 
 
 
+
+
+
+
+class Lote1PrestacaoContasTests(TestCase):
+    """Lote 1: paridade tela/PDF, totais CDB separados e regressão da área do morador."""
+
+    def setUp(self):
+        self.condominio = Condominio.objects.create(
+            nome="CONDOMÍNIO LOTE 1",
+            cnpj="11.222.333/0001-81",
+            endereco="Rua das Acácias",
+            numero="120",
+            bairro="Centro",
+            cidade="Salvador",
+            uf="BA",
+        )
+        self.unidade = Unidade.objects.create(condominio=self.condominio, identificador="A-101")
+        self.periodo = PeriodoPrestacao.objects.create(
+            condominio=self.condominio,
+            mes_referencia=date(2026, 9, 1),
+            mes_referencia_rotulo="SETEMBRO/2026",
+            data_vencimento=date(2026, 10, 5),
+            data_inicio_prestacao=date(2026, 10, 1),
+            data_fim_prestacao=date(2026, 10, 31),
+            valor_cota_padrao=Decimal("380.00"),
+            saldo_anterior_cc=Decimal("500.00"),
+            saldo_anterior_aplicacao=Decimal("1000.00"),
+            saldo_anterior_porquinho=Decimal("200.00"),
+            total_saldo_bancario=Decimal("2080.00"),
+        )
+
+    def _criar_cota_e_extras_mistas(self):
+        ReceitaCota.objects.create(
+            periodo=self.periodo,
+            unidade=self.unidade,
+            mes_referencia=date(2026, 9, 1),
+            data_vencimento=date(2026, 10, 5),
+            valor_titulo=Decimal("380.00"),
+            cota=Decimal("380.00"),
+            data_pagamento=date(2026, 10, 5),
+            valor_pago=Decimal("380.00"),
+            status=ReceitaCota.StatusCota.PAGO,
+        )
+        ReceitaExtra.objects.create(
+            periodo=self.periodo,
+            tipo=ReceitaExtra.TipoReceitaExtra.RENDIMENTO_CDB,
+            descricao="Rendimento CDB",
+            valor=Decimal("20.00"),
+            data=date(2026, 10, 5),
+        )
+        ReceitaExtra.objects.create(
+            periodo=self.periodo,
+            tipo=ReceitaExtra.TipoReceitaExtra.JUROS_MULTA,
+            descricao="Juros e multa",
+            valor=Decimal("30.00"),
+            data=date(2026, 10, 6),
+        )
+
+    def test_totais_separam_rendimento_cdb_das_demais_receitas_extras(self):
+        from financeiro.services import calcular_totais_periodos_em_lote
+
+        self._criar_cota_e_extras_mistas()
+        individual = calcular_totais_periodo(self.periodo)
+        em_lote = calcular_totais_periodos_em_lote([self.periodo])[self.periodo.id]
+
+        for totais in (individual, em_lote):
+            self.assertEqual(totais["total_receitas_extras"], Decimal("50.00"))
+            self.assertEqual(totais["total_rendimento_cdb"], Decimal("20.00"))
+            self.assertEqual(totais["total_receitas_extras_sem_cdb"], Decimal("30.00"))
+            self.assertEqual(totais["total_receitas"], Decimal("430.00"))
+            self.assertEqual(
+                totais["total_cotas_regulares"]
+                + totais["total_receitas_extras_sem_cdb"]
+                + totais["total_rendimento_cdb"],
+                totais["total_receitas"],
+            )
+
+    def test_endpoint_totais_e_serializer_expoem_cdb_e_dados_do_condominio(self):
+        from financeiro.serializers import PeriodoPrestacaoSerializer
+
+        self._criar_cota_e_extras_mistas()
+        admin = Usuario.objects.create_superuser("lote1-admin", "lote1@example.com", "pw")
+        client = APIClient()
+        client.force_authenticate(admin)
+
+        resposta = client.get(
+            f"/api/financeiro/periodos/{self.periodo.id}/totais/",
+            HTTP_X_CONDOMINIO_ID=str(self.condominio.id),
+        )
+        self.assertEqual(resposta.status_code, status.HTTP_200_OK, resposta.data)
+        self.assertEqual(resposta.data["total_rendimento_cdb"], Decimal("20.00"))
+        self.assertEqual(resposta.data["total_receitas_extras_sem_cdb"], Decimal("30.00"))
+
+        dados = PeriodoPrestacaoSerializer(self.periodo).data
+        self.assertEqual(dados["condominio_cnpj"], "11.222.333/0001-81")
+        self.assertEqual(dados["condominio_endereco"], "Rua das Acácias, nº 120 – Centro - Salvador/BA")
+        self.assertEqual(dados["condominio_cidade_uf"], "Salvador/BA")
+
+    def test_helpers_de_endereco_e_cidade_sem_fallback_hardcoded(self):
+        from financeiro.services import formatar_endereco_condominio, formatar_cidade_uf_condominio
+
+        self.assertEqual(
+            formatar_endereco_condominio(self.condominio),
+            "Rua das Acácias, nº 120 – Centro - Salvador/BA",
+        )
+        self.assertEqual(formatar_cidade_uf_condominio(self.condominio), "Salvador/BA")
+
+        self.condominio.cidade = ""
+        self.condominio.uf = ""
+        self.condominio.bairro = ""
+        self.condominio.numero = ""
+        self.condominio.endereco = ""
+        self.assertEqual(formatar_endereco_condominio(self.condominio), "")
+        self.assertEqual(formatar_cidade_uf_condominio(self.condominio), "")
+
+    def test_area_morador_retorna_200_e_apenas_periodos_publicados(self):
+        publicado = PeriodoPrestacao.objects.create(
+            condominio=self.condominio,
+            mes_referencia=date(2026, 8, 1),
+            mes_referencia_rotulo="AGOSTO/2026",
+            data_vencimento=date(2026, 9, 5),
+            data_inicio_prestacao=date(2026, 9, 1),
+            data_fim_prestacao=date(2026, 9, 30),
+            valor_cota_padrao=Decimal("380.00"),
+            status=PeriodoPrestacao.StatusPeriodo.PUBLICADO,
+        )
+        aberto = PeriodoPrestacao.objects.create(
+            condominio=self.condominio,
+            mes_referencia=date(2026, 10, 1),
+            mes_referencia_rotulo="OUTUBRO/2026",
+            data_vencimento=date(2026, 11, 5),
+            data_inicio_prestacao=date(2026, 11, 1),
+            data_fim_prestacao=date(2026, 11, 30),
+            valor_cota_padrao=Decimal("380.00"),
+            status=PeriodoPrestacao.StatusPeriodo.ABERTO,
+        )
+        fechado = PeriodoPrestacao.objects.create(
+            condominio=self.condominio,
+            mes_referencia=date(2026, 7, 1),
+            mes_referencia_rotulo="JULHO/2026",
+            data_vencimento=date(2026, 8, 5),
+            data_inicio_prestacao=date(2026, 8, 1),
+            data_fim_prestacao=date(2026, 8, 31),
+            valor_cota_padrao=Decimal("380.00"),
+            status=PeriodoPrestacao.StatusPeriodo.FECHADO,
+        )
+        ReceitaCota.objects.create(
+            periodo=publicado, unidade=self.unidade,
+            mes_referencia=date(2026, 8, 1), data_vencimento=date(2026, 9, 5),
+            valor_titulo=Decimal("380.00"), cota=Decimal("380.00"),
+            data_pagamento=date(2026, 9, 5), valor_pago=Decimal("380.00"),
+            status=ReceitaCota.StatusCota.PAGO,
+        )
+        ReceitaExtra.objects.create(
+            periodo=publicado, tipo=ReceitaExtra.TipoReceitaExtra.JUROS_MULTA,
+            descricao="Multa", valor=Decimal("10.00"), data=date(2026, 9, 5),
+        )
+
+        pessoa = Pessoa.objects.create(nome="Morador Lote 1", cpf="12312312300")
+        morador = Usuario.objects.create_user("lote1-morador", password="pw")
+        morador.pessoa = pessoa
+        morador.save(update_fields=["pessoa"])
+        perfil, _ = Perfil.objects.get_or_create(codigo="CONDOMINO", defaults={"nome": "Condômino"})
+        UsuarioCondominio.objects.create(usuario=morador, condominio=self.condominio, perfil=perfil)
+        VinculoPessoaUnidade.objects.create(
+            pessoa=pessoa, unidade=self.unidade, tipo="MORADOR",
+            data_inicio=date(2026, 1, 1), responsavel=True,
+        )
+
+        admin = Usuario.objects.create_superuser("lote1-morador-admin", "lote1m@example.com", "pw")
+        for usuario in (admin, morador):
+            client = APIClient()
+            client.force_authenticate(usuario)
+            resposta = client.get(
+                "/api/financeiro/morador/",
+                HTTP_X_CONDOMINIO_ID=str(self.condominio.id),
+            )
+            self.assertEqual(resposta.status_code, status.HTTP_200_OK, resposta.data)
+            ids = [p["id"] for p in resposta.data["prestacoes_publicadas"]]
+            self.assertIn(publicado.id, ids)
+            self.assertNotIn(aberto.id, ids)
+            self.assertNotIn(fechado.id, ids)
+            item = next(p for p in resposta.data["prestacoes_publicadas"] if p["id"] == publicado.id)
+            for chave in ("total_receitas", "total_cotas_regulares", "total_receitas_extras", "saldo_mes",
+                          "cotas_pagas", "cotas_pendentes", "cotas_isentas", "cotas_total", "unidades_total"):
+                self.assertIn(chave, item)
+
+    def test_exportar_pdf_com_e_sem_saldos_contas_saldo_negativo_e_cidade_vazia(self):
+        # Sem saldos_contas: usa o fallback dos campos legados
+        self.assertTrue(exportar_relatorio_pdf(self.periodo).getvalue().startswith(b"%PDF-"))
+
+        # Com saldos_contas
+        conta = ContaBancaria.objects.create(
+            condominio=self.condominio,
+            banco_nome="Banco Teste",
+            tipo_conta=ContaBancaria.TipoConta.CORRENTE,
+            descricao="Conta Corrente",
+        )
+        PeriodoSaldoConta.objects.create(
+            periodo=self.periodo, conta=conta,
+            saldo_anterior=Decimal("300.00"), saldo_final=Decimal("450.00"),
+        )
+        self.assertTrue(exportar_relatorio_pdf(self.periodo).getvalue().startswith(b"%PDF-"))
+
+        # Saldo do mês negativo
+        Despesa.objects.create(
+            periodo=self.periodo, tipo=Despesa.TipoDespesa.FIXA,
+            categoria=Despesa.CategoriaDespesa.OUTRO, descricao="Despesa alta",
+            valor=Decimal("99999.00"), data_pagamento=date(2026, 10, 10),
+        )
+        self.assertLess(calcular_totais_periodo(self.periodo)["saldo_mes"], 0)
+        self.assertTrue(exportar_relatorio_pdf(self.periodo).getvalue().startswith(b"%PDF-"))
+
+        # Cidade vazia: sem fallback "Fortaleza/CE"
+        self.condominio.cidade = ""
+        self.condominio.save(update_fields=["cidade"])
+        self.assertTrue(exportar_relatorio_pdf(self.periodo).getvalue().startswith(b"%PDF-"))
+
+    def test_observacao_diferenca_manual_aparece_nos_totais_preserva_ao_fechar_e_no_pdf(self):
+        obs = "Divergência conciliada com o extrato do banco."
+        self.periodo.observacao_diferenca = obs
+        self.periodo.save(update_fields=["observacao_diferenca"])
+
+        self.assertEqual(calcular_totais_periodo(self.periodo)["observacao_diferenca"], obs)
+
+        fechar_periodo_prestacao(self.periodo)
+        self.periodo.refresh_from_db()
+        self.assertEqual(self.periodo.status, PeriodoPrestacao.StatusPeriodo.FECHADO)
+        self.assertEqual(self.periodo.observacao_diferenca, obs)
+        self.assertEqual(calcular_totais_periodo(self.periodo)["observacao_diferenca"], obs)
+
+        self.assertTrue(exportar_relatorio_pdf(self.periodo).getvalue().startswith(b"%PDF-"))
+
+    def test_exportar_pdf_escapa_marcacao_html_de_texto_do_banco(self):
+        Despesa.objects.create(
+            periodo=self.periodo,
+            tipo=Despesa.TipoDespesa.VARIAVEL,
+            categoria=Despesa.CategoriaDespesa.OUTRO,
+            descricao='<img src="C:/Windows/win.ini"/> & <b>teste</b>',
+            valor=Decimal("150.00"),
+            data_pagamento=date(2026, 10, 10),
+        )
+        pdf = exportar_relatorio_pdf(self.periodo).getvalue()
+        self.assertTrue(pdf.startswith(b"%PDF-"))
+
+    def test_exportar_excel_sem_cnpj_nao_usa_cnpj_hardcoded(self):
+        from openpyxl import load_workbook
+
+        self.condominio.cnpj = ""
+        self.condominio.save(update_fields=["cnpj"])
+        self.periodo.data_prox_vencimento = date(2026, 11, 5)
+        self.periodo.save(update_fields=["data_prox_vencimento"])
+
+        conteudo = exportar_relatorio_excel(self.periodo).getvalue()
+        wb = load_workbook(io.BytesIO(conteudo))
+        valores = [
+            str(celula.value)
+            for linha in wb.active.iter_rows()
+            for celula in linha
+            if celula.value is not None
+        ]
+        self.assertFalse(any("06.275.266/0001-23" in valor for valor in valores))
+        self.assertFalse(any(valor.startswith("CNPJ:") for valor in valores))
+
+    def test_periodo_sem_sindico_grava_campos_vazios(self):
+        periodo = PeriodoPrestacao.objects.create(
+            condominio=self.condominio,
+            mes_referencia=date(2026, 6, 1),
+            mes_referencia_rotulo="JUNHO/2026",
+            data_vencimento=date(2026, 7, 5),
+            data_inicio_prestacao=date(2026, 7, 1),
+            data_fim_prestacao=date(2026, 7, 31),
+            valor_cota_padrao=Decimal("380.00"),
+        )
+        periodo.refresh_from_db()
+        self.assertEqual(periodo.sindico_nome, "")
+        self.assertEqual(periodo.sindico_cpf, "")
+
+    def test_saldos_contas_rejeita_conta_de_outro_condominio(self):
+        outro = Condominio.objects.create(nome="OUTRO CONDOMÍNIO")
+        conta_outro = ContaBancaria.objects.create(
+            condominio=outro, banco_nome="Banco X",
+            tipo_conta=ContaBancaria.TipoConta.CORRENTE, descricao="CC outro",
+        )
+        admin = Usuario.objects.create_superuser("lote1-cross", "cross@example.com", "pw")
+        client = APIClient()
+        client.force_authenticate(admin)
+
+        resposta = client.patch(
+            f"/api/financeiro/periodos/{self.periodo.id}/",
+            {"saldos_contas": [
+                {"conta": conta_outro.id, "saldo_anterior": "10.00", "saldo_final": "10.00"}
+            ]},
+            format="json",
+            HTTP_X_CONDOMINIO_ID=str(self.condominio.id),
+        )
+        self.assertEqual(resposta.status_code, status.HTTP_400_BAD_REQUEST, resposta.data)
+        self.assertIn("saldos_contas", resposta.data)
+        self.assertEqual(PeriodoSaldoConta.objects.filter(periodo=self.periodo).count(), 0)
+
+    def test_saldos_contas_sincroniza_remocoes_zeragem_e_patch_parcial(self):
+        conta_a = ContaBancaria.objects.create(
+            condominio=self.condominio, banco_nome="Banco A",
+            tipo_conta=ContaBancaria.TipoConta.CORRENTE, descricao="CC A",
+        )
+        conta_b = ContaBancaria.objects.create(
+            condominio=self.condominio, banco_nome="Banco B",
+            tipo_conta=ContaBancaria.TipoConta.APLICACAO, descricao="CDB B",
+        )
+        admin = Usuario.objects.create_superuser("lote1-sync", "sync@example.com", "pw")
+        client = APIClient()
+        client.force_authenticate(admin)
+        url = f"/api/financeiro/periodos/{self.periodo.id}/"
+        headers = {"HTTP_X_CONDOMINIO_ID": str(self.condominio.id)}
+
+        # Cria as duas contas
+        resposta = client.patch(
+            url,
+            {"saldos_contas": [
+                {"conta": conta_a.id, "saldo_anterior": "100.00", "saldo_final": "110.00"},
+                {"conta": conta_b.id, "saldo_anterior": "200.00", "saldo_final": "220.00"},
+            ]},
+            format="json", **headers,
+        )
+        self.assertEqual(resposta.status_code, status.HTTP_200_OK, resposta.data)
+        self.periodo.refresh_from_db()
+        self.assertEqual(self.periodo.saldo_anterior_cc, Decimal("100.00"))
+        self.assertEqual(self.periodo.saldo_anterior_aplicacao, Decimal("200.00"))
+        self.assertEqual(self.periodo.total_saldo_bancario, Decimal("330.00"))
+
+        # Remove conta_B
+        resposta = client.patch(
+            url,
+            {"saldos_contas": [
+                {"conta": conta_a.id, "saldo_anterior": "100.00", "saldo_final": "110.00"},
+            ]},
+            format="json", **headers,
+        )
+        self.assertEqual(resposta.status_code, status.HTTP_200_OK, resposta.data)
+        self.assertEqual(
+            set(PeriodoSaldoConta.objects.filter(periodo=self.periodo).values_list("conta_id", flat=True)),
+            {conta_a.id},
+        )
+        self.periodo.refresh_from_db()
+        self.assertEqual(self.periodo.saldo_anterior_aplicacao, Decimal("0.00"))
+        self.assertEqual(self.periodo.total_saldo_bancario, Decimal("110.00"))
+
+        # PATCH parcial sem saldos_contas preserva os vínculos existentes
+        resposta = client.patch(
+            url, {"mes_referencia_rotulo": "SETEMBRO/2026-B"}, format="json", **headers,
+        )
+        self.assertEqual(resposta.status_code, status.HTTP_200_OK, resposta.data)
+        self.assertEqual(PeriodoSaldoConta.objects.filter(periodo=self.periodo).count(), 1)
+
+        # Lista vazia remove todas e zera os agregados
+        resposta = client.patch(url, {"saldos_contas": []}, format="json", **headers)
+        self.assertEqual(resposta.status_code, status.HTTP_200_OK, resposta.data)
+        self.assertEqual(PeriodoSaldoConta.objects.filter(periodo=self.periodo).count(), 0)
+        self.periodo.refresh_from_db()
+        self.assertEqual(self.periodo.saldo_anterior_cc, Decimal("0.00"))
+        self.assertEqual(self.periodo.saldo_anterior_aplicacao, Decimal("0.00"))
+        self.assertEqual(self.periodo.saldo_anterior_porquinho, Decimal("0.00"))
+        self.assertEqual(self.periodo.total_saldo_bancario, Decimal("0.00"))

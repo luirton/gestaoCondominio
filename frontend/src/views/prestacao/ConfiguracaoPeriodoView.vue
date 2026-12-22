@@ -625,7 +625,7 @@
 <script setup>
 import { ref, computed, onMounted } from "vue"
 import financeiroApi from "@/api/financeiro"
-import apiClient from "@/api/client"
+import condominiosApi from "@/api/condominios"
 import { useAuthStore } from "@/stores/auth"
 
 const authStore = useAuthStore()
@@ -675,7 +675,7 @@ const form = ref({
   data_prox_vencimento: "",
   data_inicio_prestacao: "",
   data_fim_prestacao: "",
-  valor_cota_padrao: 380.00,
+  valor_cota_padrao: 0,
   cota_extra: null,
   saldo_anterior_cc: 0,
   saldo_anterior_aplicacao: 0,
@@ -960,7 +960,7 @@ async function openModal(periodo = null) {
       data_prox_vencimento: "",
       data_inicio_prestacao: "",
       data_fim_prestacao: "",
-      valor_cota_padrao: 380.00,
+      valor_cota_padrao: 0,
       cota_extra: null,
       saldo_anterior_cc: 0,
       saldo_anterior_aplicacao: 0,
@@ -1025,12 +1025,15 @@ async function savePeriodo() {
   errorMessage.value = ""
 
   // Prepara payload com master-detail saldos_contas arredondando para 2 casas decimais
+  const temSaldosContas = saldosContasForm.value.length > 0
   const payload = {
     ...form.value,
     total_saldo_bancario: Number(Number(totalSaldoFinalCalculado.value || 0).toFixed(2)),
-    saldo_anterior_cc: Number(Number(form.value.saldo_anterior_cc || 0).toFixed(2)),
-    saldo_anterior_aplicacao: Number(Number(form.value.saldo_anterior_aplicacao || 0).toFixed(2)),
-    saldo_anterior_porquinho: Number(Number(form.value.saldo_anterior_porquinho || 0).toFixed(2)),
+    ...(temSaldosContas ? {} : {
+      saldo_anterior_cc: Number(Number(form.value.saldo_anterior_cc || 0).toFixed(2)),
+      saldo_anterior_aplicacao: Number(Number(form.value.saldo_anterior_aplicacao || 0).toFixed(2)),
+      saldo_anterior_porquinho: Number(Number(form.value.saldo_anterior_porquinho || 0).toFixed(2)),
+    }),
     valor_cota_padrao: Number(Number(form.value.valor_cota_padrao || 0).toFixed(2)),
     cota_extra: form.value.cota_extra != null && form.value.cota_extra > 0 ? Number(Number(form.value.cota_extra).toFixed(2)) : null,
     saldos_contas: saldosContasForm.value.map(s => ({
@@ -1104,8 +1107,7 @@ async function gerarCotas(periodo) {
 
 onMounted(async () => {
   try {
-    const res = await apiClient.get("/condominios/")
-    condominiosList.value = res.data.results || res.data
+    condominiosList.value = await condominiosApi.listAll()
   } catch (e) {
     console.error("Erro ao buscar condominios:", e)
   }

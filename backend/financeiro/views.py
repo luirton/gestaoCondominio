@@ -1,15 +1,17 @@
 import logging
 
-from rest_framework import viewsets, permissions, status
+from rest_framework import serializers, viewsets, permissions, status
 from rest_framework.views import APIView
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.exceptions import PermissionDenied, ValidationError
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, extend_schema, inline_serializer
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework.filters import SearchFilter, OrderingFilter
 from django.http import HttpResponse
 from django.db import transaction
-from django.db.models import F, Q
+from django.db.models import F, Q, Count, Prefetch
 from django.utils import timezone
 import datetime
 from decimal import Decimal
@@ -17,6 +19,7 @@ from decimal import Decimal
 from financeiro.exceptions import ConflitoEstadoFinanceiroError
 
 from core.models import CargoCondominial
+from core.audit import registrar_auditoria
 logger = logging.getLogger(__name__)
 from core.permissions import (
     IsSindico,
@@ -50,8 +53,55 @@ from .serializers import (
     SaldoPeriodoSerializer,
     AuditLogSerializer,
 )
+def _snapshot_conta(conta):
+    return {
+        "banco_nome": conta.banco_nome,
+        "tipo_conta": conta.tipo_conta,
+        "descricao": conta.descricao,
+        "ativo": conta.ativo,
+    }
+
+
+def _condominio_da_cota(cota):
+    if cota.periodo_id:
+        return cota.periodo.condominio
+    return cota.unidade.condominio
+
+
+def _snapshot_cota(cota):
+    return {
+        "status": cota.status,
+        "valor_titulo": cota.valor_titulo,
+        "valor_pago": cota.valor_pago,
+        "data_pagamento": cota.data_pagamento,
+        "isento": cota.isento,
+    }
+
+
+def _snapshot_receita_extra(receita):
+    return {
+        "periodo_id": receita.periodo_id,
+        "tipo": receita.tipo,
+        "descricao": receita.descricao,
+        "valor": receita.valor,
+        "data": receita.data,
+    }
+
+
+def _snapshot_despesa(despesa):
+    return {
+        "periodo_id": despesa.periodo_id,
+        "tipo": despesa.tipo,
+        "categoria": despesa.categoria,
+        "descricao": despesa.descricao,
+        "valor": despesa.valor,
+        "data_pagamento": despesa.data_pagamento,
+    }
+
+
 from .services import (
     calcular_totais_periodo,
+    calcular_totais_periodos_em_lote,
     fechar_periodo_prestacao,
     gerar_cotas_iniciais,
     exportar_relatorio_pdf,
@@ -92,12 +142,48 @@ class ContaBancariaViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         condominio = serializer.validated_data.get("condominio")
         self._validar_escrita_condominio(condominio)
-        serializer.save()
+        conta = serializer.save()
+        registrar_auditoria(
+            entidade="ContaBancaria",
+            registro_id=conta.pk,
+            acao=AuditLog.AcaoAudit.CREATE,
+            request=self.request,
+            condominio=conta.condominio,
+            dados_novos=_snapshot_conta(conta),
+            detalhes=f"Conta bancária {conta.descricao} criada.",
+        )
 
     def perform_update(self, serializer):
         condominio = serializer.validated_data.get("condominio", serializer.instance.condominio)
         self._validar_escrita_condominio(condominio)
-        serializer.save()
+        dados_anteriores = _snapshot_conta(serializer.instance)
+        conta = serializer.save()
+        registrar_auditoria(
+            entidade="ContaBancaria",
+            registro_id=conta.pk,
+            acao=AuditLog.AcaoAudit.UPDATE,
+            request=self.request,
+            condominio=conta.condominio,
+            dados_anteriores=dados_anteriores,
+            dados_novos=_snapshot_conta(conta),
+            detalhes=f"Conta bancária {conta.descricao} atualizada.",
+        )
+
+    def perform_destroy(self, instance):
+        condominio = instance.condominio
+        registro_id = instance.pk
+        dados_anteriores = _snapshot_conta(instance)
+        descricao = instance.descricao
+        instance.delete()
+        registrar_auditoria(
+            entidade="ContaBancaria",
+            registro_id=registro_id,
+            acao=AuditLog.AcaoAudit.DELETE,
+            request=self.request,
+            condominio=condominio,
+            dados_anteriores=dados_anteriores,
+            detalhes=f"Conta bancária {descricao} excluída.",
+        )
 
 
 def _bloqueia_inquilino_prestacao(request):
@@ -129,7 +215,15 @@ class PeriodoPrestacaoViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         conds = get_request_condominios(self.request)
-        qs = PeriodoPrestacao.objects.select_related("condominio", "snapshot_saldo").all()
+        qs = PeriodoPrestacao.objects.select_related("condominio", "snapshot_saldo", "snapshot_saldo__fechado_por").prefetch_related(
+            Prefetch("saldos_contas", queryset=PeriodoSaldoConta.objects.select_related("conta"))
+        ).annotate(
+            qtd_cotas_unidades_ann=Count("cotas"),
+            qtd_cotas_total_ann=Count("cotas", filter=Q(cotas__isento=False)),
+            qtd_cotas_pagas_ann=Count("cotas", filter=Q(cotas__data_pagamento__isnull=False, cotas__isento=False)),
+            qtd_cotas_pendentes_ann=Count("cotas", filter=Q(cotas__data_pagamento__isnull=True, cotas__isento=False)),
+            qtd_cotas_isentas_ann=Count("cotas", filter=Q(cotas__isento=True)),
+        )
         if conds is not None:
             qs = qs.filter(condominio_id__in=conds)
 
@@ -137,6 +231,15 @@ class PeriodoPrestacaoViewSet(viewsets.ModelViewSet):
             qs = qs.filter(status=PeriodoPrestacao.StatusPeriodo.PUBLICADO)
 
         return qs
+
+    def list(self, request, *args, **kwargs):
+        queryset = self.filter_queryset(self.get_queryset())
+        page = self.paginate_queryset(queryset)
+        objs = list(page) if page is not None else list(queryset)
+        totais_map = calcular_totais_periodos_em_lote(objs)
+        context = {**self.get_serializer_context(), "totais_por_periodo": totais_map}
+        serializer = self.get_serializer(objs, many=True, context=context)
+        return self.get_paginated_response(serializer.data) if page is not None else Response(serializer.data)
 
     def perform_create(self, serializer):
         periodo_condominio = serializer.validated_data.get("condominio")
@@ -146,14 +249,15 @@ class PeriodoPrestacaoViewSet(viewsets.ModelViewSet):
         ):
             raise PermissionDenied("Apenas síndicos ou subsíndicos podem criar novos períodos de prestação.")
         periodo = serializer.save()
-        AuditLog.objects.create(
-            usuario=self.request.user,
-            condominio=periodo.condominio,
+        registrar_auditoria(
             entidade="PeriodoPrestacao",
-            registro_id=str(periodo.id),
+            registro_id=periodo.id,
             acao=AuditLog.AcaoAudit.CREATE,
+            request=self.request,
+            condominio=periodo.condominio,
             dados_novos=serializer.data,
-            detalhes=f"Período {periodo.mes_referencia_rotulo} criado."
+            dados_anteriores=None,
+            detalhes=f"Período {periodo.mes_referencia_rotulo} criado.",
         )
 
     def perform_update(self, serializer):
@@ -167,14 +271,15 @@ class PeriodoPrestacaoViewSet(viewsets.ModelViewSet):
             if not self.request.user.is_superuser:
                 raise ValidationError("Período fechado ou publicado não pode ser editado. Reabra-o primeiro.")
         periodo = serializer.save()
-        AuditLog.objects.create(
-            usuario=self.request.user,
-            condominio=periodo.condominio,
+        registrar_auditoria(
             entidade="PeriodoPrestacao",
-            registro_id=str(periodo.id),
+            registro_id=periodo.id,
             acao=AuditLog.AcaoAudit.UPDATE,
+            request=self.request,
+            condominio=periodo.condominio,
             dados_novos=serializer.data,
-            detalhes=f"Período {periodo.mes_referencia_rotulo} atualizado."
+            dados_anteriores=None,
+            detalhes=f"Período {periodo.mes_referencia_rotulo} atualizado.",
         )
 
     def perform_destroy(self, instance):
@@ -187,13 +292,13 @@ class PeriodoPrestacaoViewSet(viewsets.ModelViewSet):
         condominio = instance.condominio
         periodo_id = str(instance.id)
         instance.delete()
-        AuditLog.objects.create(
-            usuario=self.request.user,
-            condominio=condominio,
+        registrar_auditoria(
             entidade="PeriodoPrestacao",
             registro_id=periodo_id,
             acao=AuditLog.AcaoAudit.DELETE,
-            detalhes=f"Período {rotulo} excluído com sucesso."
+            request=self.request,
+            condominio=condominio,
+            detalhes=f"Período {rotulo} excluído com sucesso.",
         )
 
     @action(detail=True, methods=["post"], url_path="gerar-cotas")
@@ -204,6 +309,15 @@ class PeriodoPrestacaoViewSet(viewsets.ModelViewSet):
         if periodo.status != PeriodoPrestacao.StatusPeriodo.ABERTO:
             return Response({"error": "Só é possível gerar cotas para períodos com status ABERTO."}, status=status.HTTP_400_BAD_REQUEST)
         criadas = gerar_cotas_iniciais(periodo)
+        registrar_auditoria(
+            entidade="PeriodoPrestacao",
+            registro_id=periodo.id,
+            acao=AuditLog.AcaoAudit.UPDATE,
+            request=request,
+            condominio=periodo.condominio,
+            dados_novos={"periodo_id": periodo.id, "criadas": criadas, "status": periodo.status},
+            detalhes=f"{criadas} cotas geradas para o período {periodo.mes_referencia_rotulo}.",
+        )
         return Response({"message": f"{criadas} cotas geradas com sucesso para as unidades do condomínio.", "total_cotas": periodo.cotas.count()})
 
     @action(detail=True, methods=["post"], url_path="fechar")
@@ -232,13 +346,13 @@ class PeriodoPrestacaoViewSet(viewsets.ModelViewSet):
         periodo.publicado_em = timezone.now()
         periodo.save()
 
-        AuditLog.objects.create(
-            usuario=request.user,
-            condominio=periodo.condominio,
+        registrar_auditoria(
             entidade="PeriodoPrestacao",
-            registro_id=str(periodo.id),
+            registro_id=periodo.id,
             acao=AuditLog.AcaoAudit.PUBLICAR,
-            detalhes=f"Período {periodo.mes_referencia_rotulo} publicado para os moradores."
+            request=request,
+            condominio=periodo.condominio,
+            detalhes=f"Período {periodo.mes_referencia_rotulo} publicado para os moradores.",
         )
         return Response({"message": "Período publicado com sucesso. Disponível para todos os moradores."})
 
@@ -251,13 +365,13 @@ class PeriodoPrestacaoViewSet(viewsets.ModelViewSet):
         periodo.status = PeriodoPrestacao.StatusPeriodo.ABERTO
         periodo.save()
 
-        AuditLog.objects.create(
-            usuario=request.user,
-            condominio=periodo.condominio,
+        registrar_auditoria(
             entidade="PeriodoPrestacao",
-            registro_id=str(periodo.id),
+            registro_id=periodo.id,
             acao=AuditLog.AcaoAudit.REABRIR,
-            detalhes=f"Período {periodo.mes_referencia_rotulo} foi reaberto para edição."
+            request=request,
+            condominio=periodo.condominio,
+            detalhes=f"Período {periodo.mes_referencia_rotulo} foi reaberto para edição.",
         )
         return Response({"message": "Período reaberto com sucesso."})
 
@@ -463,6 +577,15 @@ class PeriodoPrestacaoViewSet(viewsets.ModelViewSet):
             if created:
                 criadas += 1
 
+        registrar_auditoria(
+            entidade="PeriodoPrestacao",
+            registro_id=periodo.id,
+            acao=AuditLog.AcaoAudit.UPDATE,
+            request=request,
+            condominio=periodo.condominio,
+            dados_novos={"periodo_id": periodo.id, "criadas": criadas, "status": periodo.status},
+            detalhes=f"{criadas} despesas fixas geradas para o período {periodo.mes_referencia_rotulo}.",
+        )
         return Response({
             "message": f"{criadas} despesas fixas geradas com sucesso para {periodo.mes_referencia_rotulo}.",
             "criadas": criadas,
@@ -505,7 +628,11 @@ class PeriodoPrestacaoViewSet(viewsets.ModelViewSet):
             })
 
         saldos_contas = []
-        for sc in periodo_ant.saldos_contas.select_related("conta").all():
+        saldo_anterior_cc = periodo_ant.saldo_anterior_cc
+        saldo_anterior_aplicacao = periodo_ant.saldo_anterior_aplicacao
+        saldo_anterior_porquinho = periodo_ant.saldo_anterior_porquinho
+        saldos_periodo = list(periodo_ant.saldos_contas.select_related("conta").all())
+        for sc in saldos_periodo:
             saldos_contas.append({
                 "conta": sc.conta_id,
                 "conta_id": sc.conta_id,
@@ -517,14 +644,27 @@ class PeriodoPrestacaoViewSet(viewsets.ModelViewSet):
                 "saldo_anterior": sc.saldo_anterior,
                 "saldo_final": sc.saldo_final,
             })
+        if saldos_periodo:
+            saldo_anterior_cc = sum(
+                (Decimal(str(sc.saldo_final)) for sc in saldos_periodo if sc.conta.tipo_conta == "CORRENTE"),
+                Decimal("0.00"),
+            ).quantize(Decimal("0.01"))
+            saldo_anterior_aplicacao = sum(
+                (Decimal(str(sc.saldo_final)) for sc in saldos_periodo if sc.conta.tipo_conta == "APLICACAO"),
+                Decimal("0.00"),
+            ).quantize(Decimal("0.01"))
+            saldo_anterior_porquinho = sum(
+                (Decimal(str(sc.saldo_final)) for sc in saldos_periodo if sc.conta.tipo_conta in ("RESERVA", "POUPANCA")),
+                Decimal("0.00"),
+            ).quantize(Decimal("0.01"))
 
         return Response({
             "encontrado": True,
             "periodo_anterior_id": periodo_ant.id,
             "periodo_anterior_rotulo": periodo_ant.mes_referencia_rotulo,
-            "saldo_anterior_cc": periodo_ant.saldo_anterior_cc,
-            "saldo_anterior_aplicacao": periodo_ant.saldo_anterior_aplicacao,
-            "saldo_anterior_porquinho": periodo_ant.saldo_anterior_porquinho,
+            "saldo_anterior_cc": saldo_anterior_cc,
+            "saldo_anterior_aplicacao": saldo_anterior_aplicacao,
+            "saldo_anterior_porquinho": saldo_anterior_porquinho,
             "total_saldo_bancario": periodo_ant.total_saldo_bancario,
             "saldos_contas": saldos_contas,
         })
@@ -540,7 +680,6 @@ class ReceitaCotaViewSet(viewsets.ModelViewSet):
     ordering = ["numero_ordem"]
 
     def get_queryset(self):
-        from django.db.models import Q
         conds = get_request_condominios(self.request)
         qs = ReceitaCota.objects.select_related("periodo", "unidade").all()
         if conds is not None:
@@ -559,7 +698,16 @@ class ReceitaCotaViewSet(viewsets.ModelViewSet):
             self.request.user, request=self.request, condominio_id=unidade_cid
         ):
             raise PermissionDenied("Sem permissão para lançar débitos neste condomínio.")
-        serializer.save()
+        cota = serializer.save()
+        registrar_auditoria(
+            entidade="ReceitaCota",
+            registro_id=cota.pk,
+            acao=AuditLog.AcaoAudit.CREATE,
+            request=self.request,
+            condominio=_condominio_da_cota(cota),
+            dados_novos=_snapshot_cota(cota),
+            detalhes="Cota criada.",
+        )
 
     def perform_update(self, serializer):
         cota = self.get_object()
@@ -568,14 +716,37 @@ class ReceitaCotaViewSet(viewsets.ModelViewSet):
             raise PermissionDenied("Sem permissão para editar esta cota.")
         if cota.periodo_id and cota.periodo.status in [PeriodoPrestacao.StatusPeriodo.FECHADO, PeriodoPrestacao.StatusPeriodo.PUBLICADO] and not self.request.user.is_superuser:
             raise ValidationError("Não é possível alterar cotas de um período fechado ou publicado.")
-        serializer.save()
+        dados_anteriores = _snapshot_cota(serializer.instance)
+        cota = serializer.save()
+        registrar_auditoria(
+            entidade="ReceitaCota",
+            registro_id=cota.pk,
+            acao=AuditLog.AcaoAudit.UPDATE,
+            request=self.request,
+            condominio=_condominio_da_cota(cota),
+            dados_anteriores=dados_anteriores,
+            dados_novos=_snapshot_cota(cota),
+            detalhes="Cota atualizada.",
+        )
 
     def perform_destroy(self, instance):
         if instance.periodo_id:
             raise PermissionDenied("Apenas débitos avulsos/multas lançados manualmente podem ser excluídos diretamente.")
         if not is_condominio_manager(self.request.user, request=self.request, condominio_id=instance.unidade.condominio_id):
             raise PermissionDenied("Sem permissão para excluir débitos avulsos.")
+        registro_id = instance.pk
+        condominio = _condominio_da_cota(instance)
+        dados_anteriores = _snapshot_cota(instance)
         instance.delete()
+        registrar_auditoria(
+            entidade="ReceitaCota",
+            registro_id=registro_id,
+            acao=AuditLog.AcaoAudit.DELETE,
+            request=self.request,
+            condominio=condominio,
+            dados_anteriores=dados_anteriores,
+            detalhes="Cota excluída.",
+        )
 
     @action(detail=True, methods=["post"], url_path="dar-baixa")
     def dar_baixa(self, request, pk=None):
@@ -595,6 +766,7 @@ class ReceitaCotaViewSet(viewsets.ModelViewSet):
         cota_val = request.data.get("cota") if request.data.get("cota") is not None else cota.valor_titulo
         valor_pg = request.data.get("valor_pago") if request.data.get("valor_pago") is not None else cota_val
 
+        dados_anteriores = _snapshot_cota(cota)
         cota_decimal = Decimal(str(cota_val))
         valor_decimal = Decimal(str(valor_pg))
         juros = valor_decimal - cota_decimal if valor_decimal > cota_decimal else Decimal("0.00")
@@ -615,6 +787,16 @@ class ReceitaCotaViewSet(viewsets.ModelViewSet):
             if updated != 1:
                 return Response({"detail": "Cota já foi baixada ou está isenta.", "error": "Cota já foi baixada ou está isenta."}, status=status.HTTP_409_CONFLICT)
         cota.refresh_from_db()
+        registrar_auditoria(
+            entidade="ReceitaCota",
+            registro_id=cota.pk,
+            acao=AuditLog.AcaoAudit.UPDATE,
+            request=request,
+            condominio=_condominio_da_cota(cota),
+            dados_anteriores=dados_anteriores,
+            dados_novos=_snapshot_cota(cota),
+            detalhes="Baixa de pagamento registrada.",
+        )
         return Response(self.get_serializer(cota).data)
 
     @action(detail=True, methods=["post"], url_path="remover-baixa")
@@ -629,6 +811,7 @@ class ReceitaCotaViewSet(viewsets.ModelViewSet):
         if cota.periodo_id and cota.periodo.status == PeriodoPrestacao.StatusPeriodo.FECHADO and not request.user.is_superuser:
             return Response({"error": "Período fechado não permite remoção de baixa."}, status=status.HTTP_400_BAD_REQUEST)
 
+        dados_anteriores = _snapshot_cota(cota)
         novo_status = ReceitaCota.StatusCota.ISENTO if cota.isento else ReceitaCota.StatusCota.PENDENTE
         with transaction.atomic():
             updated = ReceitaCota.objects.filter(pk=cota.pk, status=ReceitaCota.StatusCota.PAGO).update(
@@ -639,6 +822,16 @@ class ReceitaCotaViewSet(viewsets.ModelViewSet):
                 return Response({"detail": "Cota não possui baixa ativa para estorno.", "error": "Cota não possui baixa ativa para estorno."}, status=status.HTTP_409_CONFLICT)
 
         cota.refresh_from_db()
+        registrar_auditoria(
+            entidade="ReceitaCota",
+            registro_id=cota.pk,
+            acao=AuditLog.AcaoAudit.UPDATE,
+            request=request,
+            condominio=_condominio_da_cota(cota),
+            dados_anteriores=dados_anteriores,
+            dados_novos=_snapshot_cota(cota),
+            detalhes="Baixa de pagamento removida.",
+        )
         return Response(self.get_serializer(cota).data)
 
     @action(detail=False, methods=["post"], url_path="marcar-em-massa")
@@ -661,6 +854,14 @@ class ReceitaCotaViewSet(viewsets.ModelViewSet):
 
         elegiveis = 0
         atualizadas = 0
+        condominios_por_id = {}
+        ids_por_condominio = {}
+        atualizadas_por_condominio = {}
+        for c in cotas:
+            cond = _condominio_da_cota(c)
+            condominios_por_id[cond.id] = cond
+            ids_por_condominio.setdefault(cond.id, []).append(c.id)
+            atualizadas_por_condominio.setdefault(cond.id, 0)
         with transaction.atomic():
             for c in cotas:
                 if c.isento or (c.periodo_id and c.periodo.status in [PeriodoPrestacao.StatusPeriodo.FECHADO, PeriodoPrestacao.StatusPeriodo.PUBLICADO] and not request.user.is_superuser):
@@ -680,11 +881,29 @@ class ReceitaCotaViewSet(viewsets.ModelViewSet):
                         "status": ReceitaCota.StatusCota.PAGO,
                     }
                     qs = ReceitaCota.objects.filter(pk=c.pk, isento=False).exclude(status=ReceitaCota.StatusCota.PAGO)
-                atualizadas += qs.update(**novos, updated_at=timezone.now())
+                qtd = qs.update(**novos, updated_at=timezone.now())
+                atualizadas += qtd
+                cid_cota = c.periodo.condominio_id if c.periodo_id else c.unidade.condominio_id
+                atualizadas_por_condominio[cid_cota] = atualizadas_por_condominio.get(cid_cota, 0) + qtd
 
         ignoradas_conflito = elegiveis - atualizadas
         if elegiveis and atualizadas == 0:
             return Response({"detail": "Conflito ao atualizar as cotas.", "error": "Conflito ao atualizar as cotas."}, status=status.HTTP_409_CONFLICT)
+        for cond_id, cond in condominios_por_id.items():
+            registrar_auditoria(
+                entidade="ReceitaCota",
+                registro_id=",".join(str(i) for i in ids_por_condominio.get(cond_id, [])),
+                acao=AuditLog.AcaoAudit.UPDATE,
+                request=request,
+                condominio=cond,
+                dados_novos={
+                    "acao": acao,
+                    "cota_ids": ids_por_condominio.get(cond_id, []),
+                    "atualizadas": atualizadas_por_condominio.get(cond_id, 0),
+                    "data_pagamento": data_pagamento,
+                },
+                detalhes=f"Ação em massa '{acao}' aplicada a {atualizadas_por_condominio.get(cond_id, 0)} cotas.",
+            )
         msg = f"{atualizadas} cotas baixadas com sucesso." if acao != "REMOVER_BAIXA" else f"Baixa removida de {atualizadas} cotas."
         return Response({"message": msg, "atualizadas": atualizadas, "ignoradas_conflito": ignoradas_conflito})
 
@@ -720,16 +939,48 @@ class ReceitaExtraViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         periodo = serializer.validated_data["periodo"]
         self._validar_periodo_escrita(periodo, serializer.validated_data.get("unidade"))
-        serializer.save()
+        receita = serializer.save()
+        registrar_auditoria(
+            entidade="ReceitaExtra",
+            registro_id=receita.pk,
+            acao=AuditLog.AcaoAudit.CREATE,
+            request=self.request,
+            condominio=receita.periodo.condominio,
+            dados_novos=_snapshot_receita_extra(receita),
+            detalhes="Receita extra criada.",
+        )
 
     def perform_update(self, serializer):
         periodo = serializer.validated_data.get("periodo", serializer.instance.periodo)
         self._validar_periodo_escrita(periodo, serializer.validated_data.get("unidade", serializer.instance.unidade))
-        serializer.save()
+        dados_anteriores = _snapshot_receita_extra(serializer.instance)
+        receita = serializer.save()
+        registrar_auditoria(
+            entidade="ReceitaExtra",
+            registro_id=receita.pk,
+            acao=AuditLog.AcaoAudit.UPDATE,
+            request=self.request,
+            condominio=receita.periodo.condominio,
+            dados_anteriores=dados_anteriores,
+            dados_novos=_snapshot_receita_extra(receita),
+            detalhes="Receita extra atualizada.",
+        )
 
     def perform_destroy(self, instance):
         self._validar_periodo_escrita(instance.periodo, instance.unidade)
+        registro_id = instance.pk
+        condominio = instance.periodo.condominio
+        dados_anteriores = _snapshot_receita_extra(instance)
         instance.delete()
+        registrar_auditoria(
+            entidade="ReceitaExtra",
+            registro_id=registro_id,
+            acao=AuditLog.AcaoAudit.DELETE,
+            request=self.request,
+            condominio=condominio,
+            dados_anteriores=dados_anteriores,
+            detalhes="Receita extra excluída.",
+        )
 
 
 class DespesaViewSet(viewsets.ModelViewSet):
@@ -771,21 +1022,68 @@ class DespesaViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         self._validar_escrita(serializer.validated_data["periodo"])
-        serializer.save()
+        despesa = serializer.save()
+        registrar_auditoria(
+            entidade="Despesa",
+            registro_id=despesa.pk,
+            acao=AuditLog.AcaoAudit.CREATE,
+            request=self.request,
+            condominio=despesa.periodo.condominio,
+            dados_novos=_snapshot_despesa(despesa),
+            detalhes="Despesa criada.",
+        )
 
     def perform_update(self, serializer):
         periodo = serializer.validated_data.get("periodo", serializer.instance.periodo)
         self._validar_escrita(periodo)
-        serializer.save()
+        dados_anteriores = _snapshot_despesa(serializer.instance)
+        despesa = serializer.save()
+        registrar_auditoria(
+            entidade="Despesa",
+            registro_id=despesa.pk,
+            acao=AuditLog.AcaoAudit.UPDATE,
+            request=self.request,
+            condominio=despesa.periodo.condominio,
+            dados_anteriores=dados_anteriores,
+            dados_novos=_snapshot_despesa(despesa),
+            detalhes="Despesa atualizada.",
+        )
 
     def perform_destroy(self, instance):
         self._validar_escrita(instance.periodo)
+        registro_id = instance.pk
+        condominio = instance.periodo.condominio
+        dados_anteriores = _snapshot_despesa(instance)
         instance.delete()
+        registrar_auditoria(
+            entidade="Despesa",
+            registro_id=registro_id,
+            acao=AuditLog.AcaoAudit.DELETE,
+            request=self.request,
+            condominio=condominio,
+            dados_anteriores=dados_anteriores,
+            detalhes="Despesa excluída.",
+        )
 
 
 class DashboardFinanceiroView(APIView):
     permission_classes = [FinanceiroModulePermission]
 
+    @extend_schema(
+        summary="Dashboard financeiro consolidado dos condomínios acessíveis",
+        responses={
+            200: inline_serializer(
+                name="DashboardFinanceiroResponse",
+                fields={
+                    "periodo_atual": serializers.DictField(allow_null=True),
+                    "historico_grafico": serializers.ListField(
+                        child=serializers.DictField()
+                    ),
+                    "total_periodos": serializers.IntegerField(),
+                },
+            ),
+        },
+    )
     def get(self, request):
         if not can_read_financeiro_gestao(request.user, request=request):
             raise PermissionDenied("Sem permissão para acessar o dashboard financeiro.")
@@ -794,7 +1092,15 @@ class DashboardFinanceiroView(APIView):
         if conds is not None:
             periodos_qs = periodos_qs.filter(condominio_id__in=conds)
 
-        ultimo_periodo = periodos_qs.order_by("-data_inicio_prestacao").first()
+        periodos_qs = periodos_qs.prefetch_related(Prefetch("saldos_contas", queryset=PeriodoSaldoConta.objects.select_related("conta"))).annotate(
+            qtd_cotas_unidades_ann=Count("cotas"), qtd_cotas_total_ann=Count("cotas", filter=Q(cotas__isento=False)),
+            qtd_cotas_pagas_ann=Count("cotas", filter=Q(cotas__data_pagamento__isnull=False, cotas__isento=False)),
+            qtd_cotas_pendentes_ann=Count("cotas", filter=Q(cotas__data_pagamento__isnull=True, cotas__isento=False)),
+            qtd_cotas_isentas_ann=Count("cotas", filter=Q(cotas__isento=True)),
+        )
+        periodos_dashboard = list(periodos_qs.order_by("-data_inicio_prestacao"))
+        totais_map = calcular_totais_periodos_em_lote(periodos_dashboard)
+        ultimo_periodo = periodos_dashboard[0] if periodos_dashboard else None
 
         metricas_atual = None
         if ultimo_periodo:
@@ -802,19 +1108,19 @@ class DashboardFinanceiroView(APIView):
                 "periodo_id": ultimo_periodo.id,
                 "rotulo": ultimo_periodo.mes_referencia_rotulo,
                 "status": ultimo_periodo.status,
-                "totais": calcular_totais_periodo(ultimo_periodo),
-                "cotas_pendentes": ultimo_periodo.cotas.filter(data_pagamento__isnull=True, isento=False).count(),
-                "cotas_pagas": ultimo_periodo.cotas.filter(data_pagamento__isnull=False, isento=False).count(),
-                "cotas_isentas": ultimo_periodo.cotas.filter(isento=True).count(),
-                "cotas_total": ultimo_periodo.cotas.filter(isento=False).count(),
-                "unidades_total": ultimo_periodo.cotas.count(),
+                "totais": totais_map[ultimo_periodo.id],
+                "cotas_pendentes": ultimo_periodo.qtd_cotas_pendentes_ann,
+                "cotas_pagas": ultimo_periodo.qtd_cotas_pagas_ann,
+                "cotas_isentas": ultimo_periodo.qtd_cotas_isentas_ann,
+                "cotas_total": ultimo_periodo.qtd_cotas_total_ann,
+                "unidades_total": ultimo_periodo.qtd_cotas_unidades_ann,
                 "despesas_sem_comprovante": ultimo_periodo.despesas.filter(comprovante="").count()
             }
 
         # Histórico dos últimos 6 períodos para gráficos
         historico = []
-        for p in periodos_qs.order_by("-data_inicio_prestacao")[:6]:
-            t = calcular_totais_periodo(p)
+        for p in periodos_dashboard[:6]:
+            t = totais_map[p.id]
             historico.append({
                 "periodo_id": p.id,
                 "rotulo": p.mes_referencia_rotulo,
@@ -838,6 +1144,46 @@ class AreaMoradorPrestacaoView(APIView):
     - Retorna prestações publicadas do condomínio do morador
     - Retorna histórico das cotas da(s) unidade(s) vinculada(s) ao morador logado
     """
+
+    @extend_schema(
+        summary="Prestações publicadas e cotas do morador autenticado",
+        parameters=[
+            OpenApiParameter(
+                name="condominio",
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="ID do condomínio para filtrar as prestações e cotas.",
+            ),
+            OpenApiParameter(
+                name="X-Condominio-Id",
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.HEADER,
+                required=False,
+                description="ID do condomínio via cabeçalho (alternativa ao parâmetro de query).",
+            ),
+        ],
+        responses={
+            200: inline_serializer(
+                name="AreaMoradorPrestacaoResponse",
+                fields={
+                    "prestacoes_publicadas": serializers.ListField(
+                        child=serializers.DictField()
+                    ),
+                    "minhas_cotas": serializers.ListField(
+                        child=serializers.DictField()
+                    ),
+                    "minhas_unidades": serializers.ListField(
+                        child=serializers.DictField()
+                    ),
+                },
+            ),
+            401: inline_serializer(
+                name="AreaMoradorUnauthorizedResponse",
+                fields={"error": serializers.CharField()},
+            ),
+        },
+    )
     def get(self, request):
         user = request.user
         if not user.is_authenticated:
@@ -870,7 +1216,14 @@ class AreaMoradorPrestacaoView(APIView):
         if not is_inquilino_restrito:
             periodos_publicados = PeriodoPrestacao.objects.filter(
                 status=PeriodoPrestacao.StatusPeriodo.PUBLICADO
-            ).select_related("condominio")
+            ).select_related("condominio").prefetch_related(
+                Prefetch("saldos_contas", queryset=PeriodoSaldoConta.objects.select_related("conta"))
+            ).annotate(
+                qtd_cotas_unidades_ann=Count("cotas"), qtd_cotas_total_ann=Count("cotas", filter=Q(cotas__isento=False)),
+                qtd_cotas_pagas_ann=Count("cotas", filter=Q(cotas__data_pagamento__isnull=False, cotas__isento=False)),
+                qtd_cotas_pendentes_ann=Count("cotas", filter=Q(cotas__data_pagamento__isnull=True, cotas__isento=False)),
+                qtd_cotas_isentas_ann=Count("cotas", filter=Q(cotas__isento=True)),
+            )
 
             if cond_param:
                 try:
@@ -885,8 +1238,10 @@ class AreaMoradorPrestacaoView(APIView):
             elif conds is not None:
                 periodos_publicados = periodos_publicados.filter(condominio_id__in=conds)
 
-            for p in periodos_publicados.order_by("-data_inicio_prestacao"):
-                t = calcular_totais_periodo(p)
+            periodos_publicados = list(periodos_publicados.order_by("-data_inicio_prestacao"))
+            totais_map = calcular_totais_periodos_em_lote(periodos_publicados)
+            for p in periodos_publicados:
+                t = totais_map[p.id]
                 lista_prestas.append({
                     "id": p.id,
                     "condominio_id": p.condominio.id,
@@ -910,11 +1265,11 @@ class AreaMoradorPrestacaoView(APIView):
                     "saldo_mes": float(t["saldo_mes"]),
                     "total_saldo_bancario": float(t["total_saldo_bancario"]),
                     "diferenca_saldo": float(t["diferenca_saldo"]),
-                    "cotas_pagas": p.cotas.filter(data_pagamento__isnull=False, isento=False).count(),
-                    "cotas_pendentes": p.cotas.filter(data_pagamento__isnull=True, isento=False).count(),
-                    "cotas_isentas": p.cotas.filter(isento=True).count(),
-                    "cotas_total": p.cotas.filter(isento=False).count(),
-                    "unidades_total": p.cotas.count(),
+                    "cotas_pagas": p.qtd_cotas_pagas_ann,
+                    "cotas_pendentes": p.qtd_cotas_pendentes_ann,
+                    "cotas_isentas": p.qtd_cotas_isentas_ann,
+                    "cotas_total": p.qtd_cotas_total_ann,
+                    "unidades_total": p.qtd_cotas_unidades_ann,
                 })
 
         # Cotas do morador (apenas das unidades vinculadas ao usuário logado e de períodos PUBLICADOS)
@@ -928,7 +1283,6 @@ class AreaMoradorPrestacaoView(APIView):
                 for u in unidades_qs
             ]
 
-            from django.db.models import Q
             cotas_qs = ReceitaCota.objects.filter(
                 unidade_id__in=unidades_ids,
             ).filter(

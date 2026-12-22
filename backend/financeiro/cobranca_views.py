@@ -16,13 +16,21 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from rest_framework import viewsets, permissions, status
+from rest_framework import serializers, viewsets, permissions, status
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.decorators import action
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import (
+    OpenApiParameter,
+    OpenApiResponse,
+    extend_schema,
+    inline_serializer,
+)
 
 from core.models import Unidade, Condominio, VinculoPessoaUnidade
+from core.audit import registrar_auditoria
 from core.validators import validate_pdf_uploaded_file, validate_comprovante_file
 from core.permissions import (
     CobrancaModulePermission,
@@ -79,6 +87,50 @@ from financeiro.whatsapp_services import (
 
 logger = logging.getLogger(__name__)
 
+# Parâmetros OpenAPI reutilizados pelas views deste módulo.
+_CONDOMINIO_PARAMETROS = [
+    OpenApiParameter(
+        name="condominio",
+        type=OpenApiTypes.INT,
+        location=OpenApiParameter.QUERY,
+        required=False,
+        description="ID do condomínio consultado (alternativa ao cabeçalho X-Condominio-Id).",
+    ),
+    OpenApiParameter(
+        name="X-Condominio-Id",
+        type=OpenApiTypes.INT,
+        location=OpenApiParameter.HEADER,
+        required=False,
+        description="ID do condomínio consultado via cabeçalho.",
+    ),
+]
+_DATA_CORTE_PARAMETRO = OpenApiParameter(
+    name="data_corte",
+    type=OpenApiTypes.DATE,
+    location=OpenApiParameter.QUERY,
+    required=False,
+    description="Data de corte (AAAA-MM-DD) usada no cálculo dos débitos.",
+)
+
+
+def _snapshot_parametro_cobranca(parametro):
+    return {
+        "data_inicio": parametro.data_inicio,
+        "data_fim": parametro.data_fim,
+        "tipo_multa": parametro.tipo_multa,
+        "valor_multa": parametro.valor_multa,
+        "percentual_juros_dia": parametro.percentual_juros_dia,
+    }
+
+
+def _snapshot_acordo(acordo):
+    return {
+        "cota_id": acordo.cota_id,
+        "valor_acordado": acordo.valor_acordado,
+        "desconto_juros_multa": acordo.desconto_juros_multa,
+        "status": acordo.status,
+    }
+
 
 class InadimplenciaGeralView(APIView):
     """
@@ -87,6 +139,17 @@ class InadimplenciaGeralView(APIView):
     """
     permission_classes = [permissions.IsAuthenticated, CobrancaModulePermission]
 
+    @extend_schema(
+        summary="Relatório geral de inadimplência do condomínio",
+        parameters=[*_CONDOMINIO_PARAMETROS, _DATA_CORTE_PARAMETRO],
+        responses={
+            200: OpenApiTypes.OBJECT,
+            403: inline_serializer(
+                name="InadimplenciaGeralForbidden",
+                fields={"detail": serializers.CharField()},
+            ),
+        },
+    )
     def get(self, request):
         condominio = resolve_request_condominio(request, allow_body=False)
         if not condominio:
@@ -120,6 +183,17 @@ class InadimplenciaUnidadeView(APIView):
     """
     permission_classes = [permissions.IsAuthenticated]
 
+    @extend_schema(
+        summary="Extrato de débitos de uma unidade",
+        parameters=[_DATA_CORTE_PARAMETRO],
+        responses={
+            200: OpenApiTypes.OBJECT,
+            403: inline_serializer(
+                name="InadimplenciaUnidadeForbidden",
+                fields={"detail": serializers.CharField()},
+            ),
+        },
+    )
     def get(self, request, unidade_id):
         unidade = get_object_or_404(Unidade, id=unidade_id)
 
@@ -157,6 +231,20 @@ class InadimplenciaConsolidadaMoradorView(APIView):
     """
     permission_classes = [permissions.IsAuthenticated]
 
+    @extend_schema(
+        summary="Extrato consolidado de débitos do morador",
+        responses={
+            200: OpenApiTypes.OBJECT,
+            400: inline_serializer(
+                name="InadimplenciaConsolidadaBadRequest",
+                fields={"detail": serializers.CharField()},
+            ),
+            404: inline_serializer(
+                name="InadimplenciaConsolidadaNotFound",
+                fields={"detail": serializers.CharField()},
+            ),
+        },
+    )
     def get(self, request):
         user = request.user
         if not hasattr(user, "pessoa") or not user.pessoa:
@@ -182,6 +270,24 @@ class DownloadAvisoDebitoConsolidadoPdfView(APIView):
     """
     permission_classes = [permissions.IsAuthenticated]
 
+    @extend_schema(
+        summary="PDF do aviso de débito consolidado do morador",
+        parameters=_CONDOMINIO_PARAMETROS,
+        responses={
+            200: OpenApiResponse(
+                response=OpenApiTypes.BINARY,
+                description="PDF do aviso de débito consolidado.",
+            ),
+            403: inline_serializer(
+                name="DownloadAvisoDebitoConsolidadoForbidden",
+                fields={"detail": serializers.CharField()},
+            ),
+            404: inline_serializer(
+                name="DownloadAvisoDebitoConsolidadoNotFound",
+                fields={"detail": serializers.CharField()},
+            ),
+        },
+    )
     def get(self, request):
         user = request.user
         if not hasattr(user, "pessoa") or not user.pessoa:
@@ -214,6 +320,19 @@ class DownloadAvisoDebitoPdfView(APIView):
     """
     permission_classes = [permissions.IsAuthenticated]
 
+    @extend_schema(
+        summary="PDF do aviso de débito de uma unidade",
+        responses={
+            200: OpenApiResponse(
+                response=OpenApiTypes.BINARY,
+                description="PDF do aviso de débito da unidade.",
+            ),
+            403: inline_serializer(
+                name="DownloadAvisoDebitoForbidden",
+                fields={"detail": serializers.CharField()},
+            ),
+        },
+    )
     def get(self, request, unidade_id):
         unidade = get_object_or_404(Unidade, id=unidade_id)
         user = request.user
@@ -250,6 +369,34 @@ class EnviarEmailCobrancaView(APIView):
     """
     permission_classes = [permissions.IsAuthenticated, CobrancaModulePermission]
 
+    @extend_schema(
+        summary="Envia e-mail de cobrança para os responsáveis da unidade",
+        request=inline_serializer(
+            name="EnviarEmailCobrancaPayload",
+            fields={
+                "destinatario_email": serializers.EmailField(
+                    help_text="E-mail do destinatário."
+                ),
+                "mensagem": serializers.CharField(help_text="Corpo do e-mail."),
+                "assunto": serializers.CharField(
+                    required=False, help_text="Assunto opcional."
+                ),
+                "boletos": serializers.ListField(
+                    child=serializers.FileField(),
+                    required=False,
+                    help_text="PDFs anexados enviados em multipart/form-data.",
+                ),
+            },
+        ),
+        responses={
+            200: OpenApiTypes.OBJECT,
+            400: OpenApiTypes.OBJECT,
+            403: inline_serializer(
+                name="EnviarEmailCobrancaForbidden",
+                fields={"detail": serializers.CharField()},
+            ),
+        },
+    )
     def post(self, request, unidade_id):
         unidade = get_object_or_404(Unidade, id=unidade_id)
         user = request.user
@@ -303,6 +450,37 @@ class EnviarEmailsCobrancaLoteView(APIView):
     """
     permission_classes = [permissions.IsAuthenticated, CobrancaModulePermission]
 
+    @extend_schema(
+        summary="Envia avisos de débito por e-mail em lote",
+        parameters=_CONDOMINIO_PARAMETROS,
+        request=inline_serializer(
+            name="EnviarEmailsCobrancaLotePayload",
+            fields={
+                "condominio": serializers.IntegerField(
+                    required=False, help_text="ID do condomínio."
+                ),
+                "unidades_ids": serializers.ListField(
+                    child=serializers.IntegerField(),
+                    required=False,
+                    help_text="Unidades alvo; se omitido, todas as inadimplentes.",
+                ),
+                "assunto": serializers.CharField(
+                    required=False, help_text="Assunto do e-mail."
+                ),
+                "mensagem": serializers.CharField(
+                    required=False, help_text="Corpo do e-mail."
+                ),
+            },
+        ),
+        responses={
+            200: OpenApiTypes.OBJECT,
+            400: OpenApiTypes.OBJECT,
+            403: inline_serializer(
+                name="EnviarEmailsCobrancaLoteForbidden",
+                fields={"detail": serializers.CharField()},
+            ),
+        },
+    )
     def post(self, request):
         condominio_id = (
             request.data.get("condominio")
@@ -371,6 +549,33 @@ class DownloadAvisosDebitoLotePdfView(APIView):
     """
     permission_classes = [permissions.IsAuthenticated, CobrancaModulePermission]
 
+    @extend_schema(
+        summary="PDF em lote dos avisos de débito das unidades inadimplentes",
+        parameters=[
+            *_CONDOMINIO_PARAMETROS,
+            OpenApiParameter(
+                name="unidades",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="IDs de unidades separados por vírgula (ex.: 1,2,3).",
+            ),
+        ],
+        responses={
+            200: OpenApiResponse(
+                response=OpenApiTypes.BINARY,
+                description="PDF único com os avisos de débito em lote.",
+            ),
+            403: inline_serializer(
+                name="DownloadAvisosDebitoLoteForbidden",
+                fields={"detail": serializers.CharField()},
+            ),
+            404: inline_serializer(
+                name="DownloadAvisosDebitoLoteNotFound",
+                fields={"detail": serializers.CharField()},
+            ),
+        },
+    )
     def get(self, request):
         condominio = resolve_request_condominio(request, allow_body=False)
         if not condominio:
@@ -413,6 +618,26 @@ class DestinatariosBoletosView(APIView):
     """
     permission_classes = [permissions.IsAuthenticated, CobrancaModulePermission]
 
+    @extend_schema(
+        summary="Lista destinatários de boletos agrupados por proprietário",
+        parameters=[
+            *_CONDOMINIO_PARAMETROS,
+            OpenApiParameter(
+                name="periodo_id",
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="ID do período de prestação para filtrar os destinatários.",
+            ),
+        ],
+        responses={
+            200: OpenApiTypes.OBJECT,
+            403: inline_serializer(
+                name="DestinatariosBoletosForbidden",
+                fields={"detail": serializers.CharField()},
+            ),
+        },
+    )
     def get(self, request):
         condominio = resolve_request_condominio(request, allow_body=False)
         if not condominio:
@@ -445,6 +670,37 @@ class EnviarBoletosLoteView(APIView):
     """
     permission_classes = [permissions.IsAuthenticated, CobrancaModulePermission]
 
+    @extend_schema(
+        summary="Envia boletos em lote por e-mail",
+        parameters=_CONDOMINIO_PARAMETROS,
+        request=inline_serializer(
+            name="EnviarBoletosLotePayload",
+            fields={
+                "payload": serializers.JSONField(
+                    required=False,
+                    help_text="Objeto (ou string JSON) com os dados do envio.",
+                ),
+                "condominio": serializers.IntegerField(required=False),
+                "itens": serializers.ListField(
+                    child=serializers.DictField(), required=False
+                ),
+                "mes_referencia": serializers.CharField(required=False),
+                "data_vencimento": serializers.CharField(required=False),
+                "assunto_template": serializers.CharField(required=False),
+                "mensagem_adimplente_template": serializers.CharField(required=False),
+                "mensagem_inadimplente_template": serializers.CharField(required=False),
+                "anexar_inadimplencia": serializers.BooleanField(required=False),
+            },
+        ),
+        responses={
+            200: OpenApiTypes.OBJECT,
+            400: OpenApiTypes.OBJECT,
+            403: inline_serializer(
+                name="EnviarBoletosLoteForbidden",
+                fields={"detail": serializers.CharField()},
+            ),
+        },
+    )
     def post(self, request):
         raw_payload = request.data.get("payload")
         if isinstance(raw_payload, str):
@@ -531,6 +787,28 @@ class EmitirNadaConstaView(APIView):
     """
     permission_classes = [permissions.IsAuthenticated]
 
+    @extend_schema(
+        summary="Emite a Declaração de Nada Consta de uma unidade",
+        request=inline_serializer(
+            name="EmitirNadaConstaPayload",
+            fields={"unidade_id": serializers.IntegerField()},
+        ),
+        responses={
+            201: inline_serializer(
+                name="EmitirNadaConstaResponse",
+                fields={
+                    "sucesso": serializers.BooleanField(),
+                    "certidao": serializers.DictField(),
+                    "download_url": serializers.CharField(),
+                },
+            ),
+            400: OpenApiTypes.OBJECT,
+            403: inline_serializer(
+                name="EmitirNadaConstaForbidden",
+                fields={"detail": serializers.CharField()},
+            ),
+        },
+    )
     def post(self, request):
         unidade_id = request.data.get("unidade_id")
         if not unidade_id:
@@ -597,6 +875,19 @@ class EmitirNadaConstaView(APIView):
             ultima_cota_vencimento=ultima_venc,
         )
 
+        registrar_auditoria(
+            entidade="CertidaoNadaConsta",
+            registro_id=certidao.id,
+            acao="CREATE",
+            request=request,
+            condominio=unidade.condominio,
+            dados_novos={
+                "unidade_id": unidade.id,
+                "codigo_autenticacao": codigo_autenticacao,
+                "data_validade": data_validade,
+            },
+            detalhes="Certidão de Nada Consta emitida.",
+        )
         serializer = CertidaoNadaConstaSerializer(certidao)
         return Response({
             "sucesso": True,
@@ -612,6 +903,26 @@ class EmitirNadaConstaConsolidadoMoradorView(APIView):
     """
     permission_classes = [permissions.IsAuthenticated]
 
+    @extend_schema(
+        summary="Emite Nada Consta consolidado das unidades adimplentes do morador",
+        request=None,
+        responses={
+            201: inline_serializer(
+                name="EmitirNadaConstaConsolidadoResponse",
+                fields={
+                    "sucesso": serializers.BooleanField(),
+                    "qtd_adimplentes": serializers.IntegerField(),
+                    "unidades_adimplentes": serializers.ListField(
+                        child=serializers.CharField()
+                    ),
+                    "unidades_concatenadas": serializers.CharField(),
+                    "ids": serializers.ListField(child=serializers.IntegerField()),
+                    "download_url": serializers.CharField(),
+                },
+            ),
+            400: OpenApiTypes.OBJECT,
+        },
+    )
     def post(self, request):
         user = request.user
         if not hasattr(user, "pessoa") or not user.pessoa:
@@ -666,6 +977,22 @@ class EmitirNadaConstaConsolidadoMoradorView(APIView):
             )
             certidoes_emitidas.append(certidao)
 
+        unidades_adimplentes_ids = [u.id for u in unidades_adimplentes]
+        for certidao in certidoes_emitidas:
+            registrar_auditoria(
+                entidade="CertidaoNadaConsta",
+                registro_id=certidao.id,
+                acao="CREATE",
+                request=request,
+                condominio=certidao.condominio,
+                dados_novos={
+                    "unidade_id": certidao.unidade_id,
+                    "unidades_ids": unidades_adimplentes_ids,
+                    "codigo_autenticacao": certidao.codigo_autenticacao,
+                    "data_validade": certidao.data_validade,
+                },
+                detalhes="Certidão de Nada Consta consolidada emitida para o morador.",
+            )
         nomes_concatenados = ", ".join(u.identificador for u in unidades_adimplentes)
         ids_str = ",".join(str(c.id) for c in certidoes_emitidas)
 
@@ -686,6 +1013,37 @@ class DownloadCertidaoNadaConstaConsolidadoPdfView(APIView):
     """
     permission_classes = [permissions.IsAuthenticated]
 
+    @extend_schema(
+        summary="PDF consolidado das certidões de Nada Consta do morador",
+        parameters=[
+            *_CONDOMINIO_PARAMETROS,
+            OpenApiParameter(
+                name="ids",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="IDs das certidões separados por vírgula.",
+            ),
+        ],
+        responses={
+            200: OpenApiResponse(
+                response=OpenApiTypes.BINARY,
+                description="PDF consolidado das certidões.",
+            ),
+            400: inline_serializer(
+                name="DownloadCertidaoNadaConstaConsolidadoBadRequest",
+                fields={"detail": serializers.CharField()},
+            ),
+            403: inline_serializer(
+                name="DownloadCertidaoNadaConstaConsolidadoForbidden",
+                fields={"detail": serializers.CharField()},
+            ),
+            404: inline_serializer(
+                name="DownloadCertidaoNadaConstaConsolidadoNotFound",
+                fields={"detail": serializers.CharField()},
+            ),
+        },
+    )
     def get(self, request):
         user = request.user
         ids_param = request.query_params.get("ids")
@@ -742,6 +1100,39 @@ class DownloadCertidaoNadaConstaPdfView(APIView):
     """
     permission_classes = [permissions.IsAuthenticated]
 
+    @extend_schema(
+        summary="PDF de uma certidão de Nada Consta",
+        parameters=[
+            OpenApiParameter(
+                name="unidades_multi",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Parâmetro descontinuado; retorna 400 quando informado.",
+            ),
+            OpenApiParameter(
+                name="unidades_ids",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="IDs de unidades adicionais separados por vírgula.",
+            ),
+        ],
+        responses={
+            200: OpenApiResponse(
+                response=OpenApiTypes.BINARY,
+                description="PDF da certidão.",
+            ),
+            400: inline_serializer(
+                name="DownloadCertidaoNadaConstaBadRequest",
+                fields={"detail": serializers.CharField()},
+            ),
+            403: inline_serializer(
+                name="DownloadCertidaoNadaConstaForbidden",
+                fields={"detail": serializers.CharField()},
+            ),
+        },
+    )
     def get(self, request, certidao_id):
         certidao = get_object_or_404(CertidaoNadaConsta, id=certidao_id)
         
@@ -876,7 +1267,16 @@ class ParametroCobrancaViewSet(viewsets.ModelViewSet):
                 vigencia_aberta.data_fim = data_inicio - timedelta(days=1)
                 vigencia_aberta.save(update_fields=["data_fim", "updated_at"])
 
-        serializer.save(condominio=condominio)
+        parametro = serializer.save(condominio=condominio)
+        registrar_auditoria(
+            entidade="ParametroCobranca",
+            registro_id=parametro.pk,
+            acao="CREATE",
+            request=self.request,
+            condominio=condominio,
+            dados_novos=_snapshot_parametro_cobranca(parametro),
+            detalhes="Parâmetro de cobrança criado.",
+        )
 
     def perform_update(self, serializer):
         instance = serializer.instance
@@ -886,7 +1286,33 @@ class ParametroCobrancaViewSet(viewsets.ModelViewSet):
             raise PermissionDenied("Sem permissao para alterar parametros neste condominio.")
         if not is_condominio_manager(self.request.user, condominio_id=novo_cond.id, request=self.request):
             raise PermissionDenied("Sem permissao para alterar parametros neste condominio.")
-        serializer.save(condominio=novo_cond)
+        dados_anteriores = _snapshot_parametro_cobranca(instance)
+        parametro = serializer.save(condominio=novo_cond)
+        registrar_auditoria(
+            entidade="ParametroCobranca",
+            registro_id=parametro.pk,
+            acao="UPDATE",
+            request=self.request,
+            condominio=parametro.condominio,
+            dados_anteriores=dados_anteriores,
+            dados_novos=_snapshot_parametro_cobranca(parametro),
+            detalhes="Parâmetro de cobrança atualizado.",
+        )
+
+    def perform_destroy(self, instance):
+        registro_id = instance.pk
+        condominio = instance.condominio
+        dados_anteriores = _snapshot_parametro_cobranca(instance)
+        instance.delete()
+        registrar_auditoria(
+            entidade="ParametroCobranca",
+            registro_id=registro_id,
+            acao="DELETE",
+            request=self.request,
+            condominio=condominio,
+            dados_anteriores=dados_anteriores,
+            detalhes="Parâmetro de cobrança excluído.",
+        )
 
     @action(detail=False, methods=["get", "post"])
     def atual(self, request):
@@ -931,6 +1357,15 @@ class ParametroCobrancaViewSet(viewsets.ModelViewSet):
                 valor_multa=Decimal("10.00"),
                 percentual_juros_dia=Decimal("0.0024"),
             )
+            registrar_auditoria(
+                entidade="ParametroCobranca",
+                registro_id=param.pk,
+                acao="CREATE",
+                request=request,
+                condominio=condominio,
+                dados_novos=_snapshot_parametro_cobranca(param),
+                detalhes="Parâmetro de cobrança padrão criado.",
+            )
 
         if request.method == "POST":
             # Se for cadastrada uma nova data de início para criar nova vigência
@@ -939,9 +1374,20 @@ class ParametroCobrancaViewSet(viewsets.ModelViewSet):
                 dt_inicio = date.fromisoformat(nova_data_inicio)
                 from datetime import timedelta
                 # Fecha vigência atual
+                dados_anteriores_vigencia = _snapshot_parametro_cobranca(param)
                 if not param.data_fim or param.data_fim >= dt_inicio:
                     param.data_fim = dt_inicio - timedelta(days=1)
                     param.save(update_fields=["data_fim", "updated_at"])
+                    registrar_auditoria(
+                        entidade="ParametroCobranca",
+                        registro_id=param.pk,
+                        acao="UPDATE",
+                        request=request,
+                        condominio=condominio,
+                        dados_anteriores=dados_anteriores_vigencia,
+                        dados_novos=_snapshot_parametro_cobranca(param),
+                        detalhes="Vigência do parâmetro de cobrança encerrada.",
+                    )
 
                 # Cria novo parâmetro
                 novo_param = ParametroCobranca.objects.create(
@@ -958,13 +1404,33 @@ class ParametroCobrancaViewSet(viewsets.ModelViewSet):
                     aviso_protesto_info=request.data.get("aviso_protesto_info", param.aviso_protesto_info),
                     aviso_ajuizamento_info=request.data.get("aviso_ajuizamento_info", param.aviso_ajuizamento_info),
                 )
+                registrar_auditoria(
+                    entidade="ParametroCobranca",
+                    registro_id=novo_param.pk,
+                    acao="CREATE",
+                    request=request,
+                    condominio=condominio,
+                    dados_novos=_snapshot_parametro_cobranca(novo_param),
+                    detalhes="Novo parâmetro de cobrança criado.",
+                )
                 serializer = self.get_serializer(novo_param)
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
 
             # Caso contrário, apenas atualiza a regra atual
+            dados_anteriores = _snapshot_parametro_cobranca(param)
             serializer = self.get_serializer(param, data=request.data, partial=True)
             serializer.is_valid(raise_exception=True)
-            serializer.save()
+            parametro = serializer.save()
+            registrar_auditoria(
+                entidade="ParametroCobranca",
+                registro_id=parametro.pk,
+                acao="UPDATE",
+                request=request,
+                condominio=condominio,
+                dados_anteriores=dados_anteriores,
+                dados_novos=_snapshot_parametro_cobranca(parametro),
+                detalhes="Parâmetro de cobrança atualizado pela ação atual.",
+            )
             return Response(serializer.data)
 
         serializer = self.get_serializer(param)
@@ -989,7 +1455,7 @@ class AcordoDescontoCotaViewSet(viewsets.ModelViewSet):
         condominios = get_request_condominios(self.request)
         if condominios is None:
             return self.queryset
-        return self.queryset.filter(cota__unidade__condominio_id__in=condominios)
+        return self.queryset.filter(cota__unidade__condominio_id__in=condominios).select_related("cota", "cota__unidade", "cota__periodo")
 
     def _validate_write(self, cota):
         cid = cota.unidade.condominio_id
@@ -1001,11 +1467,46 @@ class AcordoDescontoCotaViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         self._validate_write(serializer.validated_data["cota"])
-        serializer.save(sindico_autorizador=self.request.user)
+        acordo = serializer.save(sindico_autorizador=self.request.user)
+        registrar_auditoria(
+            entidade="AcordoDescontoCota",
+            registro_id=acordo.pk,
+            acao="CREATE",
+            request=self.request,
+            condominio=acordo.cota.unidade.condominio,
+            dados_novos=_snapshot_acordo(acordo),
+            detalhes="Acordo de desconto criado.",
+        )
 
     def perform_update(self, serializer):
         self._validate_write(serializer.validated_data.get("cota", serializer.instance.cota))
-        serializer.save()
+        dados_anteriores = _snapshot_acordo(serializer.instance)
+        acordo = serializer.save()
+        registrar_auditoria(
+            entidade="AcordoDescontoCota",
+            registro_id=acordo.pk,
+            acao="UPDATE",
+            request=self.request,
+            condominio=acordo.cota.unidade.condominio,
+            dados_anteriores=dados_anteriores,
+            dados_novos=_snapshot_acordo(acordo),
+            detalhes="Acordo de desconto atualizado.",
+        )
+
+    def perform_destroy(self, instance):
+        registro_id = instance.pk
+        condominio = instance.cota.unidade.condominio
+        dados_anteriores = _snapshot_acordo(instance)
+        instance.delete()
+        registrar_auditoria(
+            entidade="AcordoDescontoCota",
+            registro_id=registro_id,
+            acao="DELETE",
+            request=self.request,
+            condominio=condominio,
+            dados_anteriores=dados_anteriores,
+            detalhes="Acordo de desconto excluído.",
+        )
 
 
 class HistoricoNotificacaoCobrancaViewSet(viewsets.ReadOnlyModelViewSet):
@@ -1024,7 +1525,7 @@ class HistoricoNotificacaoCobrancaViewSet(viewsets.ReadOnlyModelViewSet):
         unidade_id = self.request.query_params.get("unidade")
         if unidade_id:
             qs = qs.filter(unidade_id=unidade_id)
-        return qs
+        return qs.select_related("unidade", "enviado_por")
 
 
 class BaixaCotaAtrasadaView(APIView):
@@ -1034,6 +1535,55 @@ class BaixaCotaAtrasadaView(APIView):
     """
     permission_classes = [permissions.IsAuthenticated, CobrancaModulePermission]
 
+    @extend_schema(
+        summary="Dá baixa em uma cota em atraso",
+        request=inline_serializer(
+            name="BaixaCotaAtrasadaPayload",
+            fields={
+                "data_pagamento": serializers.DateField(required=False),
+                "valor_pago": serializers.DecimalField(
+                    max_digits=12, decimal_places=2, required=False
+                ),
+                "cota": serializers.DecimalField(
+                    max_digits=12, decimal_places=2, required=False
+                ),
+                "juros_multa": serializers.DecimalField(
+                    max_digits=12, decimal_places=2, required=False
+                ),
+                "observacao": serializers.CharField(required=False),
+                "comprovante": serializers.FileField(required=False),
+            },
+        ),
+        responses={
+            200: inline_serializer(
+                name="BaixaCotaAtrasadaResponse",
+                fields={
+                    "message": serializers.CharField(),
+                    "cota": serializers.DictField(),
+                    "receitas_extras_geradas": serializers.IntegerField(),
+                    "periodo_destino_id": serializers.IntegerField(allow_null=True),
+                },
+            ),
+            400: inline_serializer(
+                name="BaixaCotaAtrasadaBadRequest",
+                fields={
+                    "error": serializers.CharField(required=False),
+                    "detail": serializers.JSONField(required=False),
+                },
+            ),
+            403: inline_serializer(
+                name="BaixaCotaAtrasadaForbidden",
+                fields={"error": serializers.CharField()},
+            ),
+            409: inline_serializer(
+                name="BaixaCotaAtrasadaConflict",
+                fields={
+                    "error": serializers.CharField(),
+                    "code": serializers.CharField(),
+                },
+            ),
+        },
+    )
     def post(self, request, cota_id):
         cota = get_object_or_404(ReceitaCota.objects.select_related("periodo", "unidade"), id=cota_id)
 
@@ -1087,7 +1637,8 @@ class BaixaCotaAtrasadaView(APIView):
                 juros_multa_val=juros_multa_val,
                 observacao=observacao,
                 comprovante_file=comprovante,
-                usuario=request.user
+                usuario=request.user,
+                request=request,
             )
         except ConflitoEstadoFinanceiroError as e:
             return Response({"error": str(e), "code": "conflict"}, status=status.HTTP_409_CONFLICT)
@@ -1110,6 +1661,49 @@ class BaixaCotasAtrasadasLoteView(APIView):
     """
     permission_classes = [permissions.IsAuthenticated, CobrancaModulePermission]
 
+    @extend_schema(
+        summary="Dá baixa em várias cotas em atraso em lote",
+        request=inline_serializer(
+            name="BaixaCotasAtrasadasLotePayload",
+            fields={
+                "itens": serializers.ListField(
+                    child=serializers.DictField(), required=False
+                ),
+                "cota_ids": serializers.ListField(
+                    child=serializers.IntegerField(), required=False
+                ),
+                "data_pagamento": serializers.DateField(required=False),
+                "observacao": serializers.CharField(required=False),
+            },
+        ),
+        responses={
+            200: inline_serializer(
+                name="BaixaCotasAtrasadasLoteResponse",
+                fields={
+                    "message": serializers.CharField(),
+                    "cotas_ids": serializers.ListField(
+                        child=serializers.IntegerField()
+                    ),
+                },
+            ),
+            400: inline_serializer(
+                name="BaixaCotasAtrasadasLoteBadRequest",
+                fields={"error": serializers.CharField()},
+            ),
+            403: inline_serializer(
+                name="BaixaCotasAtrasadasLoteForbidden",
+                fields={"error": serializers.CharField()},
+            ),
+            404: inline_serializer(
+                name="BaixaCotasAtrasadasLoteNotFound",
+                fields={"error": serializers.CharField()},
+            ),
+            409: inline_serializer(
+                name="BaixaCotasAtrasadasLoteConflict",
+                fields={"error": serializers.CharField()},
+            ),
+        },
+    )
     def post(self, request):
         itens_data = request.data.get("itens")
         cota_ids = request.data.get("cota_ids", [])
@@ -1176,7 +1770,8 @@ class BaixaCotasAtrasadasLoteView(APIView):
                         cota_val=cota_val,
                         juros_multa_val=juros_multa,
                         observacao=obs_item,
-                        usuario=request.user
+                        usuario=request.user,
+                        request=request,
                     )
 
                     atualizadas += 1
@@ -1200,6 +1795,44 @@ class PrepararLinksWhatsAppBoletosView(APIView):
     """
     permission_classes = [permissions.IsAuthenticated, CobrancaModulePermission]
 
+    @extend_schema(
+        summary="Prepara links públicos de boletos e avisos para WhatsApp",
+        request=inline_serializer(
+            name="PrepararLinksWhatsAppBoletosPayload",
+            fields={
+                "payload": serializers.JSONField(required=False),
+                "condominio": serializers.IntegerField(required=False),
+                "condominio_id": serializers.IntegerField(required=False),
+                "periodo_id": serializers.IntegerField(required=False),
+                "mes_referencia": serializers.CharField(required=False),
+                "data_vencimento": serializers.CharField(required=False),
+                "dias_validade": serializers.IntegerField(required=False),
+                "unidades_inadimplentes_ids": serializers.ListField(
+                    child=serializers.IntegerField(), required=False
+                ),
+            },
+        ),
+        responses={
+            200: inline_serializer(
+                name="PrepararLinksWhatsAppBoletosResponse",
+                fields={
+                    "sucesso": serializers.BooleanField(),
+                    "dias_validade": serializers.IntegerField(),
+                    "total_boletos_salvos": serializers.IntegerField(),
+                    "boletos_por_unidade": serializers.DictField(),
+                    "avisos_por_unidade": serializers.DictField(),
+                },
+            ),
+            400: inline_serializer(
+                name="PrepararLinksWhatsAppBoletosBadRequest",
+                fields={"detail": serializers.JSONField()},
+            ),
+            403: inline_serializer(
+                name="PrepararLinksWhatsAppBoletosForbidden",
+                fields={"detail": serializers.CharField()},
+            ),
+        },
+    )
     def post(self, request):
         limpar_boletos_publicos_expirados()
 
@@ -1317,6 +1950,23 @@ class PublicoDownloadBoletoPdfView(APIView):
     authentication_classes = []
     permission_classes = [permissions.AllowAny]
 
+    @extend_schema(
+        summary="Download público do PDF do boleto por token",
+        responses={
+            200: OpenApiResponse(
+                response=OpenApiTypes.BINARY,
+                description="PDF do boleto.",
+            ),
+            404: OpenApiResponse(
+                response=OpenApiTypes.STR,
+                description="Link inválido/expirado ou arquivo ausente (HTML ou texto).",
+            ),
+            410: OpenApiResponse(
+                response=OpenApiTypes.STR,
+                description="Link expirado (HTML).",
+            ),
+        },
+    )
     def get(self, request, token):
         registro = BoletoTemporarioPublico.objects.select_related("unidade", "condominio").filter(token=token).first()
         if not registro:
@@ -1385,6 +2035,27 @@ class PublicoDownloadAvisoDebitoPdfView(APIView):
     authentication_classes = []
     permission_classes = [permissions.AllowAny]
 
+    @extend_schema(
+        summary="Download público do PDF do aviso de débito por token assinado",
+        responses={
+            200: OpenApiResponse(
+                response=OpenApiTypes.BINARY,
+                description="PDF do aviso de débito.",
+            ),
+            400: OpenApiResponse(
+                response=OpenApiTypes.STR,
+                description="Token inválido ou corrompido (HTML).",
+            ),
+            404: OpenApiResponse(
+                response=OpenApiTypes.STR,
+                description="Unidade não encontrada (texto).",
+            ),
+            410: OpenApiResponse(
+                response=OpenApiTypes.STR,
+                description="Link expirado (HTML).",
+            ),
+        },
+    )
     def get(self, request, token):
         try:
             payload = validar_token_aviso_debito(token)

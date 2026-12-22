@@ -14,10 +14,12 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.db import DatabaseError, OperationalError, connections
-from rest_framework import permissions, status
+from rest_framework import permissions, serializers, status
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, extend_schema, inline_serializer
 
 from config.db_switcher import (
     get_active_target_name,
@@ -177,6 +179,25 @@ class DatabaseConnectionStatusView(APIView):
 
     permission_classes = [permissions.AllowAny]
 
+    @extend_schema(
+        summary="Status da conexão com os bancos Local e Turso",
+        parameters=[
+            OpenApiParameter(
+                name="probe",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Se '1', 'true' ou 'yes', inclui o diagnóstico de conexão (apenas superuser).",
+            ),
+        ],
+        responses={
+            200: OpenApiTypes.OBJECT,
+            404: inline_serializer(
+                name="DatabaseConnectionStatusNotFound",
+                fields={"detail": serializers.CharField()},
+            ),
+        },
+    )
     def get(self, request):
         if not _is_local_request(request):
             return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
@@ -210,6 +231,33 @@ class DatabaseConnectionStatusView(APIView):
 
         return Response(payload)
 
+    @extend_schema(
+        summary="Salva credenciais do Turso e/ou define o banco padrão",
+        request=inline_serializer(
+            name="DatabaseConnectionStatusPayload",
+            fields={
+                "action": serializers.CharField(
+                    required=False,
+                    help_text="'save' (padrão) ou 'clear_turso'.",
+                ),
+                "turso_url": serializers.CharField(required=False),
+                "turso_auth_token": serializers.CharField(required=False),
+                "clear_token": serializers.BooleanField(required=False),
+                "default_target": serializers.CharField(
+                    required=False,
+                    help_text="'local' ou 'turso'.",
+                ),
+            },
+        ),
+        responses={
+            200: OpenApiTypes.OBJECT,
+            400: OpenApiTypes.OBJECT,
+            403: inline_serializer(
+                name="DatabaseConnectionStatusForbidden",
+                fields={"detail": serializers.CharField()},
+            ),
+        },
+    )
     def post(self, request):
         _ensure_local_superuser_or_status_read(request, require_superuser=True)
 
@@ -300,6 +348,30 @@ class DatabaseTestConnectionView(APIView):
 
     permission_classes = [permissions.AllowAny]
 
+    @extend_schema(
+        summary="Testa uma conexão Turso",
+        request=inline_serializer(
+            name="DatabaseTestConnectionPayload",
+            fields={
+                "turso_url": serializers.CharField(
+                    required=False,
+                    help_text="URL do Turso; se omitida, usa a credencial salva.",
+                ),
+                "turso_auth_token": serializers.CharField(
+                    required=False,
+                    help_text="Auth token; se omitido, usa a credencial salva.",
+                ),
+            },
+        ),
+        responses={
+            200: OpenApiTypes.OBJECT,
+            400: OpenApiTypes.OBJECT,
+            403: inline_serializer(
+                name="DatabaseTestConnectionForbidden",
+                fields={"detail": serializers.CharField()},
+            ),
+        },
+    )
     def post(self, request):
         _ensure_local_superuser_or_status_read(request, require_superuser=True)
 
@@ -379,6 +451,18 @@ class DatabaseMigrateTursoView(APIView):
 
     permission_classes = [permissions.AllowAny]
 
+    @extend_schema(
+        summary="Aplica as migrações no banco Turso",
+        request=None,
+        responses={
+            200: OpenApiTypes.OBJECT,
+            400: OpenApiTypes.OBJECT,
+            403: inline_serializer(
+                name="DatabaseMigrateTursoForbidden",
+                fields={"detail": serializers.CharField()},
+            ),
+        },
+    )
     def post(self, request):
         su = _ensure_local_superuser_or_status_read(request, require_superuser=True)
 
@@ -440,6 +524,25 @@ class DatabaseSyncDataView(APIView):
 
     permission_classes = [permissions.AllowAny]
 
+    @extend_schema(
+        summary="Sincroniza dados entre o banco Local e o Turso",
+        request=inline_serializer(
+            name="DatabaseSyncDataPayload",
+            fields={
+                "direction": serializers.CharField(
+                    help_text="'local_to_turso' ou 'turso_to_local'."
+                ),
+            },
+        ),
+        responses={
+            200: OpenApiTypes.OBJECT,
+            400: OpenApiTypes.OBJECT,
+            403: inline_serializer(
+                name="DatabaseSyncDataForbidden",
+                fields={"detail": serializers.CharField()},
+            ),
+        },
+    )
     def post(self, request):
         _ensure_local_superuser_or_status_read(request, require_superuser=True)
 

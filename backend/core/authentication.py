@@ -12,6 +12,7 @@ from django.conf import settings
 from django.db import DatabaseError, OperationalError
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.exceptions import AuthenticationFailed
+from drf_spectacular.extensions import OpenApiAuthenticationExtension
 
 logger = logging.getLogger(__name__)
 
@@ -67,3 +68,17 @@ class SwitchableDBJWTAuthentication(JWTAuthentication):
                         continue
 
             raise
+
+
+class SwitchableDBJWTAuthenticationScheme(OpenApiAuthenticationExtension):
+    """Declara o esquema Bearer JWT usado pela autenticação alternável de banco."""
+
+    target_class = "core.authentication.SwitchableDBJWTAuthentication"
+    name = "jwtAuth"
+
+    def get_security_definition(self, auto_schema):
+        return {
+            "type": "http",
+            "scheme": "bearer",
+            "bearerFormat": "JWT",
+        }

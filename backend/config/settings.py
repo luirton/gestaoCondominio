@@ -47,6 +47,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     # Third party apps
     "rest_framework",
+    "drf_spectacular",
     "rest_framework_simplejwt",
     "rest_framework_simplejwt.token_blacklist",
     "corsheaders",
@@ -206,13 +207,14 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": (
         "rest_framework.permissions.IsAuthenticated",
     ),
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     "DEFAULT_FILTER_BACKENDS": (
         "django_filters.rest_framework.DjangoFilterBackend",
         "rest_framework.filters.SearchFilter",
         "rest_framework.filters.OrderingFilter",
     ),
     "DEFAULT_PAGINATION_CLASS": "core.pagination.StandardFlexiblePagination",
-    "PAGE_SIZE": 500,
+    "PAGE_SIZE": 50,
     "DEFAULT_THROTTLE_CLASSES": (
         "core.throttles.ConditionalAnonRateThrottle",
         "core.throttles.ConditionalUserRateThrottle",
@@ -225,6 +227,21 @@ REST_FRAMEWORK = {
         "auth_refresh": os.getenv("THROTTLE_RATE_AUTH_REFRESH", "30/min"),
         "auth_password_reset": os.getenv("THROTTLE_RATE_AUTH_RESET", "5/hour"),
         "auth_register": os.getenv("THROTTLE_RATE_AUTH_REGISTER", "5/hour"),
+    },
+}
+
+# Documentação da API (OpenAPI 3 + Swagger UI)
+ENABLE_API_DOCS = (not IS_PRODUCTION) or os.getenv("ENABLE_API_DOCS", "False").lower() in ("true", "1", "yes")
+SPECTACULAR_SETTINGS = {
+    "TITLE": "CondoGestão API",
+    "DESCRIPTION": "API multi-tenant de gestão condominial, prestação de contas, cobrança e reservas.",
+    "VERSION": "2.0.0",
+    "SERVE_INCLUDE_SCHEMA": False,
+    "COMPONENT_SPLIT_REQUEST": True,
+    "SERVE_PERMISSIONS": ["core.permissions.IsSuperUser"],
+    "SCHEMA_PATH_PREFIX": r"/api/",
+    "ENUM_NAME_OVERRIDES": {
+        "PerfilCodigoEnum": "core.serializers.PERFIL_CODIGO_ENUM_OVERRIDE",
     },
 }
 

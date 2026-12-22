@@ -17,7 +17,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { BarChart3, Home, CalendarCheck2, Info } from 'lucide-vue-next'
 import BaseModal from '@/components/ui/BaseModal.vue'
 import { useAuthStore } from '@/stores/auth'
-import apiClient from '@/api/client'
+import authApi from '@/api/auth'
 import { maskCPF } from '@/utils/masks'
 const router=useRouter(), route=useRoute(), authStore=useAuthStore()
 const username=ref(''), password=ref(''), loading=ref(false), errorMessage=ref(''), showForgotModal=ref(false), forgotCpf=ref(''), forgotLoading=ref(false), forgotErrorMessage=ref(''), forgotSuccessMessage=ref('')
@@ -26,6 +26,6 @@ const onLoginInput=()=>{const val=username.value||'';if(val&&/^[\d.\-]+$/.test(v
 const openForgotModal=()=>{forgotErrorMessage.value='';forgotSuccessMessage.value='';const digits=String(username.value||'').replace(/\D/g,'');forgotCpf.value=digits.length===11?maskCPF(digits):'';showForgotModal.value=true}
 const closeForgotModal=()=>{showForgotModal.value=false;forgotErrorMessage.value='';forgotSuccessMessage.value=''}
 const onForgotCpfInput=()=>forgotCpf.value=maskCPF(forgotCpf.value)
-const handleForgotSubmit=async()=>{forgotErrorMessage.value='';forgotSuccessMessage.value='';forgotLoading.value=true;try{const res=await apiClient.post('/auth/password-reset/',{cpf:forgotCpf.value});forgotSuccessMessage.value=res.data?.detail||'Enviamos o link de recuperação para o e-mail vinculado ao seu CPF.'}catch(err){forgotErrorMessage.value=err.response?.data?.detail||'Não foi possível enviar o e-mail de recuperação. Verifique o CPF informado.'}finally{forgotLoading.value=false}}
+const handleForgotSubmit=async()=>{forgotErrorMessage.value='';forgotSuccessMessage.value='';forgotLoading.value=true;try{const res=await authApi.requestPasswordReset({cpf:forgotCpf.value});forgotSuccessMessage.value=res.data?.detail||'Enviamos o link de recuperação para o e-mail vinculado ao seu CPF.'}catch(err){forgotErrorMessage.value=err.response?.data?.detail||'Não foi possível enviar o e-mail de recuperação. Verifique o CPF informado.'}finally{forgotLoading.value=false}}
 const handleSubmit=async()=>{loading.value=true;errorMessage.value='';try{await authStore.login(username.value,password.value);router.push(['CONDOMINO','INQUILINO'].includes(authStore.currentRole)?'/meu-espaco':'/')}catch(err){errorMessage.value=authStore.error||'Falha na autenticação. Verifique suas credenciais.'}finally{loading.value=false}}
 </script>

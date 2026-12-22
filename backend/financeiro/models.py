@@ -64,7 +64,7 @@ class PeriodoPrestacao(TimeStampedModel):
     )
     mes_referencia_rotulo = models.CharField(
         max_length=50,
-        default="SETEMBRO/2026",
+        default="",
         verbose_name="Rótulo do Mês de Referência"
     )
     data_vencimento = models.DateField(
@@ -96,7 +96,7 @@ class PeriodoPrestacao(TimeStampedModel):
     valor_cota_padrao = models.DecimalField(
         max_digits=18,
         decimal_places=2,
-        default=Decimal("380.00"),
+        default=Decimal("0.00"),
         verbose_name="Valor Padrão da Cota (R$)"
     )
     cota_extra = models.DecimalField(
@@ -162,12 +162,14 @@ class PeriodoPrestacao(TimeStampedModel):
     )
     sindico_nome = models.CharField(
         max_length=150,
-        default="JOSÉ MARTINS DA SILVA FILHO",
+        default="",
+        blank=True,
         verbose_name="Nome do Síndico"
     )
     sindico_cpf = models.CharField(
         max_length=18,
-        default="447.260.903-72",
+        default="",
+        blank=True,
         verbose_name="CPF do Síndico"
     )
     data_assinatura = models.DateField(
@@ -198,6 +200,10 @@ class PeriodoPrestacao(TimeStampedModel):
         verbose_name = "Período de Prestação de Contas"
         verbose_name_plural = "Períodos de Prestação de Contas"
         ordering = ["-data_inicio_prestacao"]
+        indexes = [
+            models.Index(fields=["condominio", "status", "-data_inicio_prestacao"], name="idx_periodo_cond_st_dt"),
+            models.Index(fields=["condominio", "data_vencimento"], name="idx_periodo_cond_venc"),
+        ]
 
     def __str__(self):
         return f"{self.mes_referencia_rotulo} ({self.data_inicio_prestacao.strftime('%d/%m/%Y')} a {self.data_fim_prestacao.strftime('%d/%m/%Y')}) - {self.condominio.nome}"
@@ -252,6 +258,7 @@ class PeriodoSaldoConta(TimeStampedModel):
     class Meta:
         verbose_name = "Saldo de Conta no Período"
         verbose_name_plural = "Saldos de Contas no Período"
+        ordering = ["id"]
         constraints = [
             models.UniqueConstraint(
                 fields=["periodo", "conta"],
@@ -324,7 +331,7 @@ class ReceitaCota(TimeStampedModel):
     valor_titulo = models.DecimalField(
         max_digits=12,
         decimal_places=2,
-        default=Decimal("380.00"),
+        default=Decimal("0.00"),
         verbose_name="Valor do Título (R$)"
     )
     data_pagamento = models.DateField(
@@ -381,6 +388,12 @@ class ReceitaCota(TimeStampedModel):
                 condition=models.Q(periodo__isnull=False),
                 name="unique_cota_por_periodo_unidade"
             )
+        ]
+
+        indexes = [
+            models.Index(fields=["unidade", "status", "isento", "data_vencimento"], name="idx_cota_unid_st_is_venc"),
+            models.Index(fields=["periodo", "isento", "data_pagamento"], name="idx_cota_per_is_pgto"),
+            models.Index(fields=["status", "isento", "data_vencimento"], name="idx_cota_st_is_venc"),
         ]
 
     @property
@@ -467,6 +480,9 @@ class ReceitaExtra(TimeStampedModel):
         verbose_name = "Receita Extra / Outras Receitas"
         verbose_name_plural = "Receitas Extras / Outras Receitas"
         ordering = ["data", "descricao"]
+        indexes = [
+            models.Index(fields=["periodo", "tipo"], name="idx_rec_extra_per_tipo"),
+        ]
 
     def __str__(self):
         return f"{self.descricao} - R$ {self.valor}"
@@ -558,6 +574,9 @@ class Despesa(TimeStampedModel):
         verbose_name = "Despesa"
         verbose_name_plural = "Despesas"
         ordering = ["tipo", "data_pagamento", "descricao"]
+        indexes = [
+            models.Index(fields=["periodo", "tipo"], name="idx_desp_per_tipo"),
+        ]
 
     def __str__(self):
         return f"[{self.get_tipo_display()}] {self.descricao} - R$ {self.valor}"
@@ -626,6 +645,12 @@ class SaldoPeriodo(TimeStampedModel):
     observacao_diferenca = models.TextField(
         blank=True, verbose_name="Texto Explicativo da Diferença"
     )
+    saldos_contas_snapshot = models.JSONField(
+        default=list,
+        blank=True,
+        encoder=DjangoJSONEncoder,
+        verbose_name="Snapshot Detalhado de Saldos por Conta",
+    )
     fechado_em = models.DateTimeField(
         verbose_name="Data/Hora do Fechamento"
     )
@@ -682,6 +707,10 @@ class AuditLog(TimeStampedModel):
         verbose_name = "Log de Auditoria Financeira"
         verbose_name_plural = "Logs de Auditoria Financeira"
         ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["condominio", "entidade", "-created_at"], name="idx_audit_cond_ent_dt"),
+            models.Index(fields=["entidade", "registro_id"], name="idx_audit_ent_reg"),
+        ]
 
     def __str__(self):
         return f"[{self.acao}] {self.entidade} #{self.registro_id} por {self.usuario}"
@@ -779,13 +808,13 @@ class ParametroCobranca(TimeStampedModel):
         verbose_name = "Parâmetro de Cobrança do Condomínio"
         verbose_name_plural = "Parâmetros de Cobrança do Condomínio"
         ordering = ["-data_inicio"]
+        indexes = [
+            models.Index(fields=["condominio", "data_inicio", "data_fim"], name="idx_param_cob_cond_vig"),
+        ]
 
     def __str__(self):
         status_vig = "Ativa" if not self.data_fim else f"Até {self.data_fim}"
         return f"Parâmetro Cobrança ({self.data_inicio} - {status_vig}) - {self.condominio.nome}"
-
-    def __str__(self):
-        return f"Parâmetros de Cobrança - {self.condominio.nome}"
 
 
 class AcordoDescontoCota(TimeStampedModel):
@@ -845,6 +874,9 @@ class AcordoDescontoCota(TimeStampedModel):
         verbose_name = "Acordo / Desconto em Cota"
         verbose_name_plural = "Acordos / Descontos em Cotas"
         ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["cota", "status", "-created_at"], name="idx_acordo_cota_st_dt"),
+        ]
 
     def __str__(self):
         return f"Acordo Cota {self.cota.unidade.identificador} - R$ {self.valor_acordado} ({self.get_status_display()})"
@@ -966,6 +998,9 @@ class HistoricoNotificacaoCobranca(TimeStampedModel):
         verbose_name = "Histórico de Notificação de Cobrança"
         verbose_name_plural = "Históricos de Notificações de Cobrança"
         ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["condominio", "unidade", "-created_at"], name="idx_hist_cob_cond_unid"),
+        ]
 
     def __str__(self):
         return f"Notificação {self.unidade.identificador} em {self.created_at.strftime('%d/%m/%Y %H:%M')}"

@@ -223,6 +223,10 @@ class VinculoPessoaUnidade(TimeStampedModel):
                 name="unique_vinculo_ativo_pessoa_unidade_tipo",
             ),
         ]
+        indexes = [
+            models.Index(fields=["unidade", "data_fim", "responsavel"], name="idx_vinc_unid_fim_resp"),
+            models.Index(fields=["pessoa", "data_fim"], name="idx_vinc_pess_fim"),
+        ]
 
     def __str__(self):
         status = "Ativo" if not self.data_fim else f"Até {self.data_fim}"
@@ -281,6 +285,9 @@ class Funcionario(TimeStampedModel):
                 name="unique_funcionario_ativo_por_cargo",
             ),
         ]
+        indexes = [
+            models.Index(fields=["condominio", "ativo"], name="idx_func_cond_at"),
+        ]
 
     def __str__(self):
         return f"{self.pessoa.nome} - {self.get_cargo_display()} ({self.condominio.nome})"
@@ -338,6 +345,10 @@ class CargoCondominial(TimeStampedModel):
                 condition=models.Q(ativo=True, data_fim__isnull=True),
                 name="unique_pessoa_cargo_ativo_por_condominio",
             ),
+        ]
+        indexes = [
+            models.Index(fields=["condominio", "ativo", "cargo"], name="idx_cargo_cond_at_cargo"),
+            models.Index(fields=["pessoa", "ativo"], name="idx_cargo_pess_at"),
         ]
 
     def __str__(self):
@@ -434,6 +445,9 @@ class UsuarioCondominio(TimeStampedModel):
             )
         ]
         ordering = ["usuario__username", "condominio__nome"]
+        indexes = [
+            models.Index(fields=["usuario", "ativo", "condominio"], name="idx_ucond_usr_at_cond"),
+        ]
 
     def __str__(self):
         return f"{self.usuario.username} - {self.condominio.nome} ({self.perfil.nome})"

@@ -1,5 +1,6 @@
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
+from typing import Any, Optional
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
@@ -26,6 +27,9 @@ from .permissions import (get_user_profiles, subsindico_has_full_access,
 from .email_utils import validate_smtp_target
 
 Usuario = get_user_model()
+
+# Alias importável usado por SPECTACULAR_SETTINGS["ENUM_NAME_OVERRIDES"].
+PERFIL_CODIGO_ENUM_OVERRIDE = Perfil.CodigoPerfil.choices
 
 
 # ---------------------------------------------------------------------------
@@ -262,11 +266,13 @@ class CondominioSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
 
-    def get_total_unidades(self, obj):
-        return obj.unidades.count()
+    def get_total_unidades(self, obj) -> int:
+        annotated = getattr(obj, "total_unidades_ann", None)
+        return annotated if annotated is not None else obj.unidades.count()
 
-    def get_total_funcionarios(self, obj):
-        return obj.funcionarios.filter(ativo=True).count()
+    def get_total_funcionarios(self, obj) -> int:
+        annotated = getattr(obj, "total_funcionarios_ann", None)
+        return annotated if annotated is not None else obj.funcionarios.filter(ativo=True).count()
 
 
 # ---------------------------------------------------------------------------
@@ -370,47 +376,66 @@ class PessoaSerializer(serializers.ModelSerializer):
 
         return attrs
 
-    def get_tem_usuario(self, obj):
-        return hasattr(obj, "usuario") and obj.usuario is not None
+    def _get_vinculos_ativos(self, obj):
+        prefetched = getattr(obj, "vinculos_ativos_prefetched", None)
+        return prefetched if prefetched is not None else obj.vinculos_unidade.filter(data_fim__isnull=True).select_related("unidade__condominio")
 
-    def get_usuario_id(self, obj):
-        return obj.usuario.id if hasattr(obj, "usuario") and obj.usuario else None
+    def _get_funcionarios_ativos(self, obj):
+        prefetched = getattr(obj, "funcionarios_ativos_prefetched", None)
+        return prefetched if prefetched is not None else obj.dados_funcionario.filter(ativo=True).select_related("condominio")
 
-    def get_condominio_id(self, obj):
-        v = obj.vinculos_unidade.filter(data_fim__isnull=True).select_related("unidade__condominio").first()
+    def _get_primeiro_vinculo_ativo(self, obj):
+        prefetched = getattr(obj, "vinculos_ativos_prefetched", None)
+        if prefetched is not None:
+            return prefetched[0] if prefetched else None
+        return obj.vinculos_unidade.filter(data_fim__isnull=True).select_related("unidade__condominio").first()
+
+    def _get_primeiro_funcionario_ativo(self, obj):
+        prefetched = getattr(obj, "funcionarios_ativos_prefetched", None)
+        if prefetched is not None:
+            return prefetched[0] if prefetched else None
+        return obj.dados_funcionario.filter(ativo=True).select_related("condominio").first()
+
+    def get_tem_usuario(self, obj) -> bool:
+        try:
+            u = obj.usuario
+        except Usuario.DoesNotExist:
+            u = None
+        return u is not None
+
+    def get_usuario_id(self, obj) -> Optional[int]:
+        try:
+            u = obj.usuario
+        except Usuario.DoesNotExist:
+            u = None
+        return u.id if u is not None else None
+
+    def get_condominio_id(self, obj) -> Optional[int]:
+        v = self._get_primeiro_vinculo_ativo(obj)
         if v and v.unidade and v.unidade.condominio:
             return v.unidade.condominio.id
-        f = getattr(obj, "dados_funcionario", None)
-        if f and hasattr(f, "first") and f.filter(ativo=True).exists():
-            return f.filter(ativo=True).first().condominio_id
-        return None
+        f = self._get_primeiro_funcionario_ativo(obj)
+        return f.condominio_id if f else None
 
-    def get_condominio_nome(self, obj):
-        v = obj.vinculos_unidade.filter(data_fim__isnull=True).select_related("unidade__condominio").first()
+    def get_condominio_nome(self, obj) -> Optional[str]:
+        v = self._get_primeiro_vinculo_ativo(obj)
         if v and v.unidade and v.unidade.condominio:
             return v.unidade.condominio.nome
-        f = getattr(obj, "dados_funcionario", None)
-        if f and hasattr(f, "first") and f.filter(ativo=True).exists():
-            return f.filter(ativo=True).first().condominio.nome
-        return None
+        f = self._get_primeiro_funcionario_ativo(obj)
+        return f.condominio.nome if f and f.condominio else None
 
-    def get_unidade_identificador(self, obj):
-        v = obj.vinculos_unidade.filter(data_fim__isnull=True).select_related("unidade").first()
+    def get_unidade_identificador(self, obj) -> Optional[str]:
+        v = self._get_primeiro_vinculo_ativo(obj)
         return v.unidade.identificador if v and v.unidade else None
 
-    def get_unidades_vinculadas(self, obj):
-        vinculos = obj.vinculos_unidade.filter(data_fim__isnull=True).select_related("unidade__condominio")
+    def get_unidades_vinculadas(self, obj) -> list[dict[str, Any]]:
         return [
-            {
-                "vinculo_id": v.id,
-                "unidade_id": v.unidade.id,
-                "unidade_identificador": v.unidade.identificador,
-                "condominio_id": v.unidade.condominio.id,
-                "condominio_nome": v.unidade.condominio.nome,
-                "tipo": v.tipo,
-                "responsavel": v.responsavel,
-            }
-            for v in vinculos
+            {"vinculo_id": v.id, "unidade_id": v.unidade.id,
+             "unidade_identificador": v.unidade.identificador,
+             "condominio_id": v.unidade.condominio.id,
+             "condominio_nome": v.unidade.condominio.nome,
+             "tipo": v.tipo, "responsavel": v.responsavel}
+            for v in self._get_vinculos_ativos(obj)
         ]
 
     def create(self, validated_data):
@@ -549,8 +574,10 @@ class UnidadeSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
 
-    def get_moradores_ativos(self, obj):
-        vinculos = obj.vinculos.filter(data_fim__isnull=True).select_related("pessoa")
+    def get_moradores_ativos(self, obj) -> list[dict[str, Any]]:
+        vinculos = getattr(obj, "vinculos_ativos_prefetched", None)
+        if vinculos is None:
+            vinculos = obj.vinculos.filter(data_fim__isnull=True).select_related("pessoa")
         return [
             {
                 "id": v.id,
@@ -779,21 +806,7 @@ class UsuarioSerializer(serializers.ModelSerializer):
                 raise PermissionDenied("Você não pode conceder acesso total de síndico.")
         return attrs
 
-    def create(self, validated_data):
-        request = self.context.get("request")
-        if not getattr(getattr(request, "user", None), "is_superuser", False):
-            validated_data.pop("is_staff", None)
-            validated_data.pop("is_superuser", None)
-        return super().create(validated_data)
-
-    def update(self, instance, validated_data):
-        request = self.context.get("request")
-        if not getattr(getattr(request, "user", None), "is_superuser", False):
-            validated_data.pop("is_staff", None)
-            validated_data.pop("is_superuser", None)
-        return super().update(instance, validated_data)
-
-    def get_vinculos_condominios(self, obj):
+    def get_vinculos_condominios(self, obj) -> list[dict[str, Any]]:
         allowed_condos = self.context.get("allowed_condos")
         items = []
         condos_explicitos = set()
@@ -997,10 +1010,10 @@ class ConfiguracaoSMTPSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["created_at", "updated_at"]
 
-    def get_possui_senha(self, obj):
+    def get_possui_senha(self, obj) -> bool:
         return bool(obj.senha_smtp)
 
-    def get_criptografia_display(self, obj):
+    def get_criptografia_display(self, obj) -> str:
         if obj.usar_tls:
             return "STARTTLS (TLS)"
         if obj.usar_ssl:
@@ -1114,7 +1127,7 @@ class BloqueioEspacoSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["condominio", "criado_por", "created_at", "updated_at"]
 
-    def get_criado_por_nome(self, obj):
+    def get_criado_por_nome(self, obj) -> str:
         if not obj.criado_por:
             return "Administração"
         if getattr(obj.criado_por, "pessoa", None):
@@ -1201,25 +1214,28 @@ class ReservaEspacoSerializer(serializers.ModelSerializer):
 
         user_unidades = self.context.get("user_unidades_ids")
         if user_unidades is None:
-            if getattr(user, "pessoa", None):
-                user_unidades = set(
-                    user.pessoa.vinculos_unidade.filter(data_fim__isnull=True).values_list("unidade_id", flat=True)
-                )
+            from .permissions import _get_perm_cache
+            cache = _get_perm_cache(request)
+            key = ("user_unidades_ids", user.pk)
+            if cache is not None and key in cache:
+                user_unidades = cache[key]
             else:
-                user_unidades = set()
+                user_unidades = set(user.pessoa.vinculos_unidade.filter(data_fim__isnull=True).values_list("unidade_id", flat=True)) if getattr(user, "pessoa", None) else set()
+                if cache is not None:
+                    cache[key] = user_unidades
 
         is_owner = (obj.solicitante_id == user.id) or (obj.unidade_id in user_unidades)
         return is_gestor, is_equipe_leitura, is_owner
 
-    def get_minha_reserva(self, obj):
+    def get_minha_reserva(self, obj) -> bool:
         _is_gestor, _is_equipe, is_owner = self._context_access(obj)
         return bool(is_owner)
 
-    def get_pode_gerenciar(self, obj):
+    def get_pode_gerenciar(self, obj) -> bool:
         is_gestor, _is_equipe, is_owner = self._context_access(obj)
         return bool(is_gestor or is_owner)
 
-    def get_responsavel_nome(self, obj):
+    def get_responsavel_nome(self, obj) -> str:
         is_gestor, is_equipe, is_owner = self._context_access(obj)
         if not (is_gestor or is_equipe or is_owner):
             return ""
@@ -1229,7 +1245,7 @@ class ReservaEspacoSerializer(serializers.ModelSerializer):
             return obj.solicitante.get_full_name() or obj.solicitante.username
         return ""
 
-    def get_responsavel_telefone(self, obj):
+    def get_responsavel_telefone(self, obj) -> str:
         is_gestor, _is_equipe, is_owner = self._context_access(obj)
         if not (is_gestor or is_owner):
             return ""
@@ -1237,7 +1253,7 @@ class ReservaEspacoSerializer(serializers.ModelSerializer):
             return obj.pessoa_responsavel.telefone or ""
         return ""
 
-    def get_responsavel_email(self, obj):
+    def get_responsavel_email(self, obj) -> str:
         is_gestor, _is_equipe, is_owner = self._context_access(obj)
         if not (is_gestor or is_owner):
             return ""
@@ -1247,7 +1263,7 @@ class ReservaEspacoSerializer(serializers.ModelSerializer):
             return obj.solicitante.email
         return ""
 
-    def get_atualizado_por_nome(self, obj):
+    def get_atualizado_por_nome(self, obj) -> str:
         is_gestor, _is_equipe, is_owner = self._context_access(obj)
         if not (is_gestor or is_owner) or not obj.atualizado_por:
             return ""

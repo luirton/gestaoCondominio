@@ -30,6 +30,9 @@ jobs:
       - run: python -B manage.py makemigrations --check --dry-run
         env:
           DJANGO_TESTING: "1"
+      - run: python -B manage.py spectacular --file /tmp/openapi-schema.yml --validate --fail-on-warn
+        env:
+          DJANGO_TESTING: "1"
       - run: python -B manage.py test --verbosity=2
         env:
           DJANGO_TESTING: "1"

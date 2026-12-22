@@ -1164,7 +1164,10 @@
 <script setup>
 import { ref, reactive, computed, onMounted } from "vue"
 import { useAuthStore } from "@/stores/auth"
-import apiClient from "@/api/client"
+import authApi from "@/api/auth"
+import unidadesApi from "@/api/unidades"
+import reservasApi from "@/api/reservas"
+import { extractResults } from "@/api/pagination"
 
 const authStore = useAuthStore()
 
@@ -1460,10 +1463,10 @@ const mostrarFeedback = (mensagem, tipo = "sucesso") => {
 const carregarEspacosEUnidades = async () => {
   try {
     const [resEspacos, resMe] = await Promise.all([
-      apiClient.get("/espacos-comuns/"),
-      apiClient.get("/auth/me/"),
+      reservasApi.listEspacos(),
+      authApi.getMe(),
     ])
-    espacos.value = resEspacos.data.results || resEspacos.data || []
+    espacos.value = extractResults(resEspacos.data)
     if (espacos.value.length > 0 && !espacoSelecionadoId.value) {
       espacoSelecionadoId.value = espacos.value[0].id
     }
@@ -1479,9 +1482,7 @@ const carregarEspacosEUnidades = async () => {
       }))
 
     if (isGestor.value) {
-      const resUnidades = await apiClient.get("/unidades/")
-      const lista = resUnidades.data.results || resUnidades.data || []
-      todasUnidadesCondominio.value = lista
+      todasUnidadesCondominio.value = await unidadesApi.listAll()
     }
   } catch (err) {
     console.error("Erro ao carregar espaços/unidades:", err)
@@ -1497,13 +1498,13 @@ const carregarCalendarioMes = async () => {
       mes: mesQueryParam.value,
     }
     const [resReservas, resBloqueios, resMinhas] = await Promise.all([
-      apiClient.get("/reservas-espacos/", { params }),
-      apiClient.get("/bloqueios-espacos/", { params }),
-      apiClient.get("/reservas-espacos/", { params: { minhas: "1", ativas: "1" } }),
+      reservasApi.listReservas(params),
+      reservasApi.listBloqueios(params),
+      reservasApi.listReservas({ minhas: "1", ativas: "1" }),
     ])
-    reservasMes.value = resReservas.data.results || resReservas.data || []
-    bloqueiosMes.value = resBloqueios.data.results || resBloqueios.data || []
-    minhasReservasFuturas.value = resMinhas.data.results || resMinhas.data || []
+    reservasMes.value = extractResults(resReservas.data)
+    bloqueiosMes.value = extractResults(resBloqueios.data)
+    minhasReservasFuturas.value = extractResults(resMinhas.data)
   } catch (err) {
     console.error("Erro ao carregar calendário:", err)
   } finally {
@@ -1560,7 +1561,7 @@ const salvarNovaReserva = async () => {
   modalNova.erro = ""
   salvando.value = true
   try {
-    const res = await apiClient.post("/reservas-espacos/", {
+    const res = await reservasApi.createReserva({
       espaco: espacoSelecionadoId.value,
       ...modalNova.form,
     })
@@ -1595,7 +1596,7 @@ const confirmarReagendamento = async () => {
   modalReagendar.erro = ""
   salvando.value = true
   try {
-    const res = await apiClient.post(`/reservas-espacos/${modalReagendar.reserva.id}/reagendar/`, {
+    const res = await reservasApi.reagendarReserva(modalReagendar.reserva.id, {
       nova_data: modalReagendar.nova_data,
       turno: modalReagendar.turno,
       motivo: modalReagendar.motivo,
@@ -1627,7 +1628,7 @@ const confirmarCancelamentoOuRecusa = async () => {
   salvando.value = true
   const endpoint = modalCancelar.modo === "recusar" ? "recusar" : "cancelar"
   try {
-    await apiClient.post(`/reservas-espacos/${modalCancelar.reserva.id}/${endpoint}/`, {
+    await reservasApi.cancelarOuRecusarReserva(modalCancelar.reserva.id, endpoint, {
       motivo: modalCancelar.motivo,
     })
     modalCancelar.aberto = false
@@ -1647,7 +1648,7 @@ const confirmarCancelamentoOuRecusa = async () => {
 const aprovarReserva = async (reserva) => {
   salvando.value = true
   try {
-    await apiClient.post(`/reservas-espacos/${reserva.id}/aprovar/`)
+    await reservasApi.aprovarReserva(reserva.id)
     await carregarCalendarioMes()
     mostrarFeedback(`Reserva da unidade ${reserva.unidade_identificador} aprovada com sucesso!`)
   } catch (err) {
@@ -1670,7 +1671,7 @@ const salvarBloqueio = async () => {
   modalBloqueio.erro = ""
   salvando.value = true
   try {
-    await apiClient.post("/bloqueios-espacos/", {
+    await reservasApi.createBloqueio({
       espaco: espacoSelecionadoId.value,
       data_bloqueio: modalBloqueio.data_bloqueio,
       turno: modalBloqueio.turno,
@@ -1688,7 +1689,7 @@ const salvarBloqueio = async () => {
 
 const removerBloqueio = async (bloqueio) => {
   try {
-    await apiClient.delete(`/bloqueios-espacos/${bloqueio.id}/`)
+    await reservasApi.removeBloqueio(bloqueio.id)
     await carregarCalendarioMes()
     mostrarFeedback(`Bloqueio de ${formatarDataBR(bloqueio.data_bloqueio)} removido.`)
   } catch (err) {
@@ -1744,7 +1745,7 @@ const salvarRegrasEspaco = async () => {
   try {
     if (modalRegras.criandoNovo) {
       const condId = espacoSelecionado.value?.condominio || Number(authStore.activeCondominioId)
-      const res = await apiClient.post("/espacos-comuns/", {
+      const res = await reservasApi.createEspaco({
         condominio: condId,
         ...modalRegras.form,
       })
@@ -1752,7 +1753,7 @@ const salvarRegrasEspaco = async () => {
       espacoSelecionadoId.value = res.data.id
       mostrarFeedback(`Novo espaço "${res.data.nome}" criado com sucesso!`)
     } else {
-      const res = await apiClient.patch(`/espacos-comuns/${espacoSelecionado.value.id}/`, modalRegras.form)
+      const res = await reservasApi.updateEspaco(espacoSelecionado.value.id, modalRegras.form)
       const idx = espacos.value.findIndex((item) => item.id === res.data.id)
       if (idx !== -1) espacos.value[idx] = res.data
       mostrarFeedback("Regras do espaço atualizadas com sucesso!")

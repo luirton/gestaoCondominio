@@ -1,484 +1,507 @@
 <template>
   <div class="space-y-6">
-    <!-- Header com Seletor e Botões de Exportação -->
-    <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
-      <div>
-        <h1 class="text-2xl font-bold text-slate-800 tracking-tight flex items-center gap-2">
-          <span class="p-2 bg-blue-100 text-blue-700 rounded-lg">
-            <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-            </svg>
-          </span>
-          Relatório de Prestação de Contas
-        </h1>
-        <p class="text-sm text-slate-500 mt-1">
-          Espelho oficial da aba PRESTAÇÃO. Relatório balancete para prestação em assembleia e publicação aos moradores.
-        </p>
-      </div>
+    <!-- Barra Superior de Controles (não imprime) -->
+    <div class="print:hidden">
+      <PageHeader
+        variant="clean"
+        title="Relatório de Prestação de Contas"
+        subtitle="Demonstrativo oficial espelhado no PDF para assembleia e publicação aos moradores."
+      >
+        <template #badge>
+          <StatusBadge v-if="currentPeriodo" :label="statusInfo.label" :variant="statusInfo.variant" />
+        </template>
 
-      <div class="flex flex-wrap items-center gap-2">
-        <!-- Seletor de Período -->
-        <select
-          v-if="periodosDisponiveis.length > 0"
-          v-model="selectedPeriodoId"
-          @change="changePeriodo"
-          class="bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm font-semibold text-slate-800 shadow-sm focus:ring-1 focus:ring-blue-500"
-        >
-          <option v-for="p in periodosDisponiveis" :key="p.id" :value="p.id">
-            {{ p.mes_referencia_rotulo }} {{ (authStore.isSindico || authStore.isSubSindico) ? `(${p.status})` : '' }}
-          </option>
-        </select>
+        <template #actions>
+          <div class="flex flex-wrap items-center gap-2">
+            <label for="relatorio-periodo" class="sr-only">Selecionar período de prestação</label>
+            <select
+              id="relatorio-periodo"
+              v-if="periodosDisponiveis.length > 0"
+              v-model="selectedPeriodoId"
+              @change="changePeriodo"
+              class="rounded-xl border border-surface-border bg-white px-3 py-2 text-sm font-semibold text-ink-primary shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600"
+            >
+              <option v-for="p in periodosDisponiveis" :key="p.id" :value="p.id">
+                {{ p.mes_referencia_rotulo }} {{ (authStore.isSindico || authStore.isSubSindico) ? `(${p.status})` : '' }}
+              </option>
+            </select>
 
-        <!-- Botão Exportar PDF -->
-        <button
-          v-if="currentPeriodo"
-          @click="exportPdf"
-          :disabled="exportingPdf"
-          class="inline-flex items-center px-3.5 py-2 bg-rose-700 hover:bg-rose-800 text-white rounded-lg text-sm font-medium transition shadow-sm disabled:opacity-50"
-        >
-          <svg class="w-4 h-4 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
-          </svg>
-          {{ exportingPdf ? 'Gerando...' : 'Exportar PDF' }}
-        </button>
+            <BaseButton v-if="currentPeriodo" variant="danger" size="sm" :loading="exportingPdf" @click="exportPdf">
+              <template #icon-left><FileDown class="h-4 w-4" aria-hidden="true" /></template>
+              Exportar PDF
+            </BaseButton>
 
-        <!-- Botão Exportar Excel -->
-        <button
-          v-if="currentPeriodo"
-          @click="exportExcel"
-          :disabled="exportingExcel"
-          class="inline-flex items-center px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-sm font-medium transition shadow-sm disabled:opacity-50"
-        >
-          <svg class="w-4 h-4 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-          </svg>
-          {{ exportingExcel ? 'Gerando...' : 'Exportar Excel' }}
-        </button>
+            <BaseButton v-if="currentPeriodo" variant="secondary" size="sm" :loading="exportingExcel" @click="exportExcel">
+              <template #icon-left><FileSpreadsheet class="h-4 w-4" aria-hidden="true" /></template>
+              Exportar Excel
+            </BaseButton>
 
-        <!-- Botão Enviar para Todos os Condôminos (Síndico e Subsíndico) -->
-        <button
-          v-if="(authStore.isSindico || authStore.isSubSindico) && currentPeriodo"
-          @click="abrirModalEnvioEmail"
-          class="inline-flex items-center px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium transition shadow-sm cursor-pointer"
-        >
-          <svg class="w-4 h-4 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-          </svg>
-          Enviar para Todos os Condôminos
-        </button>
+            <template v-if="(authStore.isSindico || authStore.isSubSindico) && currentPeriodo">
+              <BaseButton variant="primary" size="sm" @click="abrirModalEnvioEmail">
+                <template #icon-left><Mail class="h-4 w-4" aria-hidden="true" /></template>
+                Enviar aos Condôminos
+              </BaseButton>
 
-        <!-- Ação Fechar Período (Síndico e Subsíndico) -->
-        <button
-          v-if="(authStore.isSindico || authStore.isSubSindico) && currentPeriodo?.status === 'ABERTO'"
-          @click="fecharPeriodo"
-          class="inline-flex items-center px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition shadow-sm"
-        >
-          Fechar Período
-        </button>
+              <BaseButton v-if="currentPeriodo.status === 'ABERTO'" variant="dark" size="sm" @click="requestAction('fechar')">
+                <template #icon-left><Lock class="h-4 w-4" aria-hidden="true" /></template>
+                Fechar Período
+              </BaseButton>
 
-        <!-- Ação Publicar (Síndico e Subsíndico) -->
-        <button
-          v-if="(authStore.isSindico || authStore.isSubSindico) && currentPeriodo?.status === 'FECHADO'"
-          @click="publicarPeriodo"
-          class="inline-flex items-center px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-medium transition shadow-sm"
-        >
-          Publicar para Moradores
-        </button>
+              <BaseButton v-if="currentPeriodo.status === 'FECHADO'" variant="primary" size="sm" @click="requestAction('publicar')">
+                <template #icon-left><Globe class="h-4 w-4" aria-hidden="true" /></template>
+                Publicar
+              </BaseButton>
 
-        <!-- Ação Reabrir (Síndico e Subsíndico) -->
-        <button
-          v-if="(authStore.isSindico || authStore.isSubSindico) && currentPeriodo?.status !== 'ABERTO'"
-          @click="reabrirPeriodo"
-          class="inline-flex items-center px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-medium transition border"
-        >
-          Reabrir Período
-        </button>
-      </div>
+              <BaseButton v-if="currentPeriodo.status !== 'ABERTO'" variant="ghost" size="sm" @click="requestAction('reabrir')">
+                <template #icon-left><RotateCcw class="h-4 w-4" aria-hidden="true" /></template>
+                Reabrir
+              </BaseButton>
+            </template>
+          </div>
+        </template>
+      </PageHeader>
     </div>
 
-    <!-- Loading -->
-    <div v-if="loading" class="p-12 text-center text-slate-500">
-      <div class="inline-block animate-spin w-8 h-8 border-4 border-blue-600 border-t-transparent rounded-full mb-3"></div>
-      <p>Consolidando balancete do período...</p>
-    </div>
+    <!-- Estados -->
+    <EmptyErrorState
+      v-if="loading"
+      type="loading"
+      title="Consolidando balancete do período..."
+    />
 
-    <div v-else-if="!currentPeriodo" class="bg-white border border-slate-200 rounded-2xl p-12 text-center text-slate-500 shadow-sm max-w-xl mx-auto space-y-3">
-      <div class="w-12 h-12 bg-amber-100 text-amber-700 rounded-full flex items-center justify-center mx-auto text-xl">
-        📋
-      </div>
-      <h3 class="text-base font-bold text-slate-800">Nenhuma prestação de contas pública disponível</h3>
-      <p class="text-xs text-slate-500">
-        {{ (authStore.isSindico || authStore.isSubSindico) ? 'Não encontramos prestações de contas cadastradas.' : 'As prestações de contas deste condomínio ainda estão em fase de fechamento e serão disponibilizadas assim que forem publicadas pela administração.' }}
-      </p>
-    </div>
+    <EmptyErrorState
+      v-else-if="loadError"
+      type="error"
+      title="Não foi possível carregar o relatório"
+      :description="loadError"
+      action-label="Tentar novamente"
+      @action="reloadAll"
+    />
 
-    <!-- FOLHA DO RELATÓRIO OFICIAL (Estilo Papel / Fiel à Planilha Original) -->
-    <div v-else class="max-w-4xl mx-auto bg-white border border-slate-200 shadow-xl rounded-xl p-4 sm:p-6 md:p-8 space-y-6 print:border-0 print:shadow-none print:p-0">
-      <!-- Cabeçalho Institucional -->
-      <div class="text-center border-b border-slate-200 pb-5">
-        <h2 class="text-xl font-extrabold text-slate-900 tracking-wide uppercase">
-          {{ currentPeriodo.condominio_nome || 'CONDOMÍNIO' }}
-        </h2>
-        <p v-if="currentPeriodo.condominio_endereco" class="text-xs text-slate-600 mt-1">
-          {{ currentPeriodo.condominio_endereco }}
-        </p>
-        <p class="text-xs text-slate-500">
-          CNPJ: 06.275.266/0001-23
-        </p>
-        <div class="mt-3 inline-block px-4 py-1.5 bg-blue-50 text-blue-900 rounded-lg border border-blue-200 text-xs font-bold tracking-wide">
-          PRESTAÇÃO DE CONTAS DO PERÍODO DE {{ formatDate(currentPeriodo.data_inicio_prestacao) }} A {{ formatDate(currentPeriodo.data_fim_prestacao) }}
-        </div>
-      </div>
+    <EmptyErrorState
+      v-else-if="!currentPeriodo"
+      type="empty"
+      title="Nenhuma prestação de contas disponível"
+      :description="(authStore.isSindico || authStore.isSubSindico)
+        ? 'Não encontramos prestações de contas cadastradas para este condomínio.'
+        : 'As prestações de contas deste condomínio ainda estão em fase de fechamento e serão disponibilizadas assim que forem publicadas pela administração.'"
+    />
 
-      <!-- SEÇÃO 1: RECEITAS -->
-      <div class="space-y-2">
-        <div class="bg-teal-800 text-white px-4 py-2 rounded-t-lg font-bold text-xs uppercase tracking-wider flex justify-between">
-          <span>RECEITAS</span>
-          <span>VALOR (R$)</span>
-        </div>
-        <table class="w-full text-xs text-left">
-          <tbody class="divide-y divide-slate-100">
-            <tr>
-              <td class="py-2.5 px-4 text-slate-800">
-                COTAS – REFERENTES AO MÊS DE {{ currentPeriodo.mes_referencia_rotulo }} COM VENC. EM {{ formatDate(currentPeriodo.data_vencimento) }}
-              </td>
-              <td class="py-2.5 px-4 text-right font-medium text-slate-800 whitespace-nowrap">
-                R$ {{ formatMoney(totais.total_cotas_regulares) }}
-              </td>
-            </tr>
-            <tr>
-              <td class="py-2.5 px-4 text-slate-800">
-                COTAS – (RECEBIMENTO EM ATRASO / ACORDO / ANTECIPAÇÃO / OUTROS)
-              </td>
-              <td class="py-2.5 px-4 text-right font-medium text-slate-800 whitespace-nowrap">
-                R$ {{ formatMoney(totais.total_receitas_extras) }}
-              </td>
-            </tr>
-            <tr>
-              <td class="py-2.5 px-4 text-slate-800">
-                RENDIMENTO INVESTIMENTO CDB
-              </td>
-              <td class="py-2.5 px-4 text-right font-medium text-slate-800 whitespace-nowrap">
-                R$ 0,00
-              </td>
-            </tr>
-          </tbody>
-          <tfoot>
-            <tr class="bg-teal-50 border-t border-teal-200 font-bold text-teal-900">
-              <td class="py-2.5 px-4">TOTAL DAS RECEITAS</td>
-              <td class="py-2.5 px-4 text-right text-sm">R$ {{ formatMoney(totais.total_receitas) }}</td>
-            </tr>
-          </tfoot>
-        </table>
-      </div>
-
-      <!-- SEÇÃO 2: DESPESAS FIXAS -->
-      <div class="space-y-2">
-        <div class="bg-slate-900 text-white px-4 py-2 rounded-t-lg font-bold text-xs uppercase tracking-wider flex justify-between">
-          <span>DESPESAS FIXAS</span>
-          <span>VALOR (R$)</span>
-        </div>
-        <table class="w-full text-xs text-left">
-          <tbody class="divide-y divide-slate-100">
-            <tr v-for="d in despesasFixas" :key="d.id" class="hover:bg-slate-50">
-              <td class="py-2 px-4 text-slate-800">
-                {{ d.descricao }}
-              </td>
-              <td class="py-2 px-4 text-right font-medium text-slate-800 whitespace-nowrap">
-                R$ {{ formatMoney(d.valor) }}
-              </td>
-            </tr>
-          </tbody>
-          <tfoot>
-            <tr class="bg-slate-100 border-t border-slate-300 font-bold text-slate-900">
-              <td class="py-2.5 px-4">TOTAL DAS DESPESAS FIXAS</td>
-              <td class="py-2.5 px-4 text-right text-sm">R$ {{ formatMoney(totais.total_despesas_fixas) }}</td>
-            </tr>
-          </tfoot>
-        </table>
-      </div>
-
-      <!-- SEÇÃO 3: DESPESAS VARIÁVEIS -->
-      <div class="space-y-2">
-        <div class="bg-slate-700 text-white px-4 py-2 rounded-t-lg font-bold text-xs uppercase tracking-wider flex justify-between">
-          <span>DESPESAS VARIÁVEIS</span>
-          <span>VALOR (R$)</span>
-        </div>
-        <table class="w-full text-xs text-left">
-          <tbody class="divide-y divide-slate-100">
-            <tr v-for="d in despesasVariaveis" :key="d.id" class="hover:bg-slate-50">
-              <td class="py-2 px-4 text-slate-800">
-                {{ d.descricao }}
-              </td>
-              <td class="py-2 px-4 text-right font-medium text-slate-800 whitespace-nowrap">
-                R$ {{ formatMoney(d.valor) }}
-              </td>
-            </tr>
-          </tbody>
-          <tfoot>
-            <tr class="bg-slate-100 border-t border-slate-300 font-bold text-slate-900">
-              <td class="py-2.5 px-4">TOTAL DAS DESPESAS VARIÁVEIS</td>
-              <td class="py-2.5 px-4 text-right text-sm">R$ {{ formatMoney(totais.total_despesas_variaveis) }}</td>
-            </tr>
-          </tfoot>
-        </table>
-      </div>
-
-      <!-- SEÇÃO 4: RESULTADO CONTA CORRENTE -->
-      <div class="space-y-2">
-        <div class="bg-blue-900 text-white px-4 py-2 rounded-t-lg font-bold text-xs uppercase tracking-wider flex justify-between">
-          <span>RESULTADO CONTA CORRENTE</span>
-          <span>VALOR (R$)</span>
-        </div>
-        <table class="w-full text-xs text-left">
-          <tbody class="divide-y divide-slate-100">
-            <tr>
-              <td class="py-2 px-4 text-slate-700">SALDO ANTERIOR INTER (CC)</td>
-              <td class="py-2 px-4 text-right font-medium text-slate-800">R$ {{ formatMoney(totais.saldo_anterior_cc) }}</td>
-            </tr>
-            <tr>
-              <td class="py-2 px-4 text-slate-700">SALDO ANTERIOR INTER (APLICAÇÃO)</td>
-              <td class="py-2 px-4 text-right font-medium text-slate-800">R$ {{ formatMoney(totais.saldo_anterior_aplicacao) }}</td>
-            </tr>
-            <tr>
-              <td class="py-2 px-4 text-slate-700">SALDO PORQUINHO (FÉRIAS/DÉCIMO)</td>
-              <td class="py-2 px-4 text-right font-medium text-slate-800">R$ {{ formatMoney(totais.saldo_anterior_porquinho) }}</td>
-            </tr>
-            <tr class="bg-slate-50 font-bold text-slate-900">
-              <td class="py-2.5 px-4">SALDO ANTERIOR TOTAL</td>
-              <td class="py-2.5 px-4 text-right">R$ {{ formatMoney(totais.saldo_anterior_total) }}</td>
-            </tr>
-            <tr>
-              <td class="py-2 px-4 text-slate-700">RECEITAS DO MÊS</td>
-              <td class="py-2 px-4 text-right font-medium text-emerald-700">R$ {{ formatMoney(totais.total_receitas) }}</td>
-            </tr>
-            <tr class="bg-blue-50/60 font-bold text-blue-900">
-              <td class="py-2.5 px-4">SUB TOTAL</td>
-              <td class="py-2.5 px-4 text-right text-sm">R$ {{ formatMoney(totais.subtotal) }}</td>
-            </tr>
-            <tr>
-              <td class="py-2 px-4 text-slate-700">TOTAL DAS DESPESAS DO MÊS</td>
-              <td class="py-2 px-4 text-right font-medium text-rose-700">R$ {{ formatMoney(totais.total_despesas) }}</td>
-            </tr>
-            <tr class="bg-emerald-50 font-extrabold text-emerald-900 border-t-2 border-emerald-300">
-              <td class="py-3 px-4 text-sm">SALDO MÊS</td>
-              <td class="py-3 px-4 text-right text-base">R$ {{ formatMoney(totais.saldo_mes) }}</td>
-            </tr>
-            <tr class="bg-slate-100 font-bold text-slate-900">
-              <td class="py-2.5 px-4">
-                TOTAL DO SALDO BANCÁRIO (INTER CONTA CORRENTE) {{ formatDate(currentPeriodo.data_saldo_bancario || currentPeriodo.data_fim_prestacao) }}
-              </td>
-              <td class="py-2.5 px-4 text-right text-sm">R$ {{ formatMoney(totais.total_saldo_bancario) }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <!-- OBSERVAÇÃO AUTOMÁTICA DA DIFERENÇA (Desabilitada temporariamente) -->
-      <div v-if="false && totais.observacao_diferenca" class="p-3.5 bg-slate-50 border border-slate-200 rounded-lg text-xs italic text-slate-700">
-        <strong>OBS:</strong> {{ totais.observacao_diferenca }}
-      </div>
-
-      <!-- ASSINATURA DIGITAL DO SÍNDICO -->
-      <div class="pt-8 text-center space-y-1">
-        <p class="text-xs text-slate-500 mb-6">
-          Fortaleza/CE, {{ formatDate(currentPeriodo.data_assinatura) }}
-        </p>
-        <div class="inline-block border-t border-slate-400 pt-2 w-64 sm:w-72 max-w-full">
-          <p class="text-xs font-bold text-slate-900">Síndico</p>
-          <p class="text-sm font-extrabold text-slate-800 uppercase tracking-wide">
-            {{ currentPeriodo.sindico_nome || 'JOSÉ MARTINS DA SILVA FILHO' }}
-          </p>
-          <p class="text-xs text-slate-500">
-            CPF: {{ currentPeriodo.sindico_cpf || '447.260.903-72' }}
-          </p>
-        </div>
-      </div>
-    </div>
-
-    <!-- POPUP / MODAL: ENVIAR PRESTAÇÃO DE CONTAS PARA TODOS OS CONDÔMINOS -->
-    <div
-      v-if="showEmailModal"
-      @click.self="!sendingEmail && fecharModalEnvioEmail()"
-      class="fixed inset-0 z-50 overflow-y-auto bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+    <!-- FOLHA OFICIAL (espelho do PDF) -->
+    <article
+      v-else
+      aria-label="Folha oficial da prestação de contas"
+      class="prestacao-folha mx-auto max-w-[840px] overflow-hidden rounded-2xl border border-slate-300 bg-white shadow-card print:max-w-none print:rounded-none print:border-0 print:shadow-none"
     >
-      <div class="bg-white rounded-2xl max-w-2xl w-full shadow-2xl border border-slate-200 overflow-hidden">
-        <!-- Cabeçalho do Popup -->
-        <div class="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
-          <div class="flex items-center gap-2.5">
-            <span class="w-9 h-9 rounded-xl bg-indigo-600 flex items-center justify-center text-white shadow">
-              <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-              </svg>
-            </span>
-            <div>
-              <h3 class="font-bold text-base leading-tight">Enviar Prestação para Todos os Condôminos</h3>
-              <p class="text-xs text-slate-300 mt-0.5">
-                {{ currentPeriodo?.condominio_nome || 'Condomínio' }} • Ref. {{ emailMeta.mesAnoBarra }}
+      <!-- A. Barra institucional -->
+      <div class="h-2 bg-shell-900" aria-hidden="true"></div>
+      <div class="h-0.5 bg-teal-700" aria-hidden="true"></div>
+
+      <!-- B. Cabeçalho institucional -->
+      <div class="grid grid-cols-1 gap-4 px-5 pb-4 pt-6 sm:grid-cols-[1fr_240px] sm:px-8">
+        <div class="min-w-0">
+          <p class="text-lg font-extrabold uppercase tracking-tight text-ink-primary sm:text-xl">
+            {{ currentPeriodo.condominio_nome || 'CONDOMÍNIO' }}
+          </p>
+          <p v-if="currentPeriodo.condominio_endereco" class="mt-1 text-xs text-ink-muted">
+            {{ currentPeriodo.condominio_endereco }}
+          </p>
+          <p v-if="currentPeriodo.condominio_cnpj" class="mt-0.5 text-xs text-ink-muted">
+            CNPJ: <span class="font-semibold text-ink-primary">{{ currentPeriodo.condominio_cnpj }}</span>
+          </p>
+        </div>
+
+        <div class="rounded-xl border border-slate-300 bg-surface-subtle px-3.5 py-2.5 text-left sm:text-right">
+          <p class="text-[10px] font-bold uppercase tracking-wider text-ink-muted">Competência / Referência</p>
+          <p class="text-sm font-extrabold text-teal-700">{{ currentPeriodo.mes_referencia_rotulo }}</p>
+          <p class="mt-1.5 text-[10px] font-bold uppercase tracking-wider text-ink-muted">Situação</p>
+          <p class="text-xs font-bold" :class="situacaoInfo.classe">{{ situacaoInfo.texto }}</p>
+        </div>
+      </div>
+
+      <div class="space-y-5 px-5 pb-6 sm:px-8">
+        <!-- C. Faixa do período + KPIs consolidados -->
+        <div class="prestacao-keep-together overflow-hidden rounded-xl border border-slate-300">
+          <div class="bg-shell-900 px-4 py-2 text-center text-xs font-bold uppercase tracking-wider text-white">
+            PRESTAÇÃO DE CONTAS • PERÍODO DE {{ formatDate(currentPeriodo.data_inicio_prestacao) }} A {{ formatDate(currentPeriodo.data_fim_prestacao) }}
+          </div>
+          <div class="grid grid-cols-2 divide-y divide-surface-border bg-surface-subtle sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+            <div class="px-3 py-2.5">
+              <p class="text-[10px] font-bold uppercase tracking-wider text-ink-muted">Saldo Anterior</p>
+              <p class="mt-1 text-sm font-extrabold tabular-nums-money text-ink-primary sm:text-base">R$ {{ formatMoney(totais.saldo_anterior_total) }}</p>
+            </div>
+            <div class="px-3 py-2.5">
+              <p class="text-[10px] font-bold uppercase tracking-wider text-ink-muted">Total Receitas (+)</p>
+              <p class="mt-1 text-sm font-extrabold tabular-nums-money text-teal-700 sm:text-base">R$ {{ formatMoney(totais.total_receitas) }}</p>
+            </div>
+            <div class="px-3 py-2.5">
+              <p class="text-[10px] font-bold uppercase tracking-wider text-ink-muted">Total Despesas (-)</p>
+              <p class="mt-1 text-sm font-extrabold tabular-nums-money text-red-700 sm:text-base">R$ {{ formatMoney(totais.total_despesas) }}</p>
+            </div>
+            <div class="px-3 py-2.5">
+              <p class="text-[10px] font-bold uppercase tracking-wider text-ink-muted">Saldo Final Mês</p>
+              <p class="mt-1 text-sm font-extrabold tabular-nums-money sm:text-base" :class="Number(totais.saldo_mes) < 0 ? 'text-red-700' : 'text-brand-900'">R$ {{ formatMoney(totais.saldo_mes) }}</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- D.1. Receitas -->
+        <section class="prestacao-keep-together overflow-hidden rounded-xl border border-slate-300">
+          <div class="overflow-x-auto">
+            <table class="w-full border-collapse text-left text-xs">
+              <caption class="sr-only">1. Receitas do período</caption>
+              <thead>
+                <tr class="bg-teal-700">
+                  <th scope="col" class="px-4 py-2 text-xs font-bold uppercase tracking-wider text-white">1. Receitas do Período</th>
+                  <th scope="col" class="w-36 px-4 py-2 text-right text-xs font-bold uppercase tracking-wider text-white sm:w-44">Valor (R$)</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-surface-border">
+                <tr class="odd:bg-white even:bg-surface-subtle">
+                  <td class="px-4 py-2 text-ink-primary">
+                    COTAS – REFERENTES AO MÊS DE {{ currentPeriodo.mes_referencia_rotulo }} COM VENC. EM {{ formatDate(currentPeriodo.data_vencimento) }}
+                  </td>
+                  <td class="whitespace-nowrap px-4 py-2 text-right text-ink-primary tabular-nums-money">R$ {{ formatMoney(totais.total_cotas_regulares) }}</td>
+                </tr>
+                <tr class="odd:bg-white even:bg-surface-subtle">
+                  <td class="px-4 py-2 text-ink-primary">COTAS – (RECEBIMENTO EM ATRASO / ACORDO / ANTECIPAÇÃO / OUTROS)</td>
+                  <td class="whitespace-nowrap px-4 py-2 text-right text-ink-primary tabular-nums-money">R$ {{ formatMoney(receitasExtrasSemCdb) }}</td>
+                </tr>
+                <tr class="odd:bg-white even:bg-surface-subtle">
+                  <td class="px-4 py-2 text-ink-primary">RENDIMENTO INVESTIMENTO CDB</td>
+                  <td class="whitespace-nowrap px-4 py-2 text-right text-ink-primary tabular-nums-money">R$ {{ formatMoney(rendimentoCdb) }}</td>
+                </tr>
+              </tbody>
+              <tfoot>
+                <tr class="border-t border-slate-400 bg-emerald-50 font-bold text-ink-primary">
+                  <td class="px-4 py-2">TOTAL DAS RECEITAS</td>
+                  <td class="whitespace-nowrap px-4 py-2 text-right tabular-nums-money">R$ {{ formatMoney(totais.total_receitas) }}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </section>
+
+        <!-- D.2. Despesas fixas -->
+        <section class="prestacao-keep-together overflow-hidden rounded-xl border border-slate-300">
+          <div class="overflow-x-auto">
+            <table class="w-full border-collapse text-left text-xs">
+              <caption class="sr-only">2. Despesas fixas</caption>
+              <thead>
+                <tr class="bg-brand-900">
+                  <th scope="col" class="px-4 py-2 text-xs font-bold uppercase tracking-wider text-white">2. Despesas Fixas</th>
+                  <th scope="col" class="w-36 px-4 py-2 text-right text-xs font-bold uppercase tracking-wider text-white sm:w-44">Valor (R$)</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-surface-border">
+                <tr v-for="d in despesasFixas" :key="d.id" class="odd:bg-white even:bg-surface-subtle">
+                  <td class="px-4 py-2 text-ink-primary">{{ d.descricao }}</td>
+                  <td class="whitespace-nowrap px-4 py-2 text-right text-ink-primary tabular-nums-money">R$ {{ formatMoney(d.valor) }}</td>
+                </tr>
+                <tr v-if="despesasFixas.length === 0" class="bg-white">
+                  <td class="px-4 py-2 text-ink-primary">Sem lançamentos de despesas fixas no período</td>
+                  <td class="whitespace-nowrap px-4 py-2 text-right text-ink-primary tabular-nums-money">R$ 0,00</td>
+                </tr>
+              </tbody>
+              <tfoot>
+                <tr class="border-t border-slate-400 bg-brand-50 font-bold text-ink-primary">
+                  <td class="px-4 py-2">TOTAL DAS DESPESAS FIXAS</td>
+                  <td class="whitespace-nowrap px-4 py-2 text-right tabular-nums-money">R$ {{ formatMoney(totais.total_despesas_fixas) }}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </section>
+
+        <!-- D.3. Despesas variáveis -->
+        <section class="prestacao-keep-together overflow-hidden rounded-xl border border-slate-300">
+          <div class="overflow-x-auto">
+            <table class="w-full border-collapse text-left text-xs">
+              <caption class="sr-only">3. Despesas variáveis</caption>
+              <thead>
+                <tr class="bg-slate-700">
+                  <th scope="col" class="px-4 py-2 text-xs font-bold uppercase tracking-wider text-white">3. Despesas Variáveis</th>
+                  <th scope="col" class="w-36 px-4 py-2 text-right text-xs font-bold uppercase tracking-wider text-white sm:w-44">Valor (R$)</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-surface-border">
+                <tr v-for="d in despesasVariaveis" :key="d.id" class="odd:bg-white even:bg-surface-subtle">
+                  <td class="px-4 py-2 text-ink-primary">{{ d.descricao }}</td>
+                  <td class="whitespace-nowrap px-4 py-2 text-right text-ink-primary tabular-nums-money">R$ {{ formatMoney(d.valor) }}</td>
+                </tr>
+                <tr v-if="despesasVariaveis.length === 0" class="bg-white">
+                  <td class="px-4 py-2 text-ink-primary">Sem lançamentos de despesas variáveis no período</td>
+                  <td class="whitespace-nowrap px-4 py-2 text-right text-ink-primary tabular-nums-money">R$ 0,00</td>
+                </tr>
+              </tbody>
+              <tfoot>
+                <tr class="border-t border-slate-400 bg-slate-100 font-bold text-ink-primary">
+                  <td class="px-4 py-2">TOTAL DAS DESPESAS VARIÁVEIS</td>
+                  <td class="whitespace-nowrap px-4 py-2 text-right tabular-nums-money">R$ {{ formatMoney(totais.total_despesas_variaveis) }}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </section>
+
+        <!-- D.4. Resultado e conciliação bancária -->
+        <section class="prestacao-keep-together overflow-hidden rounded-xl border border-slate-300">
+          <div class="overflow-x-auto">
+            <table class="w-full border-collapse text-left text-xs">
+              <caption class="sr-only">4. Resultado e conciliação bancária</caption>
+              <thead>
+                <tr class="bg-shell-900">
+                  <th scope="col" class="px-4 py-2 text-xs font-bold uppercase tracking-wider text-white">4. Resultado e Conciliação Bancária</th>
+                  <th scope="col" class="w-36 px-4 py-2 text-right text-xs font-bold uppercase tracking-wider text-white sm:w-44">Valor (R$)</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-surface-border">
+                <template v-if="currentPeriodo.saldos_contas && currentPeriodo.saldos_contas.length > 0">
+                  <tr v-for="sc in currentPeriodo.saldos_contas" :key="sc.id" class="odd:bg-white even:bg-surface-subtle">
+                    <td class="px-4 py-2 text-ink-primary">SALDO ANTERIOR – {{ formatContaNome(sc) }}</td>
+                    <td class="whitespace-nowrap px-4 py-2 text-right text-ink-primary tabular-nums-money">R$ {{ formatMoney(sc.saldo_anterior) }}</td>
+                  </tr>
+                </template>
+                <template v-else>
+                  <tr class="odd:bg-white even:bg-surface-subtle">
+                    <td class="px-4 py-2 text-ink-primary">SALDO ANTERIOR INTER (CONTA CORRENTE)</td>
+                    <td class="whitespace-nowrap px-4 py-2 text-right text-ink-primary tabular-nums-money">R$ {{ formatMoney(totais.saldo_anterior_cc) }}</td>
+                  </tr>
+                  <tr class="odd:bg-white even:bg-surface-subtle">
+                    <td class="px-4 py-2 text-ink-primary">SALDO ANTERIOR INTER (APLICAÇÃO CDB)</td>
+                    <td class="whitespace-nowrap px-4 py-2 text-right text-ink-primary tabular-nums-money">R$ {{ formatMoney(totais.saldo_anterior_aplicacao) }}</td>
+                  </tr>
+                  <tr class="odd:bg-white even:bg-surface-subtle">
+                    <td class="px-4 py-2 text-ink-primary">SALDO PORQUINHO (FÉRIAS/13º)</td>
+                    <td class="whitespace-nowrap px-4 py-2 text-right text-ink-primary tabular-nums-money">R$ {{ formatMoney(totais.saldo_anterior_porquinho) }}</td>
+                  </tr>
+                </template>
+
+                <tr class="border-t border-slate-400 bg-slate-100 font-bold text-ink-primary">
+                  <td class="px-4 py-2">SALDO ANTERIOR TOTAL</td>
+                  <td class="whitespace-nowrap px-4 py-2 text-right tabular-nums-money">R$ {{ formatMoney(totais.saldo_anterior_total) }}</td>
+                </tr>
+
+                <tr class="bg-white">
+                  <td class="px-4 py-2 text-ink-primary">RECEITAS DO MÊS (+)</td>
+                  <td class="whitespace-nowrap px-4 py-2 text-right font-semibold text-teal-700 tabular-nums-money">R$ {{ formatMoney(totais.total_receitas) }}</td>
+                </tr>
+
+                <tr class="border-t border-slate-400 bg-brand-50 font-bold text-ink-primary">
+                  <td class="px-4 py-2">SUBTOTAL DISPONÍVEL</td>
+                  <td class="whitespace-nowrap px-4 py-2 text-right tabular-nums-money">R$ {{ formatMoney(totais.subtotal) }}</td>
+                </tr>
+
+                <tr class="bg-white">
+                  <td class="px-4 py-2 text-ink-primary">TOTAL DAS DESPESAS DO MÊS (-)</td>
+                  <td class="whitespace-nowrap px-4 py-2 text-right font-semibold text-red-700 tabular-nums-money">R$ {{ formatMoney(totais.total_despesas) }}</td>
+                </tr>
+
+                <tr
+                  class="font-bold"
+                  :class="Number(totais.saldo_mes) >= 0 ? 'border-t-2 border-teal-700 bg-emerald-50 text-ink-primary' : 'border-t-2 border-red-700 bg-rose-50 text-red-700'"
+                >
+                  <td class="px-4 py-2.5">SALDO CONTÁBIL DO MÊS</td>
+                  <td class="whitespace-nowrap px-4 py-2.5 text-right tabular-nums-money">R$ {{ formatMoney(totais.saldo_mes) }}</td>
+                </tr>
+
+                <tr class="border-t border-slate-400 bg-slate-200 font-bold text-ink-primary">
+                  <td class="px-4 py-2">
+                    TOTAL DO SALDO BANCÁRIO CONCILIADO EM {{ formatDate(currentPeriodo.data_saldo_bancario || currentPeriodo.data_fim_prestacao) }}
+                  </td>
+                  <td class="whitespace-nowrap px-4 py-2 text-right tabular-nums-money">R$ {{ formatMoney(totais.total_saldo_bancario) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- E. Nota de conciliação -->
+        <div
+          v-if="notaConciliacao"
+          class="prestacao-keep-together rounded-xl border border-slate-300 border-l-4 border-l-teal-700 bg-surface-subtle px-3.5 py-2.5 text-xs text-ink-body"
+        >
+          <strong class="text-ink-primary">NOTA DE CONCILIAÇÃO:</strong> {{ notaConciliacao }}
+        </div>
+
+        <!-- F. Assinatura oficial -->
+        <div class="prestacao-keep-together flex justify-center pt-6 sm:justify-end">
+          <div class="w-72 max-w-full text-center">
+            <p class="mb-8 text-xs text-ink-body">{{ assinaturaLocalData }}</p>
+            <div class="border-t border-slate-400 pt-2">
+              <p class="text-xs font-bold uppercase text-ink-primary">{{ currentPeriodo.sindico_nome || 'Administração do Condomínio' }}</p>
+              <p class="mt-0.5 text-xs text-ink-muted">
+                Síndico(a){{ currentPeriodo.sindico_cpf ? ` • CPF: ${currentPeriodo.sindico_cpf}` : '' }}
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            :disabled="sendingEmail"
-            @click="fecharModalEnvioEmail"
-            class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition disabled:opacity-40"
-            aria-label="Fechar popup"
-          >
-            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
         </div>
+      </div>
 
-        <!-- Corpo do Popup -->
-        <form @submit.prevent="confirmarEnvioEmailCondominos" class="p-5 space-y-4">
-          <!-- Resumo de Destinatários e Anexo -->
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div class="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200 flex items-center gap-3">
-              <div class="w-9 h-9 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center font-bold text-sm shrink-0">
-                👥
+      <!-- G. Rodapé institucional -->
+      <footer class="flex flex-col justify-between gap-1 border-t border-surface-border bg-surface-subtle/60 px-5 py-3 text-[11px] text-ink-muted sm:flex-row sm:items-center sm:px-8">
+        <span>CondoGestão • Demonstrativo Mensal de Prestação de Contas Condominial</span>
+        <span>Demonstrativo oficial • Ref. {{ currentPeriodo.mes_referencia_rotulo }}</span>
+      </footer>
+    </article>
+
+    <!-- Modal de envio de e-mail aos condôminos -->
+    <BaseModal
+      v-model="showEmailModal"
+      title="Enviar Prestação para Todos os Condôminos"
+      :subtitle="`${currentPeriodo?.condominio_nome || 'Condomínio'} • Ref. ${emailMeta.mesAnoBarra}`"
+      size="lg"
+      :persistent="sendingEmail"
+    >
+      <form id="email-prestacao-form" class="space-y-4" @submit.prevent="confirmarEnvioEmailCondominos">
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div class="flex items-center gap-3 rounded-xl border border-indigo-200 bg-indigo-50/70 p-3">
+            <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-100 text-indigo-700">
+              <Users class="h-4 w-4" aria-hidden="true" />
+            </div>
+            <div class="min-w-0">
+              <span class="block text-[11px] font-bold uppercase tracking-wider text-indigo-800">Destinatários</span>
+              <p v-if="loadingEmailPreview" class="text-xs text-indigo-700">Consultando condôminos...</p>
+              <p v-else class="truncate text-xs font-semibold text-ink-primary">
+                {{ emailPreview.total_destinatarios }} condômino{{ emailPreview.total_destinatarios !== 1 ? 's' : '' }} com e-mail
+                <span v-if="emailPreview.total_sem_email > 0" class="text-[11px] font-normal text-amber-700">
+                  ({{ emailPreview.total_sem_email }} sem e-mail)
+                </span>
+              </p>
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50/70 p-3">
+            <div class="flex min-w-0 items-center gap-2.5">
+              <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-rose-100 text-rose-700">
+                <FileText class="h-4 w-4" aria-hidden="true" />
               </div>
               <div class="min-w-0">
-                <span class="block text-[11px] font-bold uppercase tracking-wider text-indigo-800">Destinatários</span>
-                <p v-if="loadingEmailPreview" class="text-xs text-indigo-700">Consultando condôminos...</p>
-                <p v-else class="text-xs font-semibold text-slate-800 truncate">
-                  {{ emailPreview.total_destinatarios }} condômino{{ emailPreview.total_destinatarios !== 1 ? 's' : '' }} com e-mail
-                  <span v-if="emailPreview.total_sem_email > 0" class="text-[11px] text-amber-700 font-normal">
-                    ({{ emailPreview.total_sem_email }} sem e-mail)
-                  </span>
-                </p>
+                <span class="block text-[11px] font-bold uppercase tracking-wider text-rose-800">Anexo Automático</span>
+                <p class="truncate text-xs font-semibold text-ink-primary" :title="emailPreview.nome_arquivo">{{ emailPreview.nome_arquivo }}</p>
               </div>
             </div>
-
-            <div class="p-3 rounded-xl bg-rose-50/70 border border-rose-200 flex items-center justify-between gap-2">
-              <div class="flex items-center gap-2.5 min-w-0">
-                <div class="w-9 h-9 rounded-lg bg-rose-100 text-rose-700 flex items-center justify-center font-bold text-xs shrink-0">
-                  PDF
-                </div>
-                <div class="min-w-0">
-                  <span class="block text-[11px] font-bold uppercase tracking-wider text-rose-800">Anexo Automático</span>
-                  <p class="text-xs font-semibold text-slate-800 truncate" :title="emailPreview.nome_arquivo">
-                    {{ emailPreview.nome_arquivo }}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                @click="exportPdf"
-                :disabled="exportingPdf"
-                class="text-[11px] font-bold text-rose-700 hover:underline shrink-0 px-2 py-1 cursor-pointer"
-                title="Visualizar/baixar PDF que será anexado"
-              >
-                Baixar
-              </button>
-            </div>
+            <BaseButton variant="secondary" size="xs" :loading="exportingPdf" @click="exportPdf">
+              <template #icon-left><FileDown class="h-3.5 w-3.5" aria-hidden="true" /></template>
+              Baixar
+            </BaseButton>
           </div>
+        </div>
 
-          <!-- Campo Título / Assunto -->
-          <div>
-            <label class="block text-xs font-bold text-slate-700 mb-1">
-              Título do E-mail (Assunto) *
-            </label>
-            <input
-              type="text"
-              v-model="emailForm.assunto"
-              required
-              :disabled="sendingEmail"
-              placeholder="Ex: PRESTAÇÃO DE CONTAS RESUMIDA - OUTUBRO/2026"
-              class="w-full px-3.5 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-none disabled:bg-slate-100"
-            />
+        <FormField label="Título do E-mail (Assunto)" id="email-assunto" required v-slot="{ id, describedBy, inputClass }">
+          <input
+            :id="id"
+            v-model="emailForm.assunto"
+            type="text"
+            required
+            :disabled="sendingEmail"
+            placeholder="Ex: PRESTAÇÃO DE CONTAS RESUMIDA - OUTUBRO/2026"
+            :aria-describedby="describedBy"
+            :class="inputClass"
+          />
+        </FormField>
+
+        <FormField label="Mensagem (Corpo do E-mail)" id="email-mensagem" required v-slot="{ id }">
+          <div class="mb-1 flex justify-end">
+            <BaseButton variant="ghost" size="xs" :disabled="sendingEmail" @click="restaurarTextoPadraoEmail">
+              Restaurar texto padrão
+            </BaseButton>
           </div>
+          <RichTextEditor
+            :id="id"
+            role="group"
+            aria-label="Mensagem (Corpo do E-mail)"
+            v-model="emailForm.mensagem_html"
+            @update:plainText="emailForm.mensagem = $event"
+            :disabled="sendingEmail"
+            placeholder="Escreva e formate a mensagem que será enviada aos condôminos..."
+          />
+        </FormField>
 
-          <!-- Campo Corpo do E-mail com Editor de Texto Rico -->
-          <div>
-            <div class="flex items-center justify-between mb-1">
-              <label class="block text-xs font-bold text-slate-700">
-                Mensagem (Corpo do E-mail) *
-              </label>
-              <button
-                type="button"
-                @click="restaurarTextoPadraoEmail"
-                :disabled="sendingEmail"
-                class="text-[11px] text-indigo-600 hover:underline font-semibold cursor-pointer"
-              >
-                Restaurar texto padrão
-              </button>
-            </div>
-            <RichTextEditor
-              v-model="emailForm.mensagem_html"
-              @update:plainText="emailForm.mensagem = $event"
-              :disabled="sendingEmail"
-              placeholder="Escreva e formate a mensagem que será enviada aos condôminos..."
-            />
-          </div>
-
-          <!-- Resultado do Envio (se já disparado) -->
-          <div
-            v-if="emailResult"
-            class="p-3.5 rounded-xl border text-xs space-y-1"
-            :class="emailResult.sucesso ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-rose-50 border-rose-200 text-rose-900'"
-          >
-            <p class="font-bold">
+        <div
+          v-if="emailResult"
+          :role="emailResult.sucesso ? 'status' : 'alert'"
+          class="space-y-1 rounded-xl border p-3.5 text-xs"
+          :class="emailResult.sucesso ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-rose-200 bg-rose-50 text-rose-900'"
+        >
+          <p class="flex items-start gap-2 font-bold">
+            <CheckCircle2 v-if="emailResult.sucesso" class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <AlertCircle v-else class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>
               {{ emailResult.sucesso
-                ? `✓ Prestação enviada com sucesso para ${emailResult.enviados} condômino(s)!`
-                : `✕ Não foi possível concluir o envio: ${emailResult.erro || 'Verifique as configurações de E-mail / SMTP.'}`
+                ? `Prestação enviada com sucesso para ${emailResult.enviados} condômino(s)!`
+                : `Não foi possível concluir o envio: ${emailResult.erro || 'Verifique as configurações de E-mail / SMTP.'}`
               }}
-            </p>
-            <p v-if="emailResult.falhas > 0" class="text-[11px] text-rose-700">
-              Falhas registradas: {{ emailResult.falhas }} destinatário(s).
-            </p>
-          </div>
+            </span>
+          </p>
+          <p v-if="emailResult.falhas > 0" class="text-[11px] text-rose-700">
+            Falhas registradas: {{ emailResult.falhas }} destinatário(s).
+          </p>
+        </div>
+      </form>
 
-          <!-- Rodapé de Ações -->
-          <div class="pt-3 border-t border-slate-200 flex items-center justify-end gap-2.5">
-            <button
-              type="button"
-              :disabled="sendingEmail"
-              @click="fecharModalEnvioEmail"
-              class="px-4 py-2 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 transition disabled:opacity-50 cursor-pointer"
-            >
-              {{ emailResult?.sucesso ? 'Fechar' : 'Cancelar' }}
-            </button>
-            <button
-              v-if="!emailResult?.sucesso"
-              type="submit"
-              :disabled="sendingEmail || loadingEmailPreview || emailPreview.total_destinatarios === 0"
-              class="inline-flex items-center px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm transition disabled:opacity-50 cursor-pointer"
-            >
-              <svg v-if="sendingEmail" class="w-4 h-4 mr-1.5 animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-              </svg>
-              <svg v-else class="w-4 h-4 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
-              </svg>
-              {{ sendingEmail ? 'Enviando e-mails com anexo...' : 'Enviar Prestação com Anexo' }}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+      <template #footer>
+        <BaseButton variant="secondary" :disabled="sendingEmail" @click="fecharModalEnvioEmail">
+          {{ emailResult?.sucesso ? 'Fechar' : 'Cancelar' }}
+        </BaseButton>
+        <BaseButton
+          v-if="!emailResult?.sucesso"
+          variant="primary"
+          type="submit"
+          form="email-prestacao-form"
+          :loading="sendingEmail"
+          :disabled="loadingEmailPreview || emailPreview.total_destinatarios === 0"
+        >
+          Enviar Prestação com Anexo
+        </BaseButton>
+      </template>
+    </BaseModal>
+
+    <!-- Confirmação de ações do período -->
+    <ConfirmDialog
+      v-model="showActionConfirm"
+      :title="acaoAtual?.titulo || 'Confirmar ação'"
+      :message="acaoAtual?.mensagem || ''"
+      :confirm-label="acaoAtual?.rotulo || 'Confirmar'"
+      :tone="acaoAtual?.tone || 'warning'"
+      :loading="actionLoading"
+      @confirm="confirmAction"
+    />
   </div>
 </template>
 
 <script setup>
 import { ref, onMounted, computed, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
+import { AlertCircle, CheckCircle2, FileDown, FileSpreadsheet, FileText, Globe, Lock, Mail, RotateCcw, Users } from "lucide-vue-next"
 import { useAuthStore } from "@/stores/auth"
 import financeiroApi from "@/api/financeiro"
+import { useToast } from "@/composables/useToast"
 import RichTextEditor from "@/components/RichTextEditor.vue"
+import PageHeader from "@/components/ui/PageHeader.vue"
+import EmptyErrorState from "@/components/ui/EmptyErrorState.vue"
+import StatusBadge from "@/components/ui/StatusBadge.vue"
+import BaseButton from "@/components/ui/BaseButton.vue"
+import BaseModal from "@/components/ui/BaseModal.vue"
+import ConfirmDialog from "@/components/ui/ConfirmDialog.vue"
+import FormField from "@/components/ui/FormField.vue"
 
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
+const toast = useToast()
 
 const loading = ref(true)
+const loadError = ref("")
 const exportingPdf = ref(false)
 const exportingExcel = ref(false)
 const showEmailModal = ref(false)
 const loadingEmailPreview = ref(false)
 const sendingEmail = ref(false)
 const emailResult = ref(null)
+const showActionConfirm = ref(false)
+const actionType = ref(null)
+const actionLoading = ref(false)
 const emailPreview = ref({
   total_destinatarios: 0,
   total_sem_email: 0,
@@ -496,6 +519,8 @@ const despesas = ref([])
 const totais = ref({
   total_cotas_regulares: 0,
   total_receitas_extras: 0,
+  total_rendimento_cdb: 0,
+  total_receitas_extras_sem_cdb: 0,
   total_receitas: 0,
   total_despesas_fixas: 0,
   total_despesas_variaveis: 0,
@@ -521,8 +546,40 @@ function formatMoney(val) {
   return Number(val).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
+function formatContaNome(sc) {
+  const nome = sc?.conta_descricao || `${sc?.conta_banco || ''} (${sc?.conta_tipo_display || sc?.conta_tipo || ''})`
+  return (nome || "").trim().toUpperCase()
+}
+
 const despesasFixas = computed(() => despesas.value.filter(d => d.tipo === "FIXA"))
 const despesasVariaveis = computed(() => despesas.value.filter(d => d.tipo === "VARIAVEL"))
+const receitasExtrasSemCdb = computed(() => totais.value.total_receitas_extras_sem_cdb ?? totais.value.total_receitas_extras ?? 0)
+const rendimentoCdb = computed(() => totais.value.total_rendimento_cdb ?? 0)
+const notaConciliacao = computed(() => String(totais.value.observacao_diferenca || currentPeriodo.value?.observacao_diferenca || "").trim())
+
+const statusInfo = computed(() => {
+  const status = currentPeriodo.value?.status
+  if (status === "ABERTO") return { label: "Em elaboração", variant: "warning" }
+  if (status === "FECHADO") return { label: "Fechado", variant: "info" }
+  if (status === "PUBLICADO") return { label: "Publicado oficial", variant: "success" }
+  return { label: status || "Sem status", variant: "neutral" }
+})
+
+const situacaoInfo = computed(() => {
+  const status = currentPeriodo.value?.status
+  if (status === "ABERTO") return { texto: "EM ELABORAÇÃO", classe: "text-amber-700" }
+  if (status === "FECHADO") return { texto: "FECHADO", classe: "text-brand-700" }
+  if (status === "PUBLICADO") return { texto: "PUBLICADO OFICIAL", classe: "text-teal-700" }
+  return { texto: status || "-", classe: "text-ink-muted" }
+})
+
+const assinaturaLocalData = computed(() => {
+  const p = currentPeriodo.value
+  if (!p) return ""
+  const dataAssinatura = p.data_assinatura ? formatDate(p.data_assinatura) : new Date().toLocaleDateString("pt-BR")
+  const cidadeUf = String(p.condominio_cidade_uf || "").trim()
+  return cidadeUf ? `${cidadeUf}, ${dataAssinatura}` : dataAssinatura
+})
 
 const periodosDisponiveis = computed(() => {
   if (authStore.isSindico || authStore.isSubSindico) return periodos.value
@@ -546,16 +603,19 @@ async function loadPeriodos() {
     }
   } catch (err) {
     console.error("Erro ao carregar períodos:", err)
+    loadError.value = err.response?.data?.detail || err.response?.data?.error || "Não foi possível carregar os períodos de prestação."
   }
 }
 
 async function loadData() {
+  loadError.value = ""
   if (!selectedPeriodoId.value) {
     if (periodosDisponiveis.value.length > 0) {
       const pub = periodosDisponiveis.value.find(p => p.status === "PUBLICADO") || periodosDisponiveis.value[0]
       selectedPeriodoId.value = pub.id
     } else {
       currentPeriodo.value = null
+      loading.value = false
       return
     }
   }
@@ -577,23 +637,49 @@ async function loadData() {
 
     const [totaisRes, despesasRes] = await Promise.all([
       financeiroApi.getTotais(selectedPeriodoId.value),
-      financeiroApi.getDespesas({ periodo: selectedPeriodoId.value }),
+      financeiroApi.getDespesasAll({ periodo: selectedPeriodoId.value }),
     ])
-    totais.value = totaisRes.data
-    despesas.value = despesasRes.data.results || despesasRes.data
+    totais.value = totaisRes.data || totais.value
+    despesas.value = Array.isArray(despesasRes) ? despesasRes : (despesasRes?.data?.results || despesasRes?.data || [])
   } catch (err) {
     console.error("Erro ao carregar relatório:", err)
+    despesas.value = []
     if (!totais.value?.total_receitas && currentPeriodo.value?.totais) {
       totais.value = currentPeriodo.value.totais
     }
+    loadError.value = err.response?.data?.detail || err.response?.data?.error || "Não foi possível carregar o relatório da prestação de contas."
   } finally {
     loading.value = false
   }
 }
 
+async function reloadAll() {
+  loadError.value = ""
+  await loadPeriodos()
+  await loadData()
+}
+
 function changePeriodo() {
-  router.push(`/prestacao/relatorio/${selectedPeriodoId.value}`)
-  loadData()
+  if (!selectedPeriodoId.value) return
+  if (Number(route.params.periodoId) !== Number(selectedPeriodoId.value)) {
+    router.push(`/prestacao/relatorio/${selectedPeriodoId.value}`)
+  } else {
+    loadData()
+  }
+}
+
+function triggerBlobDownload(blob, filename) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement("a")
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  try {
+    link.click()
+  } finally {
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
 }
 
 watch(
@@ -610,34 +696,32 @@ watch(
 )
 
 async function exportPdf() {
+  if (!selectedPeriodoId.value) return
   exportingPdf.value = true
   try {
     const res = await financeiroApi.exportarPdf(selectedPeriodoId.value)
     const blob = new Blob([res.data], { type: "application/pdf" })
-    const link = document.createElement("a")
-    link.href = URL.createObjectURL(blob)
-    link.download = `Prestacao_Contas_${currentPeriodo.value.mes_referencia_rotulo.replace('/', '_')}.pdf`
-    link.click()
+    triggerBlobDownload(blob, `Prestacao_Contas_${(currentPeriodo.value?.mes_referencia_rotulo || 'periodo').replace('/', '_')}.pdf`)
   } catch (err) {
-    alert("Erro ao exportar PDF.")
+    console.error("Erro ao exportar PDF:", err)
+    toast.error("Erro ao exportar PDF.")
   } finally {
     exportingPdf.value = false
   }
 }
 
 async function exportExcel() {
+  if (!selectedPeriodoId.value) return
   exportingExcel.value = true
   try {
     const res = await financeiroApi.exportarExcel(selectedPeriodoId.value)
     const blob = new Blob([res.data], {
       type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     })
-    const link = document.createElement("a")
-    link.href = URL.createObjectURL(blob)
-    link.download = `Prestacao_Contas_${currentPeriodo.value.mes_referencia_rotulo.replace('/', '_')}.xlsx`
-    link.click()
+    triggerBlobDownload(blob, `Prestacao_Contas_${(currentPeriodo.value?.mes_referencia_rotulo || 'periodo').replace('/', '_')}.xlsx`)
   } catch (err) {
-    alert("Erro ao exportar Excel.")
+    console.error("Erro ao exportar Excel:", err)
+    toast.error("Erro ao exportar Excel.")
   } finally {
     exportingExcel.value = false
   }
@@ -737,12 +821,14 @@ async function abrirModalEnvioEmail() {
     }
   } catch (err) {
     console.error("Erro ao consultar destinatários da prestação:", err)
+    toast.error(err.response?.data?.detail || "Não foi possível consultar os destinatários da prestação.")
   } finally {
     loadingEmailPreview.value = false
   }
 }
 
 function fecharModalEnvioEmail() {
+  if (sendingEmail.value) return
   showEmailModal.value = false
   emailResult.value = null
 }
@@ -750,7 +836,7 @@ function fecharModalEnvioEmail() {
 async function confirmarEnvioEmailCondominos() {
   if (!currentPeriodo.value || sendingEmail.value) return
   if (!(emailForm.value.mensagem || "").trim() && !(emailForm.value.mensagem_html || "").trim()) {
-    alert("Por favor, preencha a mensagem do e-mail.")
+    toast.error("Por favor, preencha a mensagem do e-mail.")
     return
   }
   sendingEmail.value = true
@@ -775,39 +861,58 @@ async function confirmarEnvioEmailCondominos() {
   }
 }
 
-async function fecharPeriodo() {
-  if (!confirm("Tem certeza que deseja fechar a prestação de contas? Os valores serão congelados em snapshot.")) return
-  try {
-    await financeiroApi.fecharPeriodo(selectedPeriodoId.value)
-    alert("Período fechado com sucesso.")
-    await loadPeriodos()
-    await loadData()
-  } catch (err) {
-    alert(err.response?.data?.error || "Erro ao fechar período.")
-  }
+const acoes = {
+  fechar: {
+    titulo: "Fechar período de prestação",
+    mensagem: "Tem certeza que deseja fechar a prestação de contas? Os valores serão congelados em snapshot.",
+    rotulo: "Fechar Período",
+    tone: "warning",
+    sucesso: "Período fechado com sucesso.",
+    erro: "Erro ao fechar período.",
+    executar: () => financeiroApi.fecharPeriodo(selectedPeriodoId.value),
+  },
+  publicar: {
+    titulo: "Publicar prestação de contas",
+    mensagem: "Publicar a prestação de contas tornará o balancete visível para todos os moradores. Confirmar?",
+    rotulo: "Publicar",
+    tone: "primary",
+    sucesso: "Período publicado com sucesso.",
+    erro: "Erro ao publicar período.",
+    executar: () => financeiroApi.publicarPeriodo(selectedPeriodoId.value),
+  },
+  reabrir: {
+    titulo: "Reabrir período de prestação",
+    mensagem: "Deseja reabrir este período para edição?",
+    rotulo: "Reabrir",
+    tone: "warning",
+    sucesso: "Período reaberto com sucesso.",
+    erro: "Erro ao reabrir período.",
+    executar: () => financeiroApi.reabrirPeriodo(selectedPeriodoId.value),
+  },
 }
 
-async function publicarPeriodo() {
-  if (!confirm("Publicar a prestação de contas tornará o balancete visível para todos os moradores. Confirmar?")) return
-  try {
-    await financeiroApi.publicarPeriodo(selectedPeriodoId.value)
-    alert("Período publicado com sucesso.")
-    await loadPeriodos()
-    await loadData()
-  } catch (err) {
-    alert(err.response?.data?.error || "Erro ao publicar período.")
-  }
+const acaoAtual = computed(() => acoes[actionType.value] || null)
+
+function requestAction(type) {
+  if (!acoes[type]) return
+  actionType.value = type
+  showActionConfirm.value = true
 }
 
-async function reabrirPeriodo() {
-  if (!confirm("Deseja reabrir este período para edição?")) return
+async function confirmAction() {
+  const acao = acaoAtual.value
+  if (!acao || actionLoading.value) return
+  actionLoading.value = true
   try {
-    await financeiroApi.reabrirPeriodo(selectedPeriodoId.value)
-    alert("Período reaberto com sucesso.")
-    await loadPeriodos()
-    await loadData()
+    await acao.executar()
+    toast.success(acao.sucesso)
+    showActionConfirm.value = false
+    await reloadAll()
   } catch (err) {
-    alert(err.response?.data?.error || "Erro ao reabrir período.")
+    console.error(`Erro na ação ${actionType.value}:`, err)
+    toast.error(err.response?.data?.error || err.response?.data?.detail || acao.erro)
+  } finally {
+    actionLoading.value = false
   }
 }
 

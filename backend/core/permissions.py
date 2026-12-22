@@ -8,6 +8,44 @@ MANAGER_WRITE_ROLES = ("SINDICO", "SUBSINDICO")
 FINANCIAL_READ_ROLES = (*MANAGER_WRITE_ROLES, "CONSELHEIRO")
 
 
+def _get_perm_cache(request):
+    if request is None:
+        return None
+    base_req = getattr(request, "_request", request)
+    if not hasattr(base_req, "_perm_cache"):
+        base_req._perm_cache = {}
+    return base_req._perm_cache
+
+
+def clear_request_perm_cache(request):
+    if request is None:
+        return
+    base_req = getattr(request, "_request", request)
+    cache = getattr(base_req, "_perm_cache", None)
+    if cache is not None:
+        cache.clear()
+
+
+def _get_user_condominio_rows(user, request=None):
+    """Carrega uma única vez por request os vínculos ativos do usuário com condomínios."""
+    if not user or not user.is_authenticated:
+        return []
+    cache = _get_perm_cache(request)
+    key = ("ucond_rows", user.pk)
+    if cache is not None and key in cache:
+        return cache[key]
+    from core.models import UsuarioCondominio
+
+    rows = list(
+        UsuarioCondominio.objects.filter(usuario=user, ativo=True).values_list(
+            "condominio_id", "perfil__codigo", "acesso_total_sindico"
+        )
+    )
+    if cache is not None:
+        cache[key] = rows
+    return rows
+
+
 def _extract_raw_condominio_param(request, condominio_id=None, allow_body=True):
     raw = condominio_id
     if raw is None and request is not None:
@@ -31,22 +69,32 @@ def _resolve_request_condominio_id(request, condominio_id=None):
     return _extract_raw_condominio_param(request, condominio_id)
 
 
-def get_user_condominio_ids(user):
+def get_user_condominio_ids(user, request=None):
     if not user or not user.is_authenticated:
         return []
+    cache = _get_perm_cache(request)
+    key = ("condo_ids", user.pk, bool(user.is_superuser))
+    if cache is not None and key in cache:
+        val = cache[key]
+        return list(val) if val is not None else None
     if user.is_superuser:
+        if cache is not None:
+            cache[key] = None
         return None
-    ids = set(user.condominios.filter(ativo=True).values_list("condominio_id", flat=True))
+    ids = {condominio_id for condominio_id, _, _ in _get_user_condominio_rows(user, request=request)}
     pessoa = getattr(user, "pessoa", None)
     if pessoa:
         ids.update(pessoa.vinculos_unidade.filter(data_fim__isnull=True).values_list("unidade__condominio_id", flat=True))
         ids.update(pessoa.cargos_gestao.filter(ativo=True).values_list("condominio_id", flat=True))
         ids.update(pessoa.dados_funcionario.filter(ativo=True).values_list("condominio_id", flat=True))
-    return sorted(ids)
+    result = sorted(ids)
+    if cache is not None:
+        cache[key] = result
+    return list(result)
 
 
 def get_request_condominios(request):
-    allowed = get_user_condominio_ids(getattr(request, "user", None))
+    allowed = get_user_condominio_ids(getattr(request, "user", None), request=request)
     requested = _extract_raw_condominio_param(request, allow_body=False)
     if requested is not None:
         if allowed is not None and requested not in allowed:
@@ -58,7 +106,7 @@ def get_request_condominios(request):
 def resolve_request_condominio(request, condominio_id=None, *, allow_body=True):
     from core.models import Condominio
     requested = _extract_raw_condominio_param(request, condominio_id, allow_body)
-    allowed = get_user_condominio_ids(getattr(request, "user", None))
+    allowed = get_user_condominio_ids(getattr(request, "user", None), request=request)
     if requested is not None:
         if allowed is not None and requested not in allowed:
             raise PermissionDenied("Você não tem acesso ao condomínio informado.")
@@ -70,13 +118,18 @@ def resolve_request_condominio(request, condominio_id=None, *, allow_body=True):
     return get_object_or_404(Condominio, id=allowed[0])
 
 
-def get_real_user_profiles(user, condominio_id=None):
+def get_real_user_profiles(user, condominio_id=None, request=None):
     if not user or not user.is_authenticated or user.is_superuser:
         return set()
-    qs = user.condominios.filter(ativo=True)
-    if condominio_id is not None:
-        qs = qs.filter(condominio_id=condominio_id)
-    explicit = set(qs.values_list("perfil__codigo", flat=True))
+    cache = _get_perm_cache(request)
+    key = ("real_profiles", user.pk, bool(user.is_superuser), condominio_id)
+    if cache is not None and key in cache:
+        return set(cache[key])
+    explicit = {
+        perfil_codigo
+        for vinculo_condominio_id, perfil_codigo, _ in _get_user_condominio_rows(user, request=request)
+        if condominio_id is None or vinculo_condominio_id == condominio_id
+    }
     profiles = set(explicit)
     pessoa = getattr(user, "pessoa", None)
     if pessoa:
@@ -94,6 +147,8 @@ def get_real_user_profiles(user, condominio_id=None):
             profiles.add("INQUILINO" if tipos == {"INQUILINO"} and "CONDOMINO" not in explicit else "CONDOMINO")
         if funcs.exists():
             profiles.add("FUNCIONARIO")
+    if cache is not None:
+        cache[key] = set(profiles)
     return profiles
 
 
@@ -106,28 +161,42 @@ def get_user_profiles(user, request=None, condominio_id=None):
         active = (request.headers.get("X-Active-Role") or getattr(request, "query_params", {}).get("active_role") or "").strip().upper()
     if user.is_superuser:
         return [active] if active in ALL_ROLE_CODES else list(ALL_ROLE_CODES)
-    profiles = get_real_user_profiles(user, cid)
+    profiles = get_real_user_profiles(user, cid, request=request)
     if active and active not in profiles:
         return list(profiles)
     return [active] if active else list(profiles)
 
 
-def subsindico_has_full_access(user, condominio_id=None):
+def subsindico_has_full_access(user, condominio_id=None, request=None):
     if not user or not user.is_authenticated:
         return False
+    cache = _get_perm_cache(request)
+    key = ("sub_full", user.pk, bool(user.is_superuser), condominio_id)
+    if cache is not None and key in cache:
+        return cache[key]
     if user.is_superuser:
+        if cache is not None:
+            cache[key] = True
         return True
-    qs = user.condominios.filter(ativo=True, perfil__codigo="SUBSINDICO", acesso_total_sindico=True)
-    if condominio_id is not None:
-        qs = qs.filter(condominio_id=condominio_id)
-    if qs.exists():
+    if any(
+        perfil_codigo == "SUBSINDICO" and acesso_total
+        for vinculo_condominio_id, perfil_codigo, acesso_total in _get_user_condominio_rows(user, request=request)
+        if condominio_id is None or vinculo_condominio_id == condominio_id
+    ):
+        if cache is not None:
+            cache[key] = True
         return True
     pessoa = getattr(user, "pessoa", None)
     if pessoa:
         qs = pessoa.cargos_gestao.filter(ativo=True, cargo="SUBSINDICO", acesso_total_sindico=True)
         if condominio_id is not None:
             qs = qs.filter(condominio_id=condominio_id)
-        return qs.exists()
+        result = qs.exists()
+        if cache is not None:
+            cache[key] = result
+        return result
+    if cache is not None:
+        cache[key] = False
     return False
 
 
@@ -158,7 +227,7 @@ def has_sindico_full_access(user, request=None, condominio_id=None):
         return active in ("", "SINDICO")
     if "SINDICO" in profiles:
         return True
-    return "SUBSINDICO" in profiles and subsindico_has_full_access(user, condominio_id or _resolve_request_condominio_id(request))
+    return "SUBSINDICO" in profiles and subsindico_has_full_access(user, condominio_id or _resolve_request_condominio_id(request), request=request)
 
 
 def extract_object_condominio_id(obj):
@@ -202,46 +271,46 @@ def _object_allowed(request, obj, checker):
 
 class IsSindico(permissions.BasePermission):
     def has_permission(self, request, view): return has_sindico_full_access(request.user, request)
-    def has_object_permission(self, request, view, obj): return _object_allowed(request, obj, lambda r,c: has_sindico_full_access(r.user,r,c))
+    def has_object_permission(self, request, view, obj): return _object_allowed(request, obj, lambda r,c: has_sindico_full_access(r.user,request=r,condominio_id=c))
 
 class IsSindicoOrSubSindico(permissions.BasePermission):
     def has_permission(self, request, view):
-        ps = get_user_profiles(request.user, request)
+        ps = get_user_profiles(request.user, request=request)
         return is_condominio_manager(request.user, request) and (request.method != "DELETE" or has_sindico_full_access(request.user, request))
     def has_object_permission(self, request, view, obj):
-        return _object_allowed(request,obj,lambda r,c: is_condominio_manager(r.user,r,c) and (r.method != "DELETE" or has_sindico_full_access(r.user,r,c)))
+        return _object_allowed(request,obj,lambda r,c: is_condominio_manager(r.user,request=r,condominio_id=c) and (r.method != "DELETE" or has_sindico_full_access(r.user,request=r,condominio_id=c)))
 
 class CondominioModulePermission(permissions.BasePermission):
     def has_permission(self, request, view):
-        ps=get_user_profiles(request.user,request)
+        ps=get_user_profiles(request.user,request=request)
         return bool(ps) if request.method in permissions.SAFE_METHODS else is_condominio_manager(request.user,request) and (request.method!="DELETE" or has_sindico_full_access(request.user,request))
-    def has_object_permission(self, request, view, obj): return _object_allowed(request,obj,lambda r,c: bool(get_user_profiles(r.user,r,c)) if r.method in permissions.SAFE_METHODS else is_condominio_manager(r.user,r,c) and (r.method!="DELETE" or has_sindico_full_access(r.user,r,c)))
+    def has_object_permission(self, request, view, obj): return _object_allowed(request,obj,lambda r,c: bool(get_user_profiles(r.user,request=r,condominio_id=c)) if r.method in permissions.SAFE_METHODS else is_condominio_manager(r.user,request=r,condominio_id=c) and (r.method!="DELETE" or has_sindico_full_access(r.user,request=r,condominio_id=c)))
 
 class UserManagementPermission(permissions.BasePermission):
     def has_permission(self, request, view):
         if request.method not in permissions.SAFE_METHODS:
             return has_sindico_full_access(request.user, request)
-        return bool(set(get_user_profiles(request.user, request)) & set(MANAGER_WRITE_ROLES))
+        return bool(set(get_user_profiles(request.user, request=request)) & set(MANAGER_WRITE_ROLES))
 
     def has_object_permission(self, request, view, obj):
         return _object_allowed(request, obj, lambda r, cid: has_sindico_full_access(r.user, r, cid) if r.method not in permissions.SAFE_METHODS else bool(set(get_user_profiles(r.user, r, cid)) & set(MANAGER_WRITE_ROLES)))
 
 class ContaBancariaPermission(permissions.BasePermission):
     def has_permission(self, request, view): return can_read_financeiro_gestao(request.user,request) if request.method in permissions.SAFE_METHODS else has_sindico_full_access(request.user,request)
-    def has_object_permission(self, request, view, obj): return _object_allowed(request,obj,lambda r,c: can_read_financeiro_gestao(r.user,r,c) if r.method in permissions.SAFE_METHODS else has_sindico_full_access(r.user,r,c))
+    def has_object_permission(self, request, view, obj): return _object_allowed(request,obj,lambda r,c: can_read_financeiro_gestao(r.user,request=r,condominio_id=c) if r.method in permissions.SAFE_METHODS else has_sindico_full_access(r.user,request=r,condominio_id=c))
 
 class FinanceiroModulePermission(permissions.BasePermission):
     message = "Inquilinos não podem acessar a prestação de contas."
     def has_permission(self, request, view):
-        ps=get_user_profiles(request.user,request)
+        ps=get_user_profiles(request.user,request=request)
         if not ps or ps == ["INQUILINO"]: return False
         return True if request.method in permissions.SAFE_METHODS else is_condominio_manager(request.user,request) if request.method!="DELETE" else has_sindico_full_access(request.user,request)
     def has_object_permission(self, request, view, obj):
-        return _object_allowed(request,obj,lambda r,c: (lambda ps: bool(ps) and ps != ["INQUILINO"] and (True if r.method in permissions.SAFE_METHODS else is_condominio_manager(r.user,r,c) if r.method!="DELETE" else has_sindico_full_access(r.user,r,c)))(get_user_profiles(r.user,r,c)))
+        return _object_allowed(request,obj,lambda r,c: (lambda ps: bool(ps) and ps != ["INQUILINO"] and (True if r.method in permissions.SAFE_METHODS else is_condominio_manager(r.user,request=r,condominio_id=c) if r.method!="DELETE" else has_sindico_full_access(r.user,request=r,condominio_id=c)))(get_user_profiles(r.user,request=r,condominio_id=c)))
 
 class CobrancaModulePermission(permissions.BasePermission):
     def has_permission(self, request, view): return can_read_financeiro_gestao(request.user,request) if request.method in permissions.SAFE_METHODS else is_condominio_manager(request.user,request) if request.method!="DELETE" else has_sindico_full_access(request.user,request)
-    def has_object_permission(self, request, view, obj): return _object_allowed(request,obj,lambda r,c: can_read_financeiro_gestao(r.user,r,c) if r.method in permissions.SAFE_METHODS else is_condominio_manager(r.user,r,c) if r.method!="DELETE" else has_sindico_full_access(r.user,r,c))
+    def has_object_permission(self, request, view, obj): return _object_allowed(request,obj,lambda r,c: can_read_financeiro_gestao(r.user,request=r,condominio_id=c) if r.method in permissions.SAFE_METHODS else is_condominio_manager(r.user,request=r,condominio_id=c) if r.method!="DELETE" else has_sindico_full_access(r.user,request=r,condominio_id=c))
 
 class SemAcessoInquilinoPrestacaoPermission(FinanceiroModulePermission):
     pass

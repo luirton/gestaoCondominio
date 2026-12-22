@@ -18,7 +18,7 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { useAuthStore } from '@/stores/auth'
-import apiClient from '@/api/client'
+import dashboardApi from '@/api/dashboard'
 import { FileSpreadsheet, Wallet, TrendingUp, TrendingDown, CircleDollarSign, Phone, Mail, ArrowRight, Scale, BriefcaseBusiness, LayoutDashboard, CalendarRange, Users, House, Receipt } from 'lucide-vue-next'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
@@ -36,6 +36,6 @@ const formatDate=v=>v?new Date(`${v}T00:00:00`).toLocaleDateString('pt-BR'):'-'
 const formatMoney=v=>Number(v||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})
 const money=v=>`R$ ${formatMoney(v)}`
 const initials=n=>String(n||'?').split(/\s+/).slice(0,2).map(x=>x[0]||'').join('').toUpperCase()
-const fetchStats=async()=>{loading.value=true;error.value='';try{const res=await apiClient.get('/dashboard/stats/');stats.value=res.data||{}}catch(e){error.value='Não foi possível carregar as informações do condomínio.'}finally{loading.value=false}}
+const fetchStats=async()=>{loading.value=true;error.value='';try{const res=await dashboardApi.getStats();stats.value=res.data||{}}catch(e){error.value='Não foi possível carregar as informações do condomínio.'}finally{loading.value=false}}
 onMounted(fetchStats)
 </script>

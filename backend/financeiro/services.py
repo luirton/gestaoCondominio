@@ -1,8 +1,11 @@
 import io
 import logging
 from decimal import Decimal
+from xml.sax.saxutils import escape as xml_escape
 from django.utils import timezone
 from django.db import transaction
+from django.db.models import Sum, DecimalField
+from django.db.models.functions import Coalesce
 from django.core.exceptions import ValidationError
 from openpyxl import Workbook
 from .exceptions import ConflitoEstadoFinanceiroError
@@ -15,9 +18,28 @@ from reportlab.platypus import (
 )
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 
-from .models import PeriodoPrestacao, ReceitaCota, ReceitaExtra, Despesa, SaldoPeriodo, AuditLog
+from .models import PeriodoPrestacao, ReceitaCota, ReceitaExtra, Despesa, SaldoPeriodo, AuditLog, PeriodoSaldoConta
 
 logger = logging.getLogger(__name__)
+
+
+def formatar_endereco_condominio(condo) -> str:
+    """Monta o endereço completo do condomínio em uma linha, ignorando campos vazios."""
+    partes = [condo.endereco, f"nº {condo.numero}" if condo.numero else ""]
+    endereco = ", ".join(p for p in partes if p)
+    if condo.bairro:
+        endereco = f"{endereco} – {condo.bairro}" if endereco else condo.bairro
+    if condo.cidade:
+        cidade_uf = f"{condo.cidade}/{condo.uf}" if condo.uf else condo.cidade
+        endereco = f"{endereco} - {cidade_uf}" if endereco else cidade_uf
+    return endereco
+
+
+def formatar_cidade_uf_condominio(condo) -> str:
+    """Retorna 'Cidade/UF' quando ambos existem, senão apenas a cidade."""
+    if condo.cidade and condo.uf:
+        return f"{condo.cidade}/{condo.uf}"
+    return (condo.cidade or "").strip()
 
 
 def calcular_totais_periodo(periodo: PeriodoPrestacao):
@@ -26,33 +48,37 @@ def calcular_totais_periodo(periodo: PeriodoPrestacao):
     Retorna um dicionário com todos os valores totalizados.
     """
     # 1. Cotas Regulares: soma das cotas pagas no período (exclui isentos de condomínio)
-    cotas_pagas = periodo.cotas.filter(data_pagamento__isnull=False, isento=False)
-    total_cotas_regulares = Decimal("0.00")
-    for c in cotas_pagas:
-        if c.cota is not None:
-            total_cotas_regulares += Decimal(str(c.cota))
-        elif c.valor_titulo is not None:
-            total_cotas_regulares += Decimal(str(c.valor_titulo))
+    money = DecimalField(max_digits=18, decimal_places=2)
+    total_cotas_regulares = periodo.cotas.filter(data_pagamento__isnull=False, isento=False).aggregate(
+        total=Coalesce(Sum(Coalesce("cota", "valor_titulo")), Decimal("0.00"), output_field=money)
+    )["total"]
 
     # 2. Receitas Extras (Juros/Multas, Aluguel Vaga, CDB, Atrasos)
-    total_receitas_extras = Decimal("0.00")
-    for extra in periodo.receitas_extras.all():
-        total_receitas_extras += Decimal(str(extra.valor))
+    total_receitas_extras = periodo.receitas_extras.aggregate(
+        total=Coalesce(Sum("valor"), Decimal("0.00"), output_field=money)
+    )["total"]
+
+    total_rendimento_cdb = periodo.receitas_extras.filter(
+        tipo=ReceitaExtra.TipoReceitaExtra.RENDIMENTO_CDB
+    ).aggregate(
+        total=Coalesce(Sum("valor"), Decimal("0.00"), output_field=money)
+    )["total"].quantize(Decimal("0.01"))
+    total_receitas_extras_sem_cdb = (total_receitas_extras - total_rendimento_cdb).quantize(Decimal("0.01"))
 
     total_receitas = total_cotas_regulares + total_receitas_extras
 
     # 3. Despesas Fixas e Variáveis
-    despesas_fixas = periodo.despesas.filter(tipo=Despesa.TipoDespesa.FIXA)
-    total_despesas_fixas = sum((Decimal(str(d.valor)) for d in despesas_fixas), Decimal("0.00"))
-
-    despesas_var = periodo.despesas.filter(tipo=Despesa.TipoDespesa.VARIAVEL)
-    total_despesas_variaveis = sum((Decimal(str(d.valor)) for d in despesas_var), Decimal("0.00"))
+    despesas_totais = periodo.despesas.values("tipo").annotate(total=Coalesce(Sum("valor"), Decimal("0.00"), output_field=money))
+    despesas_por_tipo = {row["tipo"]: row["total"] for row in despesas_totais}
+    total_despesas_fixas = despesas_por_tipo.get(Despesa.TipoDespesa.FIXA, Decimal("0.00"))
+    total_despesas_variaveis = despesas_por_tipo.get(Despesa.TipoDespesa.VARIAVEL, Decimal("0.00"))
 
     total_despesas = total_despesas_fixas + total_despesas_variaveis
 
     # 4. Saldos Anteriores (Mestre-Detalhe ou legado)
-    saldos_contas_qs = periodo.saldos_contas.select_related("conta").all()
-    if saldos_contas_qs.exists():
+    cache = getattr(periodo, "_prefetched_objects_cache", {})
+    saldos_contas_qs = list(periodo.saldos_contas.all()) if "saldos_contas" in cache else list(periodo.saldos_contas.select_related("conta").all())
+    if saldos_contas_qs:
         saldo_anterior_total = sum((Decimal(str(s.saldo_anterior)) for s in saldos_contas_qs), Decimal("0.00"))
         total_saldo_bancario = sum((Decimal(str(s.saldo_final)) for s in saldos_contas_qs), Decimal("0.00"))
         saldo_anterior_cc = sum((Decimal(str(s.saldo_anterior)) for s in saldos_contas_qs if s.conta.tipo_conta == "CORRENTE"), Decimal("0.00"))
@@ -80,11 +106,16 @@ def calcular_totais_periodo(periodo: PeriodoPrestacao):
 
     # Observação automática da diferença entre SALDO MÊS e TOTAL DO SALDO BANCÁRIO
     # temporariamente desabilitada até a revisão da regra de cálculo.
+    # Quando não há observação calculada, preserva a observação manual do período
+    # para que Tela, PDF e Fechamento exibam o mesmo texto.
     observacao_diferenca = ""
+    observacao_diferenca = observacao_diferenca or (getattr(periodo, "observacao_diferenca", None) or "").strip()
 
     return {
         "total_cotas_regulares": total_cotas_regulares.quantize(Decimal("0.01")),
         "total_receitas_extras": total_receitas_extras.quantize(Decimal("0.01")),
+        "total_rendimento_cdb": total_rendimento_cdb,
+        "total_receitas_extras_sem_cdb": total_receitas_extras_sem_cdb,
         "total_receitas": total_receitas.quantize(Decimal("0.01")),
         "total_despesas_fixas": total_despesas_fixas.quantize(Decimal("0.01")),
         "total_despesas_variaveis": total_despesas_variaveis.quantize(Decimal("0.01")),
@@ -102,6 +133,49 @@ def calcular_totais_periodo(periodo: PeriodoPrestacao):
     }
 
 
+def calcular_totais_periodos_em_lote(periodos):
+    periodos = list(periodos)
+    if not periodos:
+        return {}
+    ids = [p.id for p in periodos]
+    money = DecimalField(max_digits=18, decimal_places=2)
+    cotas = dict(ReceitaCota.objects.filter(periodo_id__in=ids, data_pagamento__isnull=False, isento=False)
+        .values("periodo_id").annotate(total=Coalesce(Sum(Coalesce("cota", "valor_titulo")), Decimal("0.00"), output_field=money)).values_list("periodo_id", "total"))
+    extras = dict(ReceitaExtra.objects.filter(periodo_id__in=ids).values("periodo_id")
+        .annotate(total=Coalesce(Sum("valor"), Decimal("0.00"), output_field=money)).values_list("periodo_id", "total"))
+    extras_cdb = dict(ReceitaExtra.objects.filter(periodo_id__in=ids, tipo=ReceitaExtra.TipoReceitaExtra.RENDIMENTO_CDB).values("periodo_id")
+        .annotate(total=Coalesce(Sum("valor"), Decimal("0.00"), output_field=money)).values_list("periodo_id", "total"))
+    despesas = {}
+    for row in Despesa.objects.filter(periodo_id__in=ids).values("periodo_id", "tipo").annotate(total=Coalesce(Sum("valor"), Decimal("0.00"), output_field=money)):
+        despesas[(row["periodo_id"], row["tipo"])] = row["total"]
+    saldos = {p.id: list(p.saldos_contas.all()) for p in periodos if "saldos_contas" in getattr(p, "_prefetched_objects_cache", {})}
+    missing = [p.id for p in periodos if p.id not in saldos]
+    if missing:
+        for saldo in PeriodoSaldoConta.objects.filter(periodo_id__in=missing).select_related("conta"):
+            saldos.setdefault(saldo.periodo_id, []).append(saldo)
+    result = {}
+    for p in periodos:
+        tf = despesas.get((p.id, Despesa.TipoDespesa.FIXA), Decimal("0.00"))
+        tv = despesas.get((p.id, Despesa.TipoDespesa.VARIAVEL), Decimal("0.00"))
+        tc = cotas.get(p.id, Decimal("0.00")); te = extras.get(p.id, Decimal("0.00"))
+        te_cdb = extras_cdb.get(p.id, Decimal("0.00")).quantize(Decimal("0.01"))
+        te_sem_cdb = (te - te_cdb).quantize(Decimal("0.01"))
+        scs = saldos.get(p.id, [])
+        if scs:
+            ant = sum((Decimal(str(s.saldo_anterior)) for s in scs), Decimal("0.00"))
+            banc = sum((Decimal(str(s.saldo_final)) for s in scs), Decimal("0.00"))
+            cc = sum((Decimal(str(s.saldo_anterior)) for s in scs if s.conta.tipo_conta == "CORRENTE"), Decimal("0.00"))
+            apl = sum((Decimal(str(s.saldo_anterior)) for s in scs if s.conta.tipo_conta == "APLICACAO"), Decimal("0.00"))
+            por = sum((Decimal(str(s.saldo_anterior)) for s in scs if s.conta.tipo_conta in ["RESERVA", "POUPANCA"]), Decimal("0.00"))
+        else:
+            cc, apl, por = (Decimal(str(getattr(p, a))) for a in ("saldo_anterior_cc", "saldo_anterior_aplicacao", "saldo_anterior_porquinho"))
+            ant = cc + apl + por; banc = Decimal(str(p.total_saldo_bancario))
+        rec = tc + te; td = tf + tv; subtotal = ant + rec; mes = subtotal - td; dif = mes - banc
+        padrao = Decimal(str(p.valor_cota_total)); cotas_dif = round(abs(dif) / padrao, 2) if padrao > Decimal("0.00") else Decimal("0.00")
+        result[p.id] = {"total_cotas_regulares": tc.quantize(Decimal("0.01")), "total_receitas_extras": te.quantize(Decimal("0.01")), "total_rendimento_cdb": te_cdb, "total_receitas_extras_sem_cdb": te_sem_cdb, "total_receitas": rec.quantize(Decimal("0.01")), "total_despesas_fixas": tf.quantize(Decimal("0.01")), "total_despesas_variaveis": tv.quantize(Decimal("0.01")), "total_despesas": td.quantize(Decimal("0.01")), "saldo_anterior_cc": cc.quantize(Decimal("0.01")), "saldo_anterior_aplicacao": apl.quantize(Decimal("0.01")), "saldo_anterior_porquinho": por.quantize(Decimal("0.01")), "saldo_anterior_total": ant.quantize(Decimal("0.01")), "subtotal": subtotal.quantize(Decimal("0.01")), "saldo_mes": mes.quantize(Decimal("0.01")), "total_saldo_bancario": banc.quantize(Decimal("0.01")), "diferenca_saldo": dif.quantize(Decimal("0.01")), "diferenca_em_cotas": Decimal(str(cotas_dif)).quantize(Decimal("0.01")), "observacao_diferenca": (getattr(p, "observacao_diferenca", None) or "").strip()}
+    return result
+
+
 @transaction.atomic
 def fechar_periodo_prestacao(periodo: PeriodoPrestacao, usuario=None):
     """
@@ -111,18 +185,34 @@ def fechar_periodo_prestacao(periodo: PeriodoPrestacao, usuario=None):
         raise ConflitoEstadoFinanceiroError("Este período já se encontra fechado ou publicado.")
 
     totais = calcular_totais_periodo(periodo)
+    saldos_contas_snapshot = [
+        {
+            "conta_id": saldo.conta_id,
+            "banco_nome": saldo.conta.banco_nome,
+            "descricao": saldo.conta.descricao,
+            "tipo_conta": saldo.conta.tipo_conta,
+            "saldo_anterior": f"{Decimal(str(saldo.saldo_anterior)):.2f}",
+            "saldo_final": f"{Decimal(str(saldo.saldo_final)):.2f}",
+        }
+        for saldo in periodo.saldos_contas.select_related("conta").all()
+    ]
     agora = timezone.now()
+
+    campos_update = {
+        "status": PeriodoPrestacao.StatusPeriodo.FECHADO,
+        "fechado_em": agora,
+        "fechado_por": usuario if (usuario and usuario.is_authenticated) else None,
+        "updated_at": agora,
+    }
+    # Só sobrescreve a observação do período quando o cálculo produziu um valor
+    # não-vazio, preservando uma observação manual já preenchida.
+    if totais["observacao_diferenca"]:
+        campos_update["observacao_diferenca"] = totais["observacao_diferenca"]
 
     updated = PeriodoPrestacao.objects.filter(
         pk=periodo.pk,
         status=PeriodoPrestacao.StatusPeriodo.ABERTO,
-    ).update(
-        status=PeriodoPrestacao.StatusPeriodo.FECHADO,
-        fechado_em=agora,
-        fechado_por=usuario if (usuario and usuario.is_authenticated) else None,
-        observacao_diferenca=totais["observacao_diferenca"],
-        updated_at=agora,
-    )
+    ).update(**campos_update)
     if updated != 1:
         raise ConflitoEstadoFinanceiroError("Este período já foi fechado ou publicado por outra requisição.")
     periodo.refresh_from_db()
@@ -147,6 +237,7 @@ def fechar_periodo_prestacao(periodo: PeriodoPrestacao, usuario=None):
             "diferenca_saldo": totais["diferenca_saldo"],
             "diferenca_em_cotas": totais["diferenca_em_cotas"],
             "observacao_diferenca": totais["observacao_diferenca"],
+            "saldos_contas_snapshot": saldos_contas_snapshot,
             "fechado_em": agora,
             "fechado_por": usuario,
         }
@@ -257,7 +348,10 @@ def exportar_relatorio_excel(periodo: PeriodoPrestacao) -> io.BytesIO:
 
     ws_prestacao.append([periodo.condominio.nome.upper()])
     ws_prestacao.append([f"{periodo.condominio.endereco}, nº {periodo.condominio.numero} - {periodo.condominio.bairro} - {periodo.condominio.cidade}/{periodo.condominio.uf}"])
-    ws_prestacao.append([f"CNPJ: {periodo.condominio.cnpj or '06.275.266/0001-23'}"])
+    if periodo.condominio.cnpj:
+        ws_prestacao.append([f"CNPJ: {periodo.condominio.cnpj}"])
+    else:
+        ws_prestacao.append([])
     ws_prestacao.append([])
     ws_prestacao.append([f"PRESTAÇÃO DE CONTAS DO PERÍODO DE {periodo.data_inicio_prestacao.strftime('%d/%m/%Y')} A {periodo.data_fim_prestacao.strftime('%d/%m/%Y')}"])
     ws_prestacao.append([])
@@ -377,8 +471,8 @@ def exportar_relatorio_excel(periodo: PeriodoPrestacao) -> io.BytesIO:
     if periodo.cota_extra:
         ws_prop.append(["COTA EXTRA", float(periodo.cota_extra)])
         ws_prop.append(["VALOR TOTAL COTA", float(periodo.valor_cota_total)])
-    ws_prop.append(["VALOR RENDIMENTO LÍQUIDO (APLICAÇÃO)", float(periodo.saldo_anterior_aplicacao)])
-    ws_prop.append(["PORQUINHO INTER (FÉRIAS/DÉCIMO)", float(periodo.saldo_anterior_porquinho)])
+    ws_prop.append(["VALOR RENDIMENTO LÍQUIDO (APLICAÇÃO)", float(totais["saldo_anterior_aplicacao"])])
+    ws_prop.append(["PORQUINHO INTER (FÉRIAS/DÉCIMO)", float(totais["saldo_anterior_porquinho"])])
 
     ws_prop.column_dimensions['A'].width = 40
     ws_prop.column_dimensions['B'].width = 25
@@ -399,7 +493,7 @@ def _desenhar_moldura_prestacao(canv, doc):
     canv.saveState()
     largura, altura = A4
 
-    canv.setFillColor(colors.HexColor("#0F172A"))
+    canv.setFillColor(colors.HexColor("#0F1C33"))
     canv.rect(0, altura - 4.5 * mm, largura, 4.5 * mm, stroke=0, fill=1)
     canv.setFillColor(colors.HexColor("#0F766E"))
     canv.rect(0, altura - 5.6 * mm, largura, 1.1 * mm, stroke=0, fill=1)
@@ -410,7 +504,7 @@ def _desenhar_moldura_prestacao(canv, doc):
     canv.line(1.3 * cm, y_rodape + 3.2 * mm, largura - 1.3 * cm, y_rodape + 3.2 * mm)
 
     canv.setFont("Helvetica", 7.5)
-    canv.setFillColor(colors.HexColor("#64748B"))
+    canv.setFillColor(colors.HexColor("#475569"))
     canv.drawString(
         1.3 * cm,
         y_rodape,
@@ -466,7 +560,7 @@ def exportar_relatorio_pdf(periodo: PeriodoPrestacao) -> io.BytesIO:
         fontSize=7,
         leading=9,
         alignment=2,
-        textColor=colors.HexColor("#64748B"),
+        textColor=colors.HexColor("#475569"),
     )
     style_badge_val = ParagraphStyle(
         "BadgeVal",
@@ -489,7 +583,7 @@ def exportar_relatorio_pdf(periodo: PeriodoPrestacao) -> io.BytesIO:
         fontName="Helvetica-Bold",
         fontSize=6.8,
         leading=8.5,
-        textColor=colors.HexColor("#64748B"),
+        textColor=colors.HexColor("#475569"),
     )
     style_kpi_val = ParagraphStyle(
         "KpiVal",
@@ -548,35 +642,39 @@ def exportar_relatorio_pdf(periodo: PeriodoPrestacao) -> io.BytesIO:
     condo = periodo.condominio
 
     # 1. Cabeçalho Institucional (2 Colunas: Condomínio | Competência & Status)
-    partes_end = [p for p in [condo.endereco, f"nº {condo.numero}" if condo.numero else ""] if p]
-    endereco_str = ", ".join(partes_end)
-    if condo.bairro:
-        endereco_str += f" – {condo.bairro}"
-    if condo.cidade:
-        uf_part = f"/{condo.uf}" if condo.uf else ""
-        endereco_str += f" - {condo.cidade}{uf_part}"
+    endereco_str = formatar_endereco_condominio(condo)
 
-    bloco_esq = [Paragraph(condo.nome.upper(), style_condo_title)]
+    bloco_esq = [Paragraph(xml_escape(str(condo.nome).upper()), style_condo_title)]
     if endereco_str:
-        bloco_esq.append(Paragraph(endereco_str, style_condo_sub))
+        bloco_esq.append(Paragraph(xml_escape(str(endereco_str)), style_condo_sub))
     if condo.cnpj:
-        bloco_esq.append(Paragraph(f"CNPJ: <b>{condo.cnpj}</b>", style_condo_sub))
+        bloco_esq.append(Paragraph(f"CNPJ: <b>{xml_escape(str(condo.cnpj))}</b>", style_condo_sub))
 
     status_map = {
         "ABERTO": "EM ELABORAÇÃO",
         "FECHADO": "FECHADO",
         "PUBLICADO": "PUBLICADO OFICIAL",
     }
+    status_cores = {
+        "ABERTO": "#B45309",
+        "FECHADO": "#1D4ED8",
+        "PUBLICADO": "#0F766E",
+    }
     bloco_dir = [
         Paragraph("COMPETÊNCIA / REFERÊNCIA", style_badge_lbl),
-        Paragraph(periodo.mes_referencia_rotulo, style_badge_val),
+        Paragraph(xml_escape(str(periodo.mes_referencia_rotulo)), style_badge_val),
         Spacer(1, 2),
         Paragraph("SITUAÇÃO", style_badge_lbl),
-        Paragraph(status_map.get(periodo.status, periodo.status), style_condo_sub),
     ]
-    bloco_dir[-1] = Paragraph(
-        f"<para align='right'><b>{status_map.get(periodo.status, periodo.status)}</b></para>",
-        style_condo_sub,
+    bloco_dir.append(
+        Paragraph(
+            f"<para align='right'><b>{status_map.get(periodo.status, periodo.status)}</b></para>",
+            ParagraphStyle(
+                "StatusVal",
+                parent=style_condo_sub,
+                textColor=colors.HexColor(status_cores.get(periodo.status, "#475569")),
+            ),
+        )
     )
 
     topo_table = Table([[bloco_esq, bloco_dir]], colWidths=[12.8 * cm, 5.6 * cm])
@@ -609,7 +707,7 @@ def exportar_relatorio_pdf(periodo: PeriodoPrestacao) -> io.BytesIO:
                 [Paragraph("SALDO ANTERIOR", style_kpi_lbl), Paragraph(f_curr(totais["saldo_anterior_total"]), style_kpi_val)],
                 [Paragraph("TOTAL RECEITAS (+)", style_kpi_lbl), Paragraph(f_curr(totais["total_receitas"]), ParagraphStyle("KpiRec", parent=style_kpi_val, textColor=colors.HexColor("#0F766E")))],
                 [Paragraph("TOTAL DESPESAS (-)", style_kpi_lbl), Paragraph(f_curr(totais["total_despesas"]), ParagraphStyle("KpiDesp", parent=style_kpi_val, textColor=colors.HexColor("#B91C1C")))],
-                [Paragraph("SALDO FINAL MÊS", style_kpi_lbl), Paragraph(f_curr(totais["saldo_mes"]), ParagraphStyle("KpiSaldo", parent=style_kpi_val, textColor=colors.HexColor("#1E3A8A")))],
+                [Paragraph("SALDO FINAL MÊS", style_kpi_lbl), Paragraph(f_curr(totais["saldo_mes"]), ParagraphStyle("KpiSaldo", parent=style_kpi_val, textColor=colors.HexColor("#1E3A8A" if totais["saldo_mes"] >= 0 else "#B91C1C")))],
             ],
         ],
         colWidths=[4.6 * cm, 4.6 * cm, 4.6 * cm, 4.6 * cm],
@@ -618,7 +716,7 @@ def exportar_relatorio_pdf(periodo: PeriodoPrestacao) -> io.BytesIO:
         TableStyle(
             [
                 ("SPAN", (0, 0), (3, 0)),
-                ("BACKGROUND", (0, 0), (3, 0), colors.HexColor("#0F172A")),
+                ("BACKGROUND", (0, 0), (3, 0), colors.HexColor("#0F1C33")),
                 ("TOPPADDING", (0, 0), (3, 0), 6),
                 ("BOTTOMPADDING", (0, 0), (3, 0), 6),
                 ("BACKGROUND", (0, 1), (3, 1), colors.HexColor("#F8FAFC")),
@@ -635,7 +733,8 @@ def exportar_relatorio_pdf(periodo: PeriodoPrestacao) -> io.BytesIO:
     elements.append(Spacer(1, 8))
 
     # Helper para montar tabelas padronizadas (Largura útil = 18.4 cm)
-    def criar_bloco(titulo, itens, cor_fundo="#1E3A8A", cor_total_bg="#F1F5F9"):
+    def criar_bloco(titulo, itens, cor_fundo="#1E3A8A", cor_total_bg="#F1F5F9", estilos_linhas=None):
+        estilos_linhas = estilos_linhas or {}
         data = [
             [
                 Paragraph(titulo, style_section),
@@ -643,12 +742,18 @@ def exportar_relatorio_pdf(periodo: PeriodoPrestacao) -> io.BytesIO:
             ]
         ]
         bold_rows = []
+        linhas_estilo = {}
         for idx, (rotulo, valor, is_bold) in enumerate(itens, start=1):
+            est = estilos_linhas.get(rotulo, {})
             st_r = style_item_bold if is_bold else style_item
             st_v = style_val_bold if is_bold else style_val
+            if est.get("valor_cor"):
+                st_v = ParagraphStyle(f"Val{idx}", parent=st_v, textColor=colors.HexColor(est["valor_cor"]))
             data.append([Paragraph(rotulo or "—", st_r), Paragraph(f_curr(valor), st_v)])
             if is_bold:
                 bold_rows.append(idx)
+            if est:
+                linhas_estilo[idx] = est
 
         t = Table(data, colWidths=[14.5 * cm, 3.9 * cm], repeatRows=1)
         t_style = [
@@ -665,42 +770,39 @@ def exportar_relatorio_pdf(periodo: PeriodoPrestacao) -> io.BytesIO:
             ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#CBD5E1")),
         ]
         for r_idx in bold_rows:
-            t_style.append(("BACKGROUND", (0, r_idx), (-1, r_idx), colors.HexColor(cor_total_bg)))
-            t_style.append(("LINEABOVE", (0, r_idx), (-1, r_idx), 0.7, colors.HexColor("#94A3B8")))
+            est = linhas_estilo.get(r_idx, {})
+            t_style.append(("BACKGROUND", (0, r_idx), (-1, r_idx), colors.HexColor(est.get("bg", cor_total_bg))))
+            t_style.append((
+                "LINEABOVE", (0, r_idx), (-1, r_idx),
+                est.get("line_above_width", 0.7),
+                colors.HexColor(est.get("line_above_color", "#94A3B8")),
+            ))
+        for r_idx, est in linhas_estilo.items():
+            if r_idx not in bold_rows and est.get("bg"):
+                t_style.append(("BACKGROUND", (0, r_idx), (-1, r_idx), colors.HexColor(est["bg"])))
         t.setStyle(TableStyle(t_style))
         return t
 
     # 3. RECEITAS
     itens_receitas = [
         (
-            f"COTAS – REFERENTES AO MÊS DE {periodo.mes_referencia_rotulo} COM VENC. EM {periodo.data_vencimento.strftime('%d/%m/%Y')}",
+            f"COTAS – REFERENTES AO MÊS DE {xml_escape(str(periodo.mes_referencia_rotulo))} COM VENC. EM {periodo.data_vencimento.strftime('%d/%m/%Y')}",
             totais["total_cotas_regulares"],
             False,
         ),
     ]
-    extras_atraso = periodo.receitas_extras.filter(
-        tipo__in=[
-            ReceitaExtra.TipoReceitaExtra.JUROS_MULTA,
-            ReceitaExtra.TipoReceitaExtra.COTA_ATRASADA,
-            ReceitaExtra.TipoReceitaExtra.ALUGUEL_VAGA,
-            ReceitaExtra.TipoReceitaExtra.OUTRO,
-        ]
-    )
-    val_extras_atraso = sum((e.valor for e in extras_atraso), Decimal("0.00"))
     itens_receitas.append(
-        ("COTAS – (RECEBIMENTO EM ATRASO / ACORDO / ANTECIPAÇÃO / OUTROS)", val_extras_atraso, False)
+        ("COTAS – (RECEBIMENTO EM ATRASO / ACORDO / ANTECIPAÇÃO / OUTROS)", totais["total_receitas_extras_sem_cdb"], False)
     )
 
-    cdb_extras = periodo.receitas_extras.filter(tipo=ReceitaExtra.TipoReceitaExtra.RENDIMENTO_CDB)
-    val_cdb = sum((e.valor for e in cdb_extras), Decimal("0.00"))
-    itens_receitas.append(("RENDIMENTO INVESTIMENTO CDB", val_cdb, False))
+    itens_receitas.append(("RENDIMENTO INVESTIMENTO CDB", totais["total_rendimento_cdb"], False))
     itens_receitas.append(("TOTAL DAS RECEITAS", totais["total_receitas"], True))
 
     elements.append(criar_bloco("1. RECEITAS DO PERÍODO", itens_receitas, cor_fundo="#0F766E", cor_total_bg="#ECFDF5"))
     elements.append(Spacer(1, 7))
 
     # 4. DESPESAS FIXAS
-    itens_fixas = [(d.descricao, d.valor, False) for d in periodo.despesas.filter(tipo=Despesa.TipoDespesa.FIXA)]
+    itens_fixas = [(xml_escape(str(d.descricao)), d.valor, False) for d in periodo.despesas.filter(tipo=Despesa.TipoDespesa.FIXA)]
     if not itens_fixas:
         itens_fixas.append(("Sem lançamentos de despesas fixas no período", Decimal("0.00"), False))
     itens_fixas.append(("TOTAL DAS DESPESAS FIXAS", totais["total_despesas_fixas"], True))
@@ -708,7 +810,7 @@ def exportar_relatorio_pdf(periodo: PeriodoPrestacao) -> io.BytesIO:
     elements.append(Spacer(1, 7))
 
     # 5. DESPESAS VARIÁVEIS
-    itens_var = [(d.descricao, d.valor, False) for d in periodo.despesas.filter(tipo=Despesa.TipoDespesa.VARIAVEL)]
+    itens_var = [(xml_escape(str(d.descricao)), d.valor, False) for d in periodo.despesas.filter(tipo=Despesa.TipoDespesa.VARIAVEL)]
     if not itens_var:
         itens_var.append(("Sem lançamentos de despesas variáveis no período", Decimal("0.00"), False))
     itens_var.append(("TOTAL DAS DESPESAS VARIÁVEIS", totais["total_despesas_variaveis"], True))
@@ -716,11 +818,11 @@ def exportar_relatorio_pdf(periodo: PeriodoPrestacao) -> io.BytesIO:
     elements.append(Spacer(1, 7))
 
     # 6. RESULTADO E CONCILIAÇÃO BANCÁRIA
-    saldos_contas_qs = list(periodo.saldos_contas.select_related("conta").all())
+    saldos_contas_qs = list(periodo.saldos_contas.select_related("conta").order_by("id"))
     itens_res = []
     if saldos_contas_qs:
         for sc in saldos_contas_qs:
-            nome_conta = (sc.conta.descricao or f"{sc.conta.banco_nome} ({sc.conta.get_tipo_conta_display()})").upper()
+            nome_conta = xml_escape((sc.conta.descricao or f"{sc.conta.banco_nome} ({sc.conta.get_tipo_conta_display()})").upper())
             itens_res.append((f"SALDO ANTERIOR – {nome_conta}", sc.saldo_anterior, False))
     else:
         itens_res.extend(
@@ -746,8 +848,27 @@ def exportar_relatorio_pdf(periodo: PeriodoPrestacao) -> io.BytesIO:
             (f"TOTAL DO SALDO BANCÁRIO CONCILIADO EM {data_ref_banco}", totais["total_saldo_bancario"], True),
         ]
     )
+    saldo_negativo = totais["saldo_mes"] < 0
+    estilos_res = {
+        "SALDO ANTERIOR TOTAL": {"bg": "#F1F5F9"},
+        "RECEITAS DO MÊS (+)": {"valor_cor": "#0F766E"},
+        "SUBTOTAL DISPONÍVEL": {"bg": "#EFF6FF"},
+        "TOTAL DAS DESPESAS DO MÊS (-)": {"valor_cor": "#B91C1C"},
+        "SALDO CONTÁBIL DO MÊS": {
+            "bg": "#FFF1F2" if saldo_negativo else "#ECFDF5",
+            "line_above_width": 1.2,
+            "line_above_color": "#B91C1C" if saldo_negativo else "#0F766E",
+        },
+        f"TOTAL DO SALDO BANCÁRIO CONCILIADO EM {data_ref_banco}": {"bg": "#E2E8F0"},
+    }
     elements.append(
-        criar_bloco("4. RESULTADO E CONCILIAÇÃO BANCÁRIA", itens_res, cor_fundo="#0F172A", cor_total_bg="#E2E8F0")
+        criar_bloco(
+            "4. RESULTADO E CONCILIAÇÃO BANCÁRIA",
+            itens_res,
+            cor_fundo="#0F1C33",
+            cor_total_bg="#E2E8F0",
+            estilos_linhas=estilos_res,
+        )
     )
     elements.append(Spacer(1, 9))
 
@@ -763,7 +884,7 @@ def exportar_relatorio_pdf(periodo: PeriodoPrestacao) -> io.BytesIO:
             textColor=colors.HexColor("#334155"),
         )
         obs_card = Table(
-            [[Paragraph(f"<b>NOTA DE CONCILIAÇÃO:</b> {totais['observacao_diferenca']}", obs_style)]],
+            [[Paragraph(f"<b>NOTA DE CONCILIAÇÃO:</b> {xml_escape(str(totais['observacao_diferenca']))}", obs_style)]],
             colWidths=[18.4 * cm],
         )
         obs_card.setStyle(
@@ -781,7 +902,7 @@ def exportar_relatorio_pdf(periodo: PeriodoPrestacao) -> io.BytesIO:
         )
         bloco_final.extend([obs_card, Spacer(1, 14)])
 
-    cidade_uf = f"{condo.cidade}/{condo.uf}" if (condo.cidade and condo.uf) else (condo.cidade or "Fortaleza/CE")
+    cidade_uf = formatar_cidade_uf_condominio(condo)
     data_ass_str = (
         periodo.data_assinatura.strftime("%d/%m/%Y")
         if periodo.data_assinatura
@@ -789,9 +910,10 @@ def exportar_relatorio_pdf(periodo: PeriodoPrestacao) -> io.BytesIO:
     )
     sindico_nome = periodo.sindico_nome or "Administração do Condomínio"
     sindico_cpf_linha = f"CPF: {periodo.sindico_cpf}" if periodo.sindico_cpf else ""
+    data_local = f"{cidade_uf}, {data_ass_str}" if cidade_uf else data_ass_str
 
     assinatura_data = [
-        ["", f"{cidade_uf}, {data_ass_str}"],
+        ["", data_local],
         ["", ""],
         ["", "________________________________________________________"],
         ["", sindico_nome],

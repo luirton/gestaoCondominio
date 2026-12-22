@@ -1,141 +1,166 @@
 <template>
   <div class="space-y-6">
-    <!-- Header -->
-    <div class="bg-gradient-to-r from-emerald-800 via-teal-800 to-slate-900 rounded-2xl p-4 sm:p-6 text-white shadow-xl shadow-emerald-950/20">
-      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-white/20 text-emerald-100 border border-white/20">
-            {{ isInquilino ? 'Portal do Inquilino' : 'Portal do Condômino' }}
-          </span>
-          <h2 class="text-2xl font-bold mt-2">
-            Meu Espaço • {{ authStore.user?.first_name || authStore.user?.username }}
-          </h2>
-          <p class="text-emerald-100 text-xs mt-1">
-            {{ isInquilino ? 'Seus dados cadastrais, unidade vinculada e situação das cotas condominiais' : 'Seus dados cadastrais, unidades vinculadas, situação financeira e demonstrativos' }}
-          </p>
-        </div>
+    <PageHeader
+      variant="banner"
+      eyebrow="Área do Morador"
+      :title="tituloPagina"
+      :subtitle="subtituloPagina"
+    >
+      <template #badge>
+        <StatusBadge
+          :label="isInquilino ? 'Portal do Inquilino' : 'Portal do Condômino'"
+          variant="info"
+        />
+      </template>
 
-        <div class="flex flex-wrap items-center justify-between sm:justify-end gap-4">
-          <div v-if="unidades.length > 1" class="flex-1 sm:flex-initial min-w-[200px]">
-            <label class="block text-[11px] text-emerald-200 mb-1 font-semibold text-left">Visualização Financeira:</label>
+      <template #actions>
+        <div class="flex flex-wrap items-center gap-4">
+          <div v-if="unidades.length > 1" class="w-full sm:w-auto sm:min-w-[220px]">
+            <label for="meu-espaco-visao" class="sr-only">Visualização financeira</label>
             <select
+              id="meu-espaco-visao"
               v-model="unidadeSelecionadaId"
+              class="w-full rounded-lg border border-white/40 bg-white px-3 py-2 text-xs font-semibold text-ink-primary"
               @change="carregarSituacaoFinanceira"
-              class="w-full bg-emerald-950/80 border border-emerald-600 text-white text-xs rounded-lg px-3 py-1.5 focus:ring-2 focus:ring-white"
             >
-              <option value="CONSOLIDADO">★ Todas as Unidades (Tudo Junto)</option>
+              <option value="CONSOLIDADO">Todas as Unidades (Consolidado)</option>
               <option v-for="u in unidades" :key="u.unidade_id" :value="u.unidade_id">
                 {{ u.identificador }} ({{ u.condominio_nome }})
               </option>
             </select>
           </div>
+
           <div>
-            <p class="text-xs text-emerald-200">Unidades</p>
-            <p class="text-3xl font-black">{{ unidades.length }}</p>
+            <p class="text-xs font-medium text-white">Unidades</p>
+            <p class="text-3xl font-black leading-tight text-white">{{ unidades.length }}</p>
           </div>
+
           <router-link
             to="/reservas"
-            class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-bold shadow-sm transition"
+            class="inline-flex items-center gap-1.5 rounded-xl border border-white/60 bg-white px-3.5 py-2 text-xs font-bold text-brand-800 shadow-sm transition hover:bg-brand-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           >
-            <span>📅</span>
+            <CalendarCheck2 class="h-4 w-4" aria-hidden="true" />
             <span>Reservar Deck</span>
           </router-link>
         </div>
-      </div>
-    </div>
+      </template>
+    </PageHeader>
 
     <!-- Meus Dados Cadastrais -->
-    <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
-      <h3 class="text-xs font-bold text-slate-700 uppercase tracking-wider mb-4 flex items-center">
-        <span class="mr-2">👤</span> Meus Dados Civis
-      </h3>
-      <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 text-xs">
-        <div class="p-3 bg-slate-50 rounded-xl">
-          <span class="text-slate-400 block mb-1">Nome Completo</span>
+    <section
+      class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
+      aria-labelledby="dados-civis-titulo"
+    >
+      <h2
+        id="dados-civis-titulo"
+        class="mb-4 flex items-center text-xs font-bold uppercase tracking-wider text-slate-700"
+      >
+        <User class="mr-2 h-4 w-4 text-brand-700" aria-hidden="true" />
+        Meus Dados Civis
+      </h2>
+      <div class="grid grid-cols-1 gap-4 text-xs sm:grid-cols-2 md:grid-cols-4">
+        <div class="rounded-xl bg-slate-50 p-3">
+          <span class="mb-1 block text-ink-muted">Nome Completo</span>
           <p class="font-semibold text-slate-800">{{ authStore.user?.pessoa_nome || authStore.user?.username }}</p>
         </div>
-        <div class="p-3 bg-slate-50 rounded-xl">
-          <span class="text-slate-400 block mb-1">Login de Acesso</span>
-          <p class="font-semibold text-slate-800 font-mono">{{ authStore.user?.username }}</p>
+        <div class="rounded-xl bg-slate-50 p-3">
+          <span class="mb-1 block text-ink-muted">Login de Acesso</span>
+          <p class="break-all font-mono font-semibold text-slate-800">{{ authStore.user?.username }}</p>
         </div>
-        <div class="p-3 bg-slate-50 rounded-xl">
-          <span class="text-slate-400 block mb-1">E-mail</span>
-          <p class="font-semibold text-slate-800">{{ authStore.user?.email || 'Não informado' }}</p>
+        <div class="rounded-xl bg-slate-50 p-3">
+          <span class="mb-1 block text-ink-muted">E-mail</span>
+          <p class="break-all font-semibold text-slate-800">{{ authStore.user?.email || 'Não informado' }}</p>
         </div>
-        <div class="p-3 bg-slate-50 rounded-xl">
-          <span class="text-slate-400 block mb-1">Perfil Ativo</span>
+        <div class="rounded-xl bg-slate-50 p-3">
+          <span class="mb-1 block text-ink-muted">Perfil Ativo</span>
           <span
-            class="inline-block px-2.5 py-0.5 rounded-full font-bold"
+            class="inline-block rounded-full px-2.5 py-0.5 font-bold"
             :class="isInquilino ? 'bg-teal-100 text-teal-800' : 'bg-emerald-100 text-emerald-800'"
           >
             {{ perfilExibicaoLabel }}
           </span>
         </div>
       </div>
-    </div>
+    </section>
 
     <!-- Minhas Unidades Vinculadas -->
-    <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
-      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-        <h3 class="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center">
-          <span class="mr-2">🏢</span> Minhas Unidades Vinculadas ({{ unidades.length }})
-        </h3>
-        <span class="text-[11px] text-slate-400">Clique ou use o seletor acima para alternar</span>
+    <section
+      class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
+      aria-labelledby="unidades-titulo"
+    >
+      <div class="mb-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+        <h2
+          id="unidades-titulo"
+          class="flex items-center text-xs font-bold uppercase tracking-wider text-slate-700"
+        >
+          <Building2 class="mr-2 h-4 w-4 text-brand-700" aria-hidden="true" />
+          Minhas Unidades Vinculadas ({{ unidades.length }})
+        </h2>
+        <span class="text-[11px] text-ink-muted">Clique ou use o seletor acima para alternar</span>
       </div>
 
-      <div v-if="loading" class="text-center py-6 text-slate-400 text-xs">
-        Carregando unidades...
-      </div>
+      <EmptyErrorState v-if="loading" type="loading" title="Carregando unidades..." />
+      <EmptyErrorState
+        v-else-if="unidades.length === 0"
+        type="empty"
+        title="Nenhuma unidade vinculada"
+        description="Nenhuma unidade associada ao seu cadastro no momento. Entre em contato com a administração."
+      />
 
-      <div v-else-if="unidades.length === 0" class="text-center py-8 text-slate-400 text-xs">
-        Nenhuma unidade associada ao seu cadastro no momento. Entre em contato com a administração.
-      </div>
-
-      <div v-else class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        <div
+      <div v-else class="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+        <button
           v-for="u in unidades"
           :key="u.vinculo_id"
+          type="button"
+          :aria-pressed="unidadeSelecionadaId === u.unidade_id"
+          class="relative w-full rounded-2xl border p-4 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
+          :class="u.unidade_id === unidadeSelecionadaId ? 'border-emerald-600 bg-emerald-50/40 ring-2 ring-emerald-600/20' : 'border-slate-200 bg-slate-50/50 hover:border-emerald-400'"
           @click="selecionarUnidadeCard(u.unidade_id)"
-          class="p-4 rounded-2xl border transition cursor-pointer relative"
-          :class="u.unidade_id === unidadeSelecionadaId ? 'border-emerald-500 bg-emerald-50/30 ring-2 ring-emerald-500/20' : 'border-slate-200 bg-slate-50/50 hover:border-emerald-300'"
         >
-          <div class="flex items-center justify-between">
-            <div>
-              <span class="text-[10px] text-slate-400 uppercase tracking-wider">{{ u.condominio_nome }}</span>
-              <h4 class="text-lg font-bold text-slate-900 mt-0.5">
+          <span class="flex items-center justify-between gap-2">
+            <span class="min-w-0">
+              <span class="block text-[11px] uppercase tracking-wider text-ink-muted">{{ u.condominio_nome }}</span>
+              <span class="mt-0.5 block text-lg font-bold text-slate-900">
                 {{ u.identificador }}
-                <span v-if="u.bloco" class="text-xs text-slate-500 font-normal">({{ u.bloco }})</span>
-              </h4>
-            </div>
-            <span
-              v-if="u.responsavel"
-              class="px-2 py-0.5 bg-amber-100 text-amber-800 font-bold text-[10px] rounded-full border border-amber-300"
-            >
-              ★ Responsável
+                <span v-if="u.bloco" class="text-xs font-normal text-slate-600">({{ u.bloco }})</span>
+              </span>
             </span>
-          </div>
+            <StatusBadge v-if="u.responsavel" label="Responsável" variant="info" />
+          </span>
 
-          <div class="mt-3 pt-3 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-600">
-            <span>Tipo: <strong class="text-slate-800">{{ u.tipo }}</strong></span>
-            <span class="text-emerald-600 font-medium">Ver Extrato →</span>
-          </div>
-        </div>
+          <span class="mt-3 flex items-center justify-between gap-2 border-t border-slate-200 pt-3 text-[11px] text-slate-700">
+            <span>Tipo: <strong class="text-slate-900">{{ u.tipo }}</strong></span>
+            <span class="inline-flex items-center gap-1 font-semibold text-brand-700">
+              Ver Extrato
+              <ArrowRight class="h-3.5 w-3.5" aria-hidden="true" />
+            </span>
+          </span>
+        </button>
       </div>
-    </div>
+    </section>
 
     <!-- SITUAÇÃO FINANCEIRA & QUITAÇÃO (NADA CONSTA / DÉBITOS) -->
-    <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-5">
-      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <section
+      class="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
+      aria-labelledby="situacao-financeira-titulo"
+    >
+      <div class="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
         <div>
-          <div class="flex items-center gap-2">
-            <h3 class="text-sm font-bold text-slate-800 uppercase tracking-wider flex items-center">
-              <span class="mr-2">⚖️</span> Situação Financeira & Quitação
-            </h3>
-            <span v-if="isConsolidado" class="px-2 py-0.5 bg-blue-100 text-blue-800 text-[10px] font-bold rounded-full">
-              Visão Consolidada (Tudo Junto)
-            </span>
+          <div class="flex flex-wrap items-center gap-2">
+            <h2
+              id="situacao-financeira-titulo"
+              class="flex items-center text-sm font-bold uppercase tracking-wider text-slate-800"
+            >
+              <Scale class="mr-2 h-4 w-4 text-brand-700" aria-hidden="true" />
+              Situação Financeira &amp; Quitação
+            </h2>
+            <StatusBadge
+              v-if="isConsolidado"
+              label="Visão Consolidada (Tudo Junto)"
+              variant="info"
+            />
           </div>
-          <p class="text-xs text-slate-400 mt-0.5" v-if="extratoMorador">
+          <p v-if="extratoMorador" class="mt-0.5 text-xs text-ink-muted">
             {{ isConsolidado
               ? `Consolidando ${unidades.length} unidade(s) • Atualizado até ${formatData(extratoMorador.data_atualizacao)}`
               : `Unidade avaliada: ${extratoMorador.unidade.identificador} • Atualizado até ${formatData(extratoMorador.data_atualizacao)}`
@@ -144,170 +169,232 @@
         </div>
 
         <div class="flex items-center gap-2">
-          <span
+          <StatusBadge
             v-if="statusFinanceiroCarregado"
-            class="px-3 py-1 rounded-full text-xs font-bold"
-            :class="temDebitoAberto ? 'bg-rose-100 text-rose-800 border border-rose-300' : 'bg-emerald-100 text-emerald-800 border border-emerald-300'"
-          >
-            {{ temDebitoAberto ? 'Pendências Financeiras' : 'Adimplente / Em Dia' }}
-          </span>
+            :label="temDebitoAberto ? 'Pendências Financeiras' : 'Adimplente / Em Dia'"
+            :variant="temDebitoAberto ? 'danger' : 'success'"
+          />
         </div>
       </div>
 
-      <div v-if="carregandoFinanceiro" class="text-center py-10 text-slate-400 text-xs">
-        <svg class="w-6 h-6 animate-spin mx-auto text-blue-600 mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-        </svg>
-        Verificando situação financeira da unidade...
-      </div>
+      <EmptyErrorState
+        v-if="carregandoFinanceiro"
+        type="loading"
+        title="Verificando situação financeira da unidade..."
+      />
 
       <!-- CENÁRIO A: CONDÔMINO COM DÉBITOS EM ABERTO -->
       <div v-else-if="temDebitoAberto && extratoMorador" class="space-y-4">
-        <div class="p-4 bg-rose-50 border border-rose-200 rounded-xl flex items-start gap-3">
-          <svg class="w-6 h-6 text-rose-600 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-          </svg>
-          <div class="text-xs text-rose-900 space-y-1">
-            <p class="font-bold text-sm">
+        <div class="flex items-start gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4">
+          <AlertTriangle class="mt-0.5 h-5 w-5 shrink-0 text-rose-700" aria-hidden="true" />
+          <div class="space-y-1 text-xs text-rose-900">
+            <p class="text-sm font-bold">
               {{ isConsolidado
                 ? `Constam títulos pendentes de pagamento em suas unidades (${extratoMorador.unidades_com_debito_nomes}).`
                 : `Constam títulos pendentes de pagamento para a sua unidade (${extratoMorador.unidade.identificador}).`
               }}
             </p>
             <p>
-              Você possui <b>{{ extratoMorador.qtd_titulos }}</b> cota(s) em aberto totalizando
-              <b>{{ formatMoeda(extratoMorador.totais.total_geral) }}</b> com encargos atualizados até {{ formatData(extratoMorador.data_atualizacao) }}.
+              Você possui <strong>{{ extratoMorador.qtd_titulos }}</strong> cota(s) em aberto totalizando
+              <strong>{{ formatMoeda(extratoMorador.totais.total_geral) }}</strong> com encargos atualizados até {{ formatData(extratoMorador.data_atualizacao) }}.
             </p>
           </div>
         </div>
 
-        <!-- Grade de débitos -->
-        <div class="overflow-x-auto border border-slate-200 rounded-xl">
-          <table class="w-full text-left text-xs border-collapse">
-            <thead class="bg-slate-100 text-slate-700 font-bold border-b">
+        <!-- Tabela de débitos (telas >= md) -->
+        <div class="hidden md:block">
+          <div class="overflow-x-auto rounded-xl border border-slate-200">
+          <table class="w-full border-collapse text-left text-xs">
+            <caption class="sr-only">Débitos vencidos em aberto</caption>
+            <thead class="border-b bg-slate-100 font-bold text-slate-700">
               <tr>
-                <th class="p-2.5 text-center">#</th>
-                <th class="p-2.5">Referência</th>
-                <th class="p-2.5">Vencimento</th>
-                <th class="p-2.5 text-center">Dias Atraso</th>
-                <th class="p-2.5 text-right">Taxa</th>
-                <th class="p-2.5 text-right">Multa</th>
-                <th class="p-2.5 text-right">Juros</th>
-                <th class="p-2.5 text-right">Total a Pagar</th>
-                <th class="p-2.5">Observação / Unidade</th>
+                <th scope="col" class="p-2.5 text-center">#</th>
+                <th scope="col" class="p-2.5">Referência</th>
+                <th scope="col" class="p-2.5">Vencimento</th>
+                <th scope="col" class="p-2.5 text-center">Dias Atraso</th>
+                <th scope="col" class="p-2.5 text-right">Taxa</th>
+                <th scope="col" class="p-2.5 text-right">Multa</th>
+                <th scope="col" class="p-2.5 text-right">Juros</th>
+                <th scope="col" class="p-2.5 text-right">Total a Pagar</th>
+                <th scope="col" class="p-2.5">Observação / Unidade</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
               <tr v-for="it in extratoMorador.itens" :key="it.cota_id || it.item" class="hover:bg-slate-50">
-                <td class="p-2.5 text-center font-bold text-slate-600">{{ it.item }}</td>
+                <td class="p-2.5 text-center font-bold text-slate-600 tabular-nums-money">{{ it.item }}</td>
                 <td class="p-2.5 font-medium text-slate-800">{{ it.periodo_rotulo }}</td>
-                <td class="p-2.5 text-slate-700">{{ formatData(it.vencimento) }}</td>
-                <td class="p-2.5 text-center text-slate-600">{{ it.dias_atraso }}</td>
-                <td class="p-2.5 text-right text-slate-700">{{ formatMoeda(it.taxa) }}</td>
-                <td class="p-2.5 text-right text-slate-700">{{ formatMoeda(it.multa) }}</td>
-                <td class="p-2.5 text-right text-slate-700">{{ formatMoeda(it.juros) }}</td>
-                <td class="p-2.5 text-right font-bold text-rose-700">{{ formatMoeda(it.total) }}</td>
+                <td class="p-2.5 text-slate-700 tabular-nums-money">{{ formatData(it.vencimento) }}</td>
+                <td class="p-2.5 text-center text-slate-600 tabular-nums-money">{{ it.dias_atraso }}</td>
+                <td class="p-2.5 text-right text-slate-700 tabular-nums-money">{{ formatMoeda(it.taxa) }}</td>
+                <td class="p-2.5 text-right text-slate-700 tabular-nums-money">{{ formatMoeda(it.multa) }}</td>
+                <td class="p-2.5 text-right text-slate-700 tabular-nums-money">{{ formatMoeda(it.juros) }}</td>
+                <td class="p-2.5 text-right font-bold text-rose-700 tabular-nums-money">{{ formatMoeda(it.total) }}</td>
                 <td class="p-2.5 text-slate-600">{{ it.observacao || '-' }}</td>
               </tr>
             </tbody>
-            <tfoot class="bg-slate-50 font-bold text-slate-800 border-t">
+            <tfoot class="border-t bg-slate-50 font-bold text-slate-800">
               <tr>
                 <td colspan="4" class="p-2.5 text-left">SALDO DEVEDOR CONSOLIDADO:</td>
-                <td class="p-2.5 text-right">{{ formatMoeda(extratoMorador.totais.taxa) }}</td>
-                <td class="p-2.5 text-right">{{ formatMoeda(extratoMorador.totais.multa) }}</td>
-                <td class="p-2.5 text-right">{{ formatMoeda(extratoMorador.totais.juros) }}</td>
-                <td class="p-2.5 text-right text-rose-700 text-sm">{{ formatMoeda(extratoMorador.totais.total_geral) }}</td>
-                <td></td>
+                <td class="p-2.5 text-right tabular-nums-money">{{ formatMoeda(extratoMorador.totais.taxa) }}</td>
+                <td class="p-2.5 text-right tabular-nums-money">{{ formatMoeda(extratoMorador.totais.multa) }}</td>
+                <td class="p-2.5 text-right tabular-nums-money">{{ formatMoeda(extratoMorador.totais.juros) }}</td>
+                <td class="p-2.5 text-right text-sm text-rose-700 tabular-nums-money">{{ formatMoeda(extratoMorador.totais.total_geral) }}</td>
+                <td class="p-2.5"></td>
               </tr>
             </tfoot>
           </table>
+          </div>
         </div>
 
-        <div class="flex flex-col sm:flex-row justify-between items-center gap-3 pt-2">
-          <p class="text-xs text-slate-500">
-            Dúvidas ou negociações: contate <b>{{ extratoMorador.parametro?.email_cobranca }}</b>
-          </p>
-          <div class="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
-            <!-- Se for visão consolidada e houver algumas unidades adimplentes, permite emitir o Nada Consta das adimplentes -->
-            <button
-              v-if="isConsolidado && extratoMorador.qtd_unidades_em_dia > 0"
-              @click="solicitarNadaConstaConsolidado"
-              :disabled="emitindoCertidao"
-              class="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-2 transition shadow-sm"
-              :title="`Emitir Nada Consta concatenando as casas adimplentes: ${extratoMorador.unidades_em_dia_nomes}`"
+        <!-- Cards de débitos empilhados (telas < md) -->
+        <div class="space-y-3 md:hidden">
+          <ul class="space-y-3">
+            <li
+              v-for="it in extratoMorador.itens"
+              :key="`debito-mobile-${it.cota_id || it.item}`"
+              class="rounded-xl border border-slate-200 bg-white p-4 text-xs"
             >
-              <svg v-if="emitindoCertidao" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-              </svg>
-              <svg v-else class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-              </svg>
+              <div class="flex items-start justify-between gap-2">
+                <p class="font-bold text-slate-900">{{ it.periodo_rotulo }}</p>
+                <span class="shrink-0 text-ink-muted">Item {{ it.item }}</span>
+              </div>
+
+              <dl class="mt-3 grid grid-cols-2 gap-x-4 gap-y-2.5">
+                <div>
+                  <dt class="text-ink-muted">Vencimento</dt>
+                  <dd class="font-semibold text-slate-800 tabular-nums-money">{{ formatData(it.vencimento) }}</dd>
+                </div>
+                <div>
+                  <dt class="text-ink-muted">Dias de atraso</dt>
+                  <dd class="font-semibold text-slate-800 tabular-nums-money">{{ it.dias_atraso }}</dd>
+                </div>
+                <div>
+                  <dt class="text-ink-muted">Taxa</dt>
+                  <dd class="font-semibold text-slate-800 tabular-nums-money">{{ formatMoeda(it.taxa) }}</dd>
+                </div>
+                <div>
+                  <dt class="text-ink-muted">Multa</dt>
+                  <dd class="font-semibold text-slate-800 tabular-nums-money">{{ formatMoeda(it.multa) }}</dd>
+                </div>
+                <div>
+                  <dt class="text-ink-muted">Juros</dt>
+                  <dd class="font-semibold text-slate-800 tabular-nums-money">{{ formatMoeda(it.juros) }}</dd>
+                </div>
+              </dl>
+
+              <div class="mt-3 flex items-center justify-between gap-2 border-t border-slate-200 pt-3">
+                <span class="font-bold text-slate-800">Total a Pagar</span>
+                <span class="font-bold text-rose-700 tabular-nums-money">{{ formatMoeda(it.total) }}</span>
+              </div>
+
+              <p v-if="it.observacao" class="mt-2 text-ink-muted">
+                Observação / Unidade: <span class="font-medium text-slate-700">{{ it.observacao }}</span>
+              </p>
+            </li>
+          </ul>
+
+          <div class="flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs font-bold text-slate-900">
+            <span>SALDO DEVEDOR CONSOLIDADO</span>
+            <span class="shrink-0 text-sm text-rose-700 tabular-nums-money">{{ formatMoeda(extratoMorador.totais.total_geral) }}</span>
+          </div>
+        </div>
+
+        <div class="flex flex-col items-center justify-between gap-3 pt-2 sm:flex-row">
+          <p class="text-xs text-ink-muted">
+            Dúvidas ou negociações: contate <strong class="text-slate-800">{{ extratoMorador.parametro?.email_cobranca }}</strong>
+          </p>
+          <div class="flex w-full flex-wrap items-center gap-2.5 sm:w-auto">
+            <!-- Se for visão consolidada e houver algumas unidades adimplentes, permite emitir o Nada Consta das adimplentes -->
+            <BaseButton
+              v-if="isConsolidado && extratoMorador.qtd_unidades_em_dia > 0"
+              variant="primary"
+              :loading="emitindoCertidao"
+              class="w-full sm:w-auto"
+              :title="`Emitir Nada Consta concatenando as casas adimplentes: ${extratoMorador.unidades_em_dia_nomes}`"
+              @click="solicitarNadaConstaConsolidado"
+            >
+              <template #icon-left>
+                <FileCheck2 class="h-4 w-4" aria-hidden="true" />
+              </template>
               Nada Consta (Casas em Dia: {{ extratoMorador.unidades_em_dia_nomes }})
-            </button>
+            </BaseButton>
 
             <!-- Baixar Aviso de Débito (Individual ou Tudo Junto) -->
-            <button
+            <BaseButton
+              variant="danger"
+              :loading="baixandoPdfMorador"
+              class="w-full sm:w-auto"
               @click="baixarAvisoDebitoMorador"
-              :disabled="baixandoPdfMorador"
-              class="px-4 py-2.5 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-2 transition shadow-sm"
             >
-              <svg v-if="baixandoPdfMorador" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-              </svg>
-              <svg v-else class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-              </svg>
+              <template #icon-left>
+                <FileDown class="h-4 w-4" aria-hidden="true" />
+              </template>
               {{ isConsolidado ? 'Baixar Débitos Tudo Junto (PDF)' : 'Baixar Aviso de Débito (PDF)' }}
-            </button>
+            </BaseButton>
           </div>
         </div>
       </div>
 
       <!-- CENÁRIO B: CONDÔMINO ADIMPLENTE (SEM DÉBITOS) -> EMISSÃO DO NADA CONSTA -->
-      <div v-else-if="statusFinanceiroCarregado && !temDebitoAberto" class="p-6 bg-emerald-50/70 border border-emerald-200 rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-6">
-        <div class="space-y-1">
-          <div class="flex items-center gap-2">
-            <span class="text-emerald-800 font-bold text-base">
-              {{ isConsolidado ? 'Parabéns! Todas as suas unidades estão 100% adimplentes.' : 'Parabéns! Sua unidade está 100% adimplente.' }}
-            </span>
-          </div>
-          <p class="text-xs text-slate-600 max-w-xl">
+      <div
+        v-else-if="statusFinanceiroCarregado && !temDebitoAberto"
+        class="flex flex-col items-center justify-between gap-6 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-6 sm:flex-row"
+      >
+        <div class="space-y-2">
+          <StatusBadge label="Adimplente / Em Dia" variant="success" size="md" />
+          <p class="text-base font-bold text-emerald-900">
+            {{ isConsolidado ? 'Parabéns! Todas as suas unidades estão 100% adimplentes.' : 'Parabéns! Sua unidade está 100% adimplente.' }}
+          </p>
+          <p class="max-w-xl text-xs text-slate-700">
             Não consta nenhuma pendência em aberto para
-            <b>{{ isConsolidado ? 'todas as suas casas (' + extratoMorador?.unidade?.identificador + ')' : extratoMorador?.unidade?.identificador }}</b>.
-            Você pode emitir a <b>Declaração de Nada Consta (Certidão de Quitação Condominial)</b> oficial com validade expressa até o final deste mês.
+            <strong>{{ isConsolidado ? 'todas as suas casas (' + extratoMorador?.unidade?.identificador + ')' : extratoMorador?.unidade?.identificador }}</strong>.
+            Você pode emitir a <strong>Declaração de Nada Consta (Certidão de Quitação Condominial)</strong> oficial com validade expressa até o final deste mês.
           </p>
         </div>
 
-        <button
+        <BaseButton
+          variant="primary"
+          size="lg"
+          :loading="emitindoCertidao"
+          class="w-full shrink-0 sm:w-auto"
           @click="solicitarNadaConsta"
-          :disabled="emitindoCertidao"
-          class="px-5 py-3 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-lg shadow-emerald-700/20 inline-flex items-center gap-2 flex-shrink-0 transition"
         >
-          <svg v-if="emitindoCertidao" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-          </svg>
-          <svg v-else class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-          </svg>
+          <template #icon-left>
+            <FileCheck2 class="h-4 w-4" aria-hidden="true" />
+          </template>
           {{ isConsolidado ? 'Emitir Nada Consta Tudo Junto (PDF)' : 'Emitir Declaração de Nada Consta (PDF)' }}
-        </button>
+        </BaseButton>
       </div>
-    </div>
+    </section>
 
     <!-- MINHAS COTAS CONDOMINIAIS -->
-    <div v-if="carregandoCotas" class="bg-white rounded-2xl p-8 border border-slate-200 shadow-sm text-center text-slate-400 text-xs">
-      Carregando histórico de cotas condominiais...
-    </div>
+    <EmptyErrorState
+      v-if="carregandoCotas"
+      type="loading"
+      title="Carregando histórico de cotas condominiais..."
+    />
 
-    <div v-else-if="minhasCotas.length > 0" class="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-      <div class="p-4 sm:p-5 border-b border-slate-200 bg-slate-50/80 flex flex-col md:flex-row md:items-center justify-between gap-4">
+    <EmptyErrorState
+      v-else-if="minhasCotas.length === 0"
+      type="empty"
+      title="Nenhuma cota condominial encontrada"
+      description="Ainda não há cotas publicadas para as unidades vinculadas ao seu usuário."
+    />
+
+    <section
+      v-else
+      class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
+      aria-labelledby="cotas-titulo"
+    >
+      <div class="flex flex-col justify-between gap-4 border-b border-slate-200 bg-slate-50/80 p-4 sm:p-5 md:flex-row md:items-center">
         <div>
-          <h3 class="font-bold text-slate-900 text-base flex items-center gap-2">
-            <span>🏠</span> Minhas Cotas Condominiais
-          </h3>
-          <p class="text-xs text-slate-500 mt-0.5">
+          <h2 id="cotas-titulo" class="flex items-center gap-2 text-base font-bold text-slate-900">
+            <Home class="h-4 w-4 text-brand-700" aria-hidden="true" />
+            Minhas Cotas Condominiais
+          </h2>
+          <p class="mt-0.5 text-xs text-slate-600">
             Histórico de cotas publicadas das unidades vinculadas ao seu usuário:
-            <strong class="text-slate-700">{{ minhasUnidadesCotas.map(u => u.identificador).join(', ') }}</strong>
+            <strong class="text-slate-800">{{ minhasUnidadesCotas.map(u => u.identificador).join(', ') }}</strong>
           </p>
         </div>
 
@@ -315,10 +402,11 @@
         <div class="flex flex-wrap items-center gap-2.5 text-xs">
           <!-- Filtro de Unidade (quando o morador tiver mais de uma casa vinculada) -->
           <div v-if="minhasUnidadesCotas.length > 1" class="flex items-center gap-1.5">
-            <label class="font-bold text-slate-600 whitespace-nowrap">Unidade:</label>
+            <label for="cotas-unidade" class="whitespace-nowrap font-bold text-slate-700">Unidade:</label>
             <select
+              id="cotas-unidade"
               v-model="filtroUnidade"
-              class="bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-800 shadow-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+              class="rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-ink-primary shadow-sm focus:border-brand-500 focus:ring-2 focus:ring-brand-500"
             >
               <option value="TODAS">Todas as Minhas Unidades ({{ minhasUnidadesCotas.length }})</option>
               <option v-for="u in minhasUnidadesCotas" :key="u.id" :value="u.id">
@@ -329,10 +417,11 @@
 
           <!-- Filtro de Status (Todas, Pagas, Abertas) -->
           <div class="flex items-center gap-1.5">
-            <label class="font-bold text-slate-600 whitespace-nowrap">Status:</label>
+            <label for="cotas-status" class="whitespace-nowrap font-bold text-slate-700">Status:</label>
             <select
+              id="cotas-status"
               v-model="filtroStatus"
-              class="bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-800 shadow-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+              class="rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-ink-primary shadow-sm focus:border-brand-500 focus:ring-2 focus:ring-brand-500"
             >
               <option value="TODAS">Todas ({{ cotasPorUnidade.length }})</option>
               <option value="PAGAS">Pagas ({{ minhasCotasPagasCount }})</option>
@@ -341,134 +430,209 @@
           </div>
 
           <!-- Resumo de status das minhas cotas filtradas -->
-          <div class="flex items-center gap-1.5 pl-2 border-l border-slate-200">
+          <div class="flex items-center gap-1.5 border-l border-slate-200 pl-2">
             <button
               type="button"
-              @click="filtroStatus = filtroStatus === 'PAGAS' ? 'TODAS' : 'PAGAS'"
-              class="px-2 py-0.5 rounded-lg border font-bold text-[11px] transition cursor-pointer"
-              :class="filtroStatus === 'PAGAS' ? 'bg-emerald-600 text-white border-emerald-700' : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'"
+              :aria-pressed="filtroStatus === 'PAGAS'"
+              class="rounded-lg border px-2 py-0.5 text-xs font-bold transition"
+              :class="filtroStatus === 'PAGAS' ? 'border-emerald-800 bg-emerald-700 text-white' : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'"
               title="Filtrar por cotas pagas"
+              @click="filtroStatus = filtroStatus === 'PAGAS' ? 'TODAS' : 'PAGAS'"
             >
               {{ minhasCotasPagasCount }} quitada{{ minhasCotasPagasCount !== 1 ? 's' : '' }}
             </button>
             <button
               v-if="minhasCotasPendentesCount > 0 || filtroStatus === 'ABERTAS'"
               type="button"
-              @click="filtroStatus = filtroStatus === 'ABERTAS' ? 'TODAS' : 'ABERTAS'"
-              class="px-2 py-0.5 rounded-lg border font-bold text-[11px] transition cursor-pointer"
-              :class="filtroStatus === 'ABERTAS' ? 'bg-rose-600 text-white border-rose-700' : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'"
+              :aria-pressed="filtroStatus === 'ABERTAS'"
+              class="rounded-lg border px-2 py-0.5 text-xs font-bold transition"
+              :class="filtroStatus === 'ABERTAS' ? 'border-rose-800 bg-rose-700 text-white' : 'border-rose-200 bg-rose-50 text-rose-800 hover:bg-rose-100'"
               title="Filtrar por cotas abertas"
+              @click="filtroStatus = filtroStatus === 'ABERTAS' ? 'TODAS' : 'ABERTAS'"
             >
               {{ minhasCotasPendentesCount }} aberta{{ minhasCotasPendentesCount !== 1 ? 's' : '' }}
             </button>
-            <span v-if="minhasCotasIsentasCount > 0" class="px-2 py-0.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-300 font-bold text-[11px]">
+            <span
+              v-if="minhasCotasIsentasCount > 0"
+              class="rounded-lg border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-bold text-amber-800"
+            >
               {{ minhasCotasIsentasCount }} isenta{{ minhasCotasIsentasCount !== 1 ? 's' : '' }}
             </span>
           </div>
         </div>
       </div>
 
-      <div v-if="cotasFiltradas.length === 0" class="p-8 text-center text-slate-400 text-xs">
-        Nenhuma cota encontrada para os filtros selecionados.
+      <div v-if="cotasFiltradas.length === 0" class="p-4">
+        <EmptyErrorState
+          type="empty"
+          title="Nenhuma cota encontrada"
+          description="Nenhuma cota encontrada para os filtros selecionados."
+        />
       </div>
 
-      <div v-else class="overflow-x-auto">
-        <table class="w-full text-left border-collapse text-xs">
-          <thead class="bg-slate-100 text-slate-600 uppercase font-semibold">
-            <tr>
-              <th class="py-3 px-4">Unidade</th>
-              <th class="py-3 px-4">Período de Ref.</th>
-              <th class="py-3 px-4">Vencimento</th>
-              <th class="py-3 px-4">Valor Título</th>
-              <th class="py-3 px-4">Data Pagamento</th>
-              <th class="py-3 px-4">Valor Pago</th>
-              <th class="py-3 px-4">Status</th>
-              <th class="py-3 px-4 text-right">Situação</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-slate-200">
-            <tr
-              v-for="cota in cotasFiltradas"
-              :key="cota.id"
-              class="hover:bg-slate-50 transition-colors"
-              :class="{
-                'bg-amber-50/40': cota.isento || cota.status === 'ISENTO',
-                'bg-emerald-50/20': cota.status === 'PAGO' && !cota.isento
-              }"
-            >
-              <td class="py-3 px-4 font-bold text-slate-800">
-                <div class="flex items-center gap-1.5">
-                  <span>{{ cota.unidade }}</span>
-                  <span
-                    v-if="cota.isento || cota.status === 'ISENTO'"
-                    class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300"
-                    title="Isenção pelo mandato de gestão condominial"
-                  >
-                    ISENTO
-                  </span>
-                </div>
-              </td>
-              <td class="py-3 px-4 text-slate-600 font-medium">{{ cota.periodo_rotulo }}</td>
-              <td class="py-3 px-4 text-slate-500">{{ formatDateCota(cota.data_vencimento) }}</td>
-              <td class="py-3 px-4 text-slate-700 font-mono">
-                <span v-if="cota.isento || cota.status === 'ISENTO'" class="text-amber-800 font-semibold" title="Titular isento pelo mandato">
+      <template v-else>
+        <!-- Tabela de cotas (telas >= md) -->
+        <div class="hidden md:block">
+          <div class="overflow-x-auto">
+          <table class="w-full border-collapse text-left text-xs">
+            <caption class="sr-only">Histórico de cotas condominiais das unidades vinculadas</caption>
+            <thead class="bg-slate-100 font-semibold uppercase text-slate-700">
+              <tr>
+                <th scope="col" class="px-4 py-3">Unidade</th>
+                <th scope="col" class="px-4 py-3">Período de Ref.</th>
+                <th scope="col" class="px-4 py-3">Vencimento</th>
+                <th scope="col" class="px-4 py-3">Valor Título</th>
+                <th scope="col" class="px-4 py-3">Data Pagamento</th>
+                <th scope="col" class="px-4 py-3">Valor Pago</th>
+                <th scope="col" class="px-4 py-3">Status</th>
+                <th scope="col" class="px-4 py-3 text-right">Situação</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-200">
+              <tr
+                v-for="cota in cotasFiltradas"
+                :key="cota.id"
+                class="transition-colors hover:bg-slate-50"
+                :class="{
+                  'bg-amber-50/40': cota.isento || cota.status === 'ISENTO',
+                  'bg-emerald-50/20': cota.status === 'PAGO' && !cota.isento
+                }"
+              >
+                <td class="px-4 py-3 font-bold text-slate-800">
+                  <div class="flex items-center gap-1.5">
+                    <span>{{ cota.unidade }}</span>
+                    <StatusBadge
+                      v-if="cota.isento || cota.status === 'ISENTO'"
+                      label="ISENTO"
+                      variant="warning"
+                      title="Isenção pelo mandato de gestão condominial"
+                    />
+                  </div>
+                </td>
+                <td class="px-4 py-3 font-medium text-slate-700">{{ cota.periodo_rotulo }}</td>
+                <td class="px-4 py-3 text-slate-600 tabular-nums-money">{{ formatDateCota(cota.data_vencimento) }}</td>
+                <td
+                  class="px-4 py-3 tabular-nums-money"
+                  :class="cota.isento || cota.status === 'ISENTO' ? 'font-semibold text-amber-800' : 'text-slate-700'"
+                  :title="cota.isento || cota.status === 'ISENTO' ? 'Titular isento pelo mandato' : undefined"
+                >
                   R$ {{ formatMoneyCota(cota.valor_titulo) }}
-                </span>
-                <span v-else>R$ {{ formatMoneyCota(cota.valor_titulo) }}</span>
-              </td>
-              <td class="py-3 px-4 text-slate-600">
-                <span v-if="cota.isento || cota.status === 'ISENTO'" class="text-amber-700 font-medium italic">Isento</span>
-                <span v-else>{{ formatDateCota(cota.data_pagamento) }}</span>
-              </td>
-              <td class="py-3 px-4 font-bold text-slate-800 font-mono">
-                <span v-if="cota.isento || cota.status === 'ISENTO'" class="text-amber-800 font-semibold">R$ 0,00</span>
-                <span v-else>{{ cota.valor_pago ? `R$ ${formatMoneyCota(cota.valor_pago)}` : '-' }}</span>
-              </td>
-              <td class="py-3 px-4">
-                <span
-                  v-if="cota.isento || cota.status === 'ISENTO'"
-                  class="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300"
+                </td>
+                <td class="px-4 py-3 text-slate-600 tabular-nums-money">
+                  <span v-if="cota.isento || cota.status === 'ISENTO'" class="font-medium italic text-amber-800">Isento</span>
+                  <span v-else>{{ formatDateCota(cota.data_pagamento) }}</span>
+                </td>
+                <td class="px-4 py-3 font-bold text-slate-800 tabular-nums-money">
+                  <span v-if="cota.isento || cota.status === 'ISENTO'" class="font-semibold text-amber-800">R$ 0,00</span>
+                  <span v-else>{{ cota.valor_pago ? `R$ ${formatMoneyCota(cota.valor_pago)}` : '-' }}</span>
+                </td>
+                <td class="px-4 py-3">
+                  <StatusBadge
+                    :label="statusCotaInfo(cota).label"
+                    :variant="statusCotaInfo(cota).variant"
+                  />
+                </td>
+                <td class="px-4 py-3 text-right">
+                  <StatusBadge
+                    v-if="cota.isento || cota.status === 'ISENTO'"
+                    label="Isento (Mandato)"
+                    variant="warning"
+                  />
+                  <span v-else-if="cota.status === 'PAGO'" class="font-medium text-emerald-700">Quitada</span>
+                  <span v-else class="font-medium text-rose-700">Aguardando Baixa</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          </div>
+        </div>
+
+        <!-- Cards de cotas empilhados (telas < md) -->
+        <ul class="space-y-3 p-4 md:hidden">
+          <li
+            v-for="cota in cotasFiltradas"
+            :key="`cota-mobile-${cota.id}`"
+            class="rounded-xl border p-4 text-xs"
+            :class="cota.isento || cota.status === 'ISENTO'
+              ? 'border-amber-200 bg-amber-50/40'
+              : cota.status === 'PAGO' ? 'border-emerald-200 bg-emerald-50/30' : 'border-slate-200 bg-white'"
+          >
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <p class="font-bold text-slate-900">{{ cota.periodo_rotulo }}</p>
+                <p class="text-ink-muted">Unidade {{ cota.unidade }}</p>
+              </div>
+              <StatusBadge
+                :label="statusCotaInfo(cota).label"
+                :variant="statusCotaInfo(cota).variant"
+              />
+            </div>
+
+            <dl class="mt-3 grid grid-cols-2 gap-x-4 gap-y-2.5">
+              <div>
+                <dt class="text-ink-muted">Vencimento</dt>
+                <dd class="font-semibold text-slate-800 tabular-nums-money">{{ formatDateCota(cota.data_vencimento) }}</dd>
+              </div>
+              <div>
+                <dt class="text-ink-muted">Valor do Título</dt>
+                <dd
+                  class="font-semibold tabular-nums-money"
+                  :class="cota.isento || cota.status === 'ISENTO' ? 'text-amber-800' : 'text-slate-800'"
                 >
-                  ISENTO
-                </span>
-                <span
-                  v-else-if="cota.status === 'PAGO'"
-                  class="px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-100 text-emerald-800"
-                >
-                  PAGO
-                </span>
-                <span
-                  v-else
-                  class="px-2 py-0.5 rounded text-[11px] font-bold bg-rose-100 text-rose-800"
-                >
-                  PENDENTE
-                </span>
-              </td>
-              <td class="py-3 px-4 text-right">
-                <span
-                  v-if="cota.isento || cota.status === 'ISENTO'"
-                  class="text-amber-700 font-semibold flex items-center justify-end gap-1"
-                >
-                  <span>★</span> Isento (Mandato)
-                </span>
-                <span v-else-if="cota.status === 'PAGO'" class="text-emerald-600 font-medium">Quitada</span>
-                <span v-else class="text-rose-600 font-medium">Aguardando Baixa</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
+                  R$ {{ formatMoneyCota(cota.valor_titulo) }}
+                </dd>
+              </div>
+              <div>
+                <dt class="text-ink-muted">Data de Pagamento</dt>
+                <dd class="font-semibold" :class="cota.isento || cota.status === 'ISENTO' ? 'italic text-amber-800' : 'text-slate-800'">
+                  {{ cota.isento || cota.status === 'ISENTO' ? 'Isento' : formatDateCota(cota.data_pagamento) }}
+                </dd>
+              </div>
+              <div>
+                <dt class="text-ink-muted">Valor Pago</dt>
+                <dd class="font-semibold text-slate-800 tabular-nums-money">
+                  {{ cota.isento || cota.status === 'ISENTO' ? 'R$ 0,00' : (cota.valor_pago ? `R$ ${formatMoneyCota(cota.valor_pago)}` : '-') }}
+                </dd>
+              </div>
+            </dl>
+
+            <div v-if="cota.isento || cota.status === 'ISENTO'" class="mt-3 border-t border-slate-200 pt-3">
+              <StatusBadge label="Isento (Mandato)" variant="warning" />
+            </div>
+            <p v-else-if="cota.status !== 'PAGO'" class="mt-3 border-t border-slate-200 pt-3 font-medium text-rose-700">
+              Aguardando Baixa
+            </p>
+          </li>
+        </ul>
+      </template>
+    </section>
   </div>
 </template>
 
 <script setup>
 import { ref, computed, onMounted } from "vue"
+import {
+  AlertTriangle,
+  ArrowRight,
+  Building2,
+  CalendarCheck2,
+  FileCheck2,
+  FileDown,
+  Home,
+  Scale,
+  User,
+} from "lucide-vue-next"
 import { useAuthStore } from "@/stores/auth"
-import apiClient from "@/api/client"
+import authApi from "@/api/auth"
 import { financeiroApi } from "@/api/financeiro"
+import { useToast } from "@/composables/useToast"
+import PageHeader from "@/components/ui/PageHeader.vue"
+import BaseButton from "@/components/ui/BaseButton.vue"
+import StatusBadge from "@/components/ui/StatusBadge.vue"
+import EmptyErrorState from "@/components/ui/EmptyErrorState.vue"
 
 const authStore = useAuthStore()
+const toast = useToast()
 const isInquilino = computed(() => authStore.currentRole === "INQUILINO")
 const perfilExibicaoLabel = computed(() => {
   const map = {
@@ -481,6 +645,14 @@ const perfilExibicaoLabel = computed(() => {
   }
   return map[authStore.currentRole] || "Condômino"
 })
+const tituloPagina = computed(
+  () => `Meu Espaço • ${authStore.user?.first_name || authStore.user?.username || "Morador"}`
+)
+const subtituloPagina = computed(() =>
+  isInquilino.value
+    ? "Seus dados cadastrais, unidade vinculada e situação das cotas condominiais"
+    : "Seus dados cadastrais, unidades vinculadas, situação financeira e demonstrativos"
+)
 const unidades = ref([])
 const unidadeSelecionadaId = ref(null)
 const loading = ref(false)
@@ -510,6 +682,14 @@ function isCotaPaga(cota) {
 
 function isCotaAberta(cota) {
   return !isCotaIsenta(cota) && !isCotaPaga(cota)
+}
+
+function statusCotaInfo(cota) {
+  if (isCotaIsenta(cota)) return { label: "ISENTO", variant: "warning" }
+  if (cota.status === "PAGO") return { label: "PAGO", variant: "success" }
+  if (cota.status === "VENCIDO") return { label: "VENCIDO", variant: "danger" }
+  if (cota.status === "ABERTO") return { label: "ABERTO", variant: "info" }
+  return { label: "PENDENTE", variant: "neutral" }
 }
 
 const cotasPorUnidade = computed(() => {
@@ -631,7 +811,7 @@ const baixarAvisoDebitoMorador = async () => {
     URL.revokeObjectURL(url)
   } catch (err) {
     console.error("Erro ao baixar PDF:", err)
-    alert("Erro ao gerar o PDF de aviso de débito.")
+    toast.error("Erro ao gerar o PDF de aviso de débito.")
   } finally {
     baixandoPdfMorador.value = false
   }
@@ -655,7 +835,7 @@ const solicitarNadaConstaConsolidado = async () => {
     }
   } catch (err) {
     console.error("Erro ao emitir nada consta consolidado:", err)
-    alert(err.response?.data?.detail || "Não foi possível emitir a Certidão de Nada Consta.")
+    toast.error(err.response?.data?.detail || "Não foi possível emitir a Certidão de Nada Consta.")
   } finally {
     emitindoCertidao.value = false
   }
@@ -683,7 +863,7 @@ const solicitarNadaConsta = async () => {
     }
   } catch (err) {
     console.error("Erro ao emitir nada consta:", err)
-    alert(err.response?.data?.detail || "Não foi possível emitir a Certidão de Nada Consta.")
+    toast.error(err.response?.data?.detail || "Não foi possível emitir a Certidão de Nada Consta.")
   } finally {
     emitindoCertidao.value = false
   }
@@ -692,7 +872,7 @@ const solicitarNadaConsta = async () => {
 const fetchMinhasUnidades = async () => {
   loading.value = true
   try {
-    const res = await apiClient.get("/auth/me/")
+    const res = await authApi.getMe()
     unidades.value = res.data.unidades_vinculadas || []
     if (unidades.value.length > 0) {
       // Se tiver mais de uma casa, pode iniciar em consolidado ou na primeira unidade

@@ -3,7 +3,8 @@ import time
 from datetime import datetime, timezone
 
 from django.db import connection
-from rest_framework import permissions, status
+from drf_spectacular.utils import extend_schema, inline_serializer
+from rest_framework import permissions, serializers, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -15,6 +16,28 @@ class HealthCheckView(APIView):
     permission_classes = [permissions.AllowAny]
     throttle_classes = []
 
+    @extend_schema(
+        summary="Health check da API e do banco de dados",
+        responses={
+            200: inline_serializer(
+                name="HealthCheckOkResponse",
+                fields={
+                    "status": serializers.CharField(),
+                    "database": serializers.CharField(),
+                    "latency_ms": serializers.FloatField(),
+                    "timestamp": serializers.DateTimeField(),
+                },
+            ),
+            503: inline_serializer(
+                name="HealthCheckDegradedResponse",
+                fields={
+                    "status": serializers.CharField(),
+                    "database": serializers.CharField(),
+                    "timestamp": serializers.DateTimeField(),
+                },
+            ),
+        },
+    )
     def get(self, request):
         timestamp = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         try:

@@ -1,329 +1,48 @@
 <template>
   <div class="space-y-6">
-    <!-- Top Bar -->
-    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-      <div>
-        <h2 class="text-xl font-bold text-slate-800">Funcionários & Colaboradores</h2>
-        <p class="text-xs text-slate-500">Zeladores, porteiros e equipe operacional (com endereço próprio e sem vínculo de moradia)</p>
-      </div>
-
-      <button
-        v-if="authStore.canEdit"
-        @click="openModal()"
-        class="inline-flex items-center px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-xl shadow transition"
-      >
-        + Novo Funcionário
-      </button>
-    </div>
-
-    <!-- Alert -->
-    <div v-if="alertMessage" :class="alertClass" class="p-4 rounded-xl text-xs flex justify-between items-center shadow-sm">
-      <span>{{ alertMessage }}</span>
-      <button @click="alertMessage = ''" class="font-bold text-sm">&times;</button>
-    </div>
-
-    <!-- Search & Filter -->
-    <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-      <div class="w-full sm:max-w-sm">
-        <input
-          v-model="searchQuery"
-          @input="fetchFuncionarios"
-          type="text"
-          placeholder="Buscar por funcionário, cargo ou condomínio..."
-          class="w-full text-xs px-3 py-2 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
-        />
-      </div>
-      <span class="text-xs text-slate-400">Total: {{ funcionarios.length }} registros</span>
-    </div>
-
-    <!-- Table -->
-    <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-      <div class="overflow-x-auto">
-        <table class="w-full text-left border-collapse text-xs">
-          <thead>
-            <tr class="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold uppercase tracking-wider">
-              <th class="p-4">Funcionário</th>
-              <th class="p-4">Cargo</th>
-              <th class="p-4">Condomínio</th>
-              <th class="p-4">Endereço Próprio</th>
-              <th class="p-4">Admissão</th>
-              <th class="p-4 text-center">Status</th>
-              <th class="p-4 text-right">Ações</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-slate-100 text-slate-700">
-            <tr v-if="loading" class="text-center">
-              <td colspan="7" class="p-8 text-slate-400">Carregando equipe de colaboradores...</td>
-            </tr>
-            <tr v-else-if="funcionarios.length === 0" class="text-center">
-              <td colspan="7" class="p-8 text-slate-400">Nenhum funcionário cadastrado neste condomínio.</td>
-            </tr>
-            <tr v-for="item in funcionarios" :key="item.id" class="hover:bg-slate-50/80 transition">
-              <td class="p-4 font-bold text-slate-900">
-                {{ item.pessoa_nome }}
-                <p class="text-[11px] font-normal text-slate-500 font-mono">{{ item.pessoa_cpf || 'Sem CPF' }}</p>
-              </td>
-              <td class="p-4">
-                <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-purple-50 text-purple-700 border border-purple-200">
-                  {{ item.cargo_display }}
-                </span>
-              </td>
-              <td class="p-4 text-slate-600">{{ item.condominio_nome }}</td>
-              <td class="p-4 text-slate-600 max-w-xs truncate">{{ item.endereco_proprio }}</td>
-              <td class="p-4 text-slate-600">{{ formatDate(item.data_admissao) }}</td>
-              <td class="p-4 text-center">
-                <span :class="item.ativo ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-100 text-slate-500 border-slate-200'" class="px-2 py-0.5 rounded-full border text-[11px] font-medium">
-                  {{ item.ativo ? 'Ativo' : 'Desligado' }}
-                </span>
-              </td>
-              <td class="p-4 text-right space-x-2">
-                <button
-                  v-if="authStore.canEdit"
-                  @click="openModal(item)"
-                  class="px-2.5 py-1 text-slate-700 hover:bg-slate-100 border border-slate-300 rounded-lg transition"
-                >
-                  Editar
-                </button>
-                <button
-                  v-if="authStore.canDelete"
-                  @click="deleteFuncionario(item)"
-                  class="px-2.5 py-1 text-rose-600 hover:bg-rose-50 border border-rose-200 rounded-lg transition"
-                >
-                  Excluir
-                </button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <!-- Modal Form (z-50 com mensagem de erro DENTRO do popup) -->
-    <div v-if="showModal" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
-      <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md max-h-[90vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-        <div class="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
-          <h3 class="font-bold text-sm text-slate-800">
-            {{ isEditing ? 'Editar Funcionário' : 'Novo Funcionário' }}
-          </h3>
-          <button @click="showModal = false" class="text-slate-400 hover:text-slate-600 text-lg font-bold">&times;</button>
-        </div>
-
-        <form @submit.prevent="saveFuncionario" class="p-5 space-y-4 text-xs overflow-y-auto">
-          <!-- Alerta de Erro DENTRO do Modal -->
-          <div v-if="modalErrorMessage" class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start justify-between">
-            <div class="flex items-start">
-              <span class="mr-2 text-rose-600 font-bold shrink-0">⚠️</span>
-              <span class="leading-relaxed">{{ modalErrorMessage }}</span>
-            </div>
-            <button type="button" @click="modalErrorMessage = ''" class="text-rose-600 hover:text-rose-800 font-bold ml-2">&times;</button>
-          </div>
-
-          <div>
-            <label class="block font-medium text-slate-700 mb-1">Pessoa / Colaborador *</label>
-            <select v-model="form.pessoa" required class="w-full px-3 py-2 border rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none">
-              <option value="" disabled>Selecione a pessoa</option>
-              <option v-for="p in pessoas" :key="p.id" :value="p.id">{{ p.nome }} (CPF: {{ p.cpf || 'Não inf.' }})</option>
-            </select>
-          </div>
-
-          <div v-if="condominios.length > 1">
-            <label class="block font-medium text-slate-700 mb-1">Condomínio *</label>
-            <select v-model="form.condominio" required class="w-full px-3 py-2 border rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none">
-              <option value="" disabled>Selecione o condomínio</option>
-              <option v-for="c in condominios" :key="c.id" :value="c.id">{{ c.nome }}</option>
-            </select>
-          </div>
-          <div v-else class="p-3 bg-slate-50 rounded-xl border border-slate-200">
-            <span class="text-[11px] text-slate-500 block">Condomínio Vinculado:</span>
-            <span class="text-xs font-bold text-slate-800">{{ condominios[0]?.nome }}</span>
-          </div>
-
-          <div>
-            <label class="block font-medium text-slate-700 mb-1">Cargo *</label>
-            <select v-model="form.cargo" required class="w-full px-3 py-2 border rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none">
-              <option value="ZELADOR">Zelador(a)</option>
-              <option value="PORTEIRO">Porteiro(a)</option>
-              <option value="SERVICOS_GERAIS">Serviços Gerais / Limpeza</option>
-              <option value="MANUTENCAO">Manutenção</option>
-              <option value="ADMINISTRATIVO">Administrativo</option>
-              <option value="OUTRO">Outro</option>
-            </select>
-          </div>
-
-          <div>
-            <label class="block font-medium text-slate-700 mb-1">Endereço Residencial Próprio *</label>
-            <textarea v-model="form.endereco_proprio" required rows="2" placeholder="Rua, número, bairro, cidade do funcionário..." class="w-full px-3 py-2 border rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none"></textarea>
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label class="block font-medium text-slate-700 mb-1">Data de Admissão *</label>
-              <input v-model="form.data_admissao" required type="date" class="w-full px-3 py-2 border rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none" />
-            </div>
-            <div>
-              <label class="block font-medium text-slate-700 mb-1">Data de Demissão</label>
-              <input v-model="form.data_demissao" type="date" class="w-full px-3 py-2 border rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none" />
-            </div>
-          </div>
-
-          <div class="flex items-center space-x-2 pt-1">
-            <input id="funcAtivo" v-model="form.ativo" type="checkbox" class="rounded border-slate-300 text-blue-600 focus:ring-blue-500" />
-            <label for="funcAtivo" class="text-slate-700 font-medium">Contrato Ativo</label>
-          </div>
-
-          <div class="pt-4 border-t flex justify-end space-x-2">
-            <button type="button" @click="showModal = false" class="px-4 py-2 border rounded-xl text-slate-600 hover:bg-slate-50 transition">
-              Cancelar
-            </button>
-            <button type="submit" :disabled="saving" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-medium rounded-xl transition shadow">
-              {{ saving ? 'Salvando...' : 'Salvar Funcionário' }}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+    <PageHeader variant="clean" title="Funcionários & Colaboradores" subtitle="Equipe operacional, cargos e vigência de contratos."><template #actions><BaseButton v-if="authStore.canEdit" variant="dark" @click="openCreateModal"><Plus aria-hidden="true"/> Novo funcionário</BaseButton></template></PageHeader>
+    <div class="rounded-2xl border border-surface-border bg-white p-4 shadow-card flex flex-col sm:flex-row gap-3 sm:items-center sm:justify-between"><div class="relative w-full sm:max-w-sm"><label for="func-busca" class="sr-only">Buscar funcionários, cargos ou condomínios</label><Search aria-hidden="true" class="absolute left-3 top-2.5 h-4 w-4"/><input id="func-busca" v-model="searchQuery" @input="fetchFuncionarios" type="search" placeholder="Buscar por funcionário, cargo ou condomínio..." class="w-full pl-9 pr-3 py-2 border rounded-xl"/></div><span class="text-xs font-medium text-ink-muted">Total: {{ funcionarios.length }} registros</span></div>
+    <EmptyErrorState v-if="loading" type="loading" title="Carregando equipe..."/><EmptyErrorState v-else-if="loadError" type="error" title="Não foi possível carregar funcionários" :description="loadError" action-label="Tentar novamente" @action="fetchFuncionarios"/><EmptyErrorState v-else-if="!funcionarios.length" type="empty" title="Nenhum funcionário encontrado" description="Não há registros para os filtros atuais."/>
+    <div v-else class="rounded-2xl border border-surface-border bg-white shadow-card"><div class="overflow-x-auto"><table class="w-full text-left text-sm"><thead><tr><th scope="col" class="p-4">Funcionário</th><th scope="col" class="p-4">Cargo</th><th scope="col" class="hidden lg:table-cell p-4">Condomínio</th><th scope="col" class="hidden lg:table-cell p-4">Endereço Próprio</th><th scope="col" class="p-4">Admissão</th><th scope="col" class="p-4 text-center">Status</th><th scope="col" class="p-4 text-right">Ações</th></tr></thead><tbody><tr v-for="item in funcionarios" :key="item.id" class="border-t"><td class="p-4 font-medium">{{ item.pessoa_nome }}<span class="block text-xs text-ink-muted font-mono">{{ item.pessoa_cpf || 'Sem CPF' }}</span><span class="lg:hidden block text-xs text-ink-muted">{{ item.condominio_nome }}</span></td><td class="p-4">{{ item.cargo_display }}</td><td class="hidden lg:table-cell p-4">{{ item.condominio_nome }}</td><td class="hidden lg:table-cell p-4 max-w-xs truncate">{{ item.endereco_proprio }}</td><td class="p-4 tabular-nums-money">{{ formatDate(item.data_admissao) }}</td><td class="p-4 text-center"><StatusBadge :label="item.ativo ? 'Ativo' : 'Inativo'" :variant="item.ativo ? 'success' : 'neutral'"/></td><td class="p-4 text-right"><div class="inline-flex gap-1"><BaseButton v-if="authStore.canEdit" variant="ghost" size="xs" aria-label="Editar" @click="openModal(item)"><Pencil aria-hidden="true"/>Editar</BaseButton><BaseButton v-if="authStore.canDelete" variant="ghost" size="xs" class="text-rose-700 hover:bg-rose-50" aria-label="Excluir" @click="requestDelete(item)"><Trash2 aria-hidden="true"/>Excluir</BaseButton></div></td></tr></tbody></table></div></div>
+    <BaseModal v-model="showModal" :title="isEditing ? 'Editar funcionário' : 'Novo funcionário'" size="lg" :persistent="saving"><form id="func-form" @submit.prevent="saveFuncionario" class="space-y-4"><div v-if="modalErrorMessage" role="alert" class="flex items-start justify-between gap-2 rounded-xl bg-rose-50 p-3 text-rose-800"><span class="flex gap-2"><AlertCircle aria-hidden="true"/>{{ modalErrorMessage }}</span><button type="button" aria-label="Fechar aviso" @click="modalErrorMessage = ''">×</button></div>
+      <FormField label="Pessoa / Colaborador" required v-slot="{ id, describedBy, inputClass }"><select :id="id" v-model="form.pessoa" :aria-describedby="describedBy" :class="inputClass" required><option value="" disabled>Selecione a pessoa</option><option v-for="p in pessoas" :key="p.id" :value="p.id">{{ p.nome }} (CPF: {{ p.cpf || 'Não informado' }})</option></select></FormField>
+      <FormField v-if="condominios.length > 1" label="Condomínio" required v-slot="{ id, describedBy, inputClass }"><select :id="id" v-model="form.condominio" :aria-describedby="describedBy" :class="inputClass" required><option value="" disabled>Selecione o condomínio</option><option v-for="c in condominios" :key="c.id" :value="c.id">{{ c.nome }}</option></select></FormField><div v-else class="rounded-xl border bg-slate-50 p-3"><span class="block text-xs text-ink-muted">Condomínio vinculado</span><span class="text-sm font-semibold">{{ condominios[0]?.nome }}</span></div>
+      <FormField label="Cargo" required v-slot="{ id, describedBy, inputClass }"><select :id="id" v-model="form.cargo" :aria-describedby="describedBy" :class="inputClass" required><option value="ZELADOR">Zelador(a)</option><option value="PORTEIRO">Porteiro(a)</option><option value="SERVICOS_GERAIS">Serviços Gerais / Limpeza</option><option value="MANUTENCAO">Manutenção</option><option value="ADMINISTRATIVO">Administrativo</option><option value="OUTRO">Outro</option></select></FormField>
+      <FormField label="Endereço Próprio" v-slot="{ id, describedBy, inputClass }"><input :id="id" v-model="form.endereco_proprio" :aria-describedby="describedBy" :class="inputClass" type="text" required/></FormField>
+      <div class="grid gap-3 sm:grid-cols-2"><FormField label="Data de Admissão" required v-slot="{ id, describedBy, inputClass }"><input :id="id" v-model="form.data_admissao" :aria-describedby="describedBy" :class="inputClass" type="date" required/></FormField><FormField label="Data de Demissão" v-slot="{ id, describedBy, inputClass }"><input :id="id" v-model="form.data_demissao" :aria-describedby="describedBy" :class="inputClass" type="date"/></FormField></div>
+      <FormField label="Contrato ativo" id="func-ativo" v-slot="{ describedBy }"><div class="flex items-center gap-2"><input id="func-ativo" v-model="form.ativo" :aria-describedby="describedBy" type="checkbox"/></div></FormField>
+    </form><template #footer><BaseButton variant="secondary" @click="showModal = false">Cancelar</BaseButton><BaseButton variant="primary" type="submit" form="func-form" :loading="saving">Salvar funcionário</BaseButton></template></BaseModal>
+    <ConfirmDialog v-model="showDeleteConfirm" title="Excluir funcionário" :message="`Tem certeza que deseja excluir ${itemToDelete?.pessoa_nome}?`" tone="danger" confirm-label="Excluir" :loading="deleting" @confirm="confirmDelete"/>
   </div>
 </template>
-
 <script setup>
-import { ref, onMounted } from "vue"
-import apiClient from "@/api/client"
-import { useAuthStore } from "@/stores/auth"
-
-const authStore = useAuthStore()
-const funcionarios = ref([])
-const pessoas = ref([])
-const condominios = ref([])
-const loading = ref(false)
-const saving = ref(false)
-const searchQuery = ref("")
-const alertMessage = ref("")
-const alertClass = ref("")
-const modalErrorMessage = ref("")
-
-const showModal = ref(false)
-const isEditing = ref(false)
-const selectedId = ref(null)
-
-const form = ref({
-  pessoa: "",
-  condominio: "",
-  cargo: "PORTEIRO",
-  endereco_proprio: "",
-  data_admissao: new Date().toISOString().split("T")[0],
-  data_demissao: null,
-  ativo: true,
-})
-
-const fetchAuxiliaryData = async () => {
-  try {
-    const [resPessoas, resCond] = await Promise.all([
-      apiClient.get("/pessoas/"),
-      apiClient.get("/condominios/"),
-    ])
-    pessoas.value = resPessoas.data.results || resPessoas.data
-    condominios.value = resCond.data.results || resCond.data
-    if (!form.value.condominio && condominios.value.length > 0) {
-      form.value.condominio = condominios.value[0].id
-    }
-  } catch (err) {
-    console.error(err)
-  }
-}
-
-const fetchFuncionarios = async () => {
-  loading.value = true
-  try {
-    const res = await apiClient.get("/funcionarios/", {
-      params: { search: searchQuery.value },
-    })
-    funcionarios.value = res.data.results || res.data
-  } catch (err) {
-    showAlert("Erro ao carregar funcionários.", "error")
-  } finally {
-    loading.value = false
-  }
-}
-
-const formatDate = (dateStr) => {
-  if (!dateStr) return ""
-  const parts = dateStr.split("-")
-  if (parts.length === 3) return `${parts[2]}/${parts[1]}/${parts[0]}`
-  return dateStr
-}
-
-const showAlert = (msg, type = "success") => {
-  alertMessage.value = msg
-  alertClass.value = type === "success" ? "bg-emerald-50 text-emerald-800 border border-emerald-200" : "bg-rose-50 text-rose-800 border border-rose-200"
-  setTimeout(() => (alertMessage.value = ""), 4000)
-}
-
-const openModal = (item = null) => {
-  modalErrorMessage.value = ""
-  if (item) {
-    isEditing.value = true
-    selectedId.value = item.id
-    form.value = { ...item }
-  } else {
-    isEditing.value = false
-    selectedId.value = null
-    const defaultCondoId = (authStore.activeCondominioId && condominios.value.some(c => String(c.id) === String(authStore.activeCondominioId)))
-      ? Number(authStore.activeCondominioId)
-      : (condominios.value[0]?.id || "")
-
-    form.value = {
-      pessoa: pessoas.value[0]?.id || "",
-      condominio: defaultCondoId,
-      cargo: "PORTEIRO",
-      endereco_proprio: "",
-      data_admissao: new Date().toISOString().split("T")[0],
-      data_demissao: null,
-      ativo: true,
-    }
-  }
-  showModal.value = true
-}
-
-const saveFuncionario = async () => {
-  saving.value = true
-  modalErrorMessage.value = ""
-  try {
-    if (isEditing.value) {
-      await apiClient.put(`/funcionarios/${selectedId.value}/`, form.value)
-      showAlert("Funcionário atualizado com sucesso!")
-    } else {
-      await apiClient.post("/funcionarios/", form.value)
-      showAlert("Funcionário cadastrado com sucesso!")
-    }
-    showModal.value = false
-    fetchFuncionarios()
-  } catch (err) {
-    const errorDetails = err.response?.data
-    let msg = "Erro ao salvar funcionário."
-    if (errorDetails && typeof errorDetails === "object") {
-      msg = Object.entries(errorDetails)
-        .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : v}`)
-        .join(" | ")
-    }
-    modalErrorMessage.value = msg
-  } finally {
-    saving.value = false
-  }
-}
-
-const deleteFuncionario = async (item) => {
-  if (!confirm(`Tem certeza que deseja excluir o funcionário "${item.pessoa_nome}"?`)) return
-  try {
-    await apiClient.delete(`/funcionarios/${item.id}/`)
-    showAlert("Funcionário excluído com sucesso!")
-    fetchFuncionarios()
-  } catch (err) {
-    showAlert("Erro ao excluir funcionário.", "error")
-  }
-}
-
-onMounted(async () => {
-  await fetchAuxiliaryData()
-  await fetchFuncionarios()
-})
+import { ref, onMounted } from 'vue'
+import funcionariosApi from '@/api/funcionarios.js'
+import pessoasApi from '@/api/pessoas.js'
+import condominiosApi from '@/api/condominios.js'
+import { extractResults } from '@/api/pagination'
+import { useAuthStore } from '@/stores/auth'
+import { useToast } from '@/composables/useToast'
+import PageHeader from '@/components/ui/PageHeader.vue'
+import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseModal from '@/components/ui/BaseModal.vue'
+import FormField from '@/components/ui/FormField.vue'
+import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
+import EmptyErrorState from '@/components/ui/EmptyErrorState.vue'
+import StatusBadge from '@/components/ui/StatusBadge.vue'
+import { Plus, Search, Pencil, Trash2, AlertCircle } from 'lucide-vue-next'
+const authStore = useAuthStore(), toast = useToast()
+const funcionarios = ref([]), pessoas = ref([]), condominios = ref([]), loading = ref(false), saving = ref(false), deleting = ref(false)
+const searchQuery = ref(''), loadError = ref(''), modalErrorMessage = ref(''), showModal = ref(false), showDeleteConfirm = ref(false), isEditing = ref(false), selectedId = ref(null), itemToDelete = ref(null)
+const blankForm = () => ({ pessoa: '', condominio: '', cargo: 'PORTEIRO', endereco_proprio: '', data_admissao: new Date().toISOString().split('T')[0], data_demissao: null, ativo: true })
+const form = ref(blankForm())
+const fetchAuxiliaryData = async () => { try { [pessoas.value, condominios.value] = await Promise.all([pessoasApi.listAll(), condominiosApi.listAll()]); if (!form.value.condominio && condominios.value.length) form.value.condominio = condominios.value[0].id } catch { toast.error('Erro ao carregar pessoas ou condomínios.') } }
+const fetchFuncionarios = async () => { loading.value = true; loadError.value = ''; try { funcionarios.value = extractResults((await funcionariosApi.list({ search: searchQuery.value })).data) } catch { loadError.value = 'Tente novamente.'; toast.error('Erro ao carregar funcionários.') } finally { loading.value = false } }
+const formatDate = d => { if (!d) return ''; const p = d.split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : d }
+const openCreateModal = () => openModal()
+const openModal = item => { modalErrorMessage.value = ''; isEditing.value = !!item; selectedId.value = item?.id ?? null; if (item) form.value = { ...blankForm(), ...item }; else { const cid = authStore.activeCondominioId && condominios.value.some(c => String(c.id) === String(authStore.activeCondominioId)) ? Number(authStore.activeCondominioId) : condominios.value[0]?.id || ''; form.value = { ...blankForm(), pessoa: pessoas.value[0]?.id || '', condominio: cid } } showModal.value = true }
+const saveFuncionario = async () => { saving.value = true; modalErrorMessage.value = ''; try { if (isEditing.value) { await funcionariosApi.update(selectedId.value, form.value); toast.success('Funcionário atualizado com sucesso!') } else { await funcionariosApi.create(form.value); toast.success('Funcionário cadastrado com sucesso!') } showModal.value = false; await fetchFuncionarios() } catch (err) { const d = err.response?.data; modalErrorMessage.value = d && typeof d === 'object' ? Object.entries(d).map(([k,v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : v}`).join(' | ') : 'Erro ao salvar funcionário.' } finally { saving.value = false } }
+const requestDelete = item => { itemToDelete.value = item; showDeleteConfirm.value = true }
+const confirmDelete = async () => { if (!itemToDelete.value) return; deleting.value = true; try { await funcionariosApi.remove(itemToDelete.value.id); toast.success('Funcionário excluído com sucesso!'); await fetchFuncionarios() } catch { toast.error('Erro ao excluir funcionário.') } finally { deleting.value = false; showDeleteConfirm.value = false; itemToDelete.value = null } }
+onMounted(async () => { await fetchAuxiliaryData(); await fetchFuncionarios() })
 </script>

@@ -93,3 +93,61 @@ describe("Cálculos e Regras de Negócio da Prestação de Contas", () => {
     expect(resultado.observacaoDiferenca).toBe("")
   })
 })
+
+
+describe("precisão monetária da pré-visualização", () => {
+  it("ignora cota isenta mesmo quando paga", () => {
+    const r = calcularTotaisPrestacao({ cotas: [{ isento: true, data_pagamento: "2026-01-01", cota: 380 }] })
+    expect(r.totalCotasRegulares).toBe(0)
+  })
+  it("preserva cota zero sem recorrer ao valor do título", () => {
+    const r = calcularTotaisPrestacao({ cotas: [{ data_pagamento: "2026-01-01", cota: 0, valor_titulo: 380 }] })
+    expect(r.totalCotasRegulares).toBe(0)
+  })
+  it("soma valores decimais em centavos inteiros", () => {
+    const r = calcularTotaisPrestacao({ receitasExtras: [{ valor: 0.10 }, { valor: 0.20 }, { valor: 19.99 }, { valor: 10.01 }] })
+    expect(r.totalReceitasExtras).toBe(30.3)
+  })
+  it("arredonda cotas, receitas extras, despesas e saldos em centavos inteiros", () => {
+    const r = calcularTotaisPrestacao({
+      cotas: [
+        { data_pagamento: "2026-10-05", cota: 0.10, valor_titulo: 999 },
+        { data_pagamento: "2026-10-05", cota: 0.20, valor_titulo: 999 },
+        { data_pagamento: "2026-10-05", cota: 19.99, valor_titulo: 999 },
+        { data_pagamento: "2026-10-05", cota: 10.01, valor_titulo: 999 },
+      ],
+      receitasExtras: [{ valor: 0.10 }, { valor: 0.20 }],
+      despesas: [
+        { tipo: "FIXA", valor: 0.10 },
+        { tipo: "FIXA", valor: 0.20 },
+        { tipo: "VARIAVEL", valor: 0.15 },
+        { tipo: "VARIAVEL", valor: 0.05 },
+      ],
+      saldoAnteriorCC: 0.10,
+      saldoAnteriorAplicacao: 0.20,
+      saldoAnteriorPorquinho: 0.30,
+      totalSaldoBancario: 30.70,
+    })
+    expect(r.totalCotasRegulares).toBe(30.3)
+    expect(r.totalReceitasExtras).toBe(0.3)
+    expect(r.totalReceitas).toBe(30.6)
+    expect(r.totalDespesasFixas).toBe(0.3)
+    expect(r.totalDespesasVariaveis).toBe(0.2)
+    expect(r.totalDespesas).toBe(0.5)
+    expect(r.saldoAnteriorTotal).toBe(0.6)
+    expect(r.subtotal).toBe(31.2)
+    expect(r.saldoMes).toBe(30.7)
+    expect(r.diferencaSaldo).toBe(0)
+  })
+  it("considera cota paga com valor zero e faz fallback ao valor do título quando cota é nula ou vazia", () => {
+    const r = calcularTotaisPrestacao({
+      cotas: [
+        { data_pagamento: "2026-01-01", cota: "0", valor_titulo: 380 },
+        { data_pagamento: "2026-01-01", cota: null, valor_titulo: 380 },
+        { data_pagamento: "2026-01-01", cota: "", valor_titulo: 100 },
+        { data_pagamento: null, cota: 380, valor_titulo: 380 },
+      ],
+    })
+    expect(r.totalCotasRegulares).toBe(480)
+  })
+})

@@ -919,7 +919,18 @@ class CondominioAPITestCase(TestCase):
         resp = self.client.get("/api/usuarios/", {"no_page": "true"}, HTTP_X_CONDOMINIO_ID=str(self.condominio.id))
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
 
-        dados = resp.data if isinstance(resp.data, list) else resp.data["results"]
+        resp_page_size = self.client.get(
+            "/api/usuarios/", {"page_size": "999"},
+            HTTP_X_CONDOMINIO_ID=str(self.condominio.id),
+        )
+        self.assertEqual(resp_page_size.status_code, status.HTTP_200_OK)
+        self.assertIsInstance(resp_page_size.data, dict)
+        self.assertEqual(set(resp_page_size.data), {"count", "next", "previous", "results"})
+        self.assertLessEqual(len(resp_page_size.data["results"]), 200)
+
+        self.assertIsInstance(resp.data, dict)
+        self.assertEqual(set(resp.data), {"count", "next", "previous", "results"})
+        dados = resp.data["results"]
         usernames = [u["username"] for u in dados]
         self.assertIn("sindico_test", usernames)
         self.assertIn("sindico_nao_super", usernames)
@@ -1413,5 +1424,305 @@ class ObservabilityTests(TestCase):
         error_payload = json_lib.loads(lines[1])
         self.assertIn("ValueError: falha controlada", error_payload["exception"])
         self.assertNotIn("mais-um-segredo", lines[1])
+
+
+class Onda2APerformanceO1Tests(TestCase):
+    """Metas de queries O(1) da Onda 2A (Seção 1.5) comparando N=5 e N=25."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.perfil_sindico, _ = Perfil.objects.get_or_create(
+            codigo=Perfil.CodigoPerfil.SINDICO, defaults={"nome": "Síndico"},
+        )
+        self.perfil_conselheiro, _ = Perfil.objects.get_or_create(
+            codigo=Perfil.CodigoPerfil.CONSELHEIRO, defaults={"nome": "Conselheiro"},
+        )
+        self.condominio = Condominio.objects.create(nome="Perf Condo", endereco="Rua Perf")
+        self.unidade = Unidade.objects.create(condominio=self.condominio, identificador="101")
+        self.sindico = Usuario.objects.create_user("perf-sindico", password="pw")
+        UsuarioCondominio.objects.create(
+            usuario=self.sindico, condominio=self.condominio,
+            perfil=self.perfil_sindico, ativo=True,
+        )
+        self.conselheiro = Usuario.objects.create_user("perf-conselheiro", password="pw")
+        UsuarioCondominio.objects.create(
+            usuario=self.conselheiro, condominio=self.condominio,
+            perfil=self.perfil_conselheiro, ativo=True,
+        )
+
+    def _contar_queries(self, url, usuario):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        self.client.force_authenticate(usuario)
+        with CaptureQueriesContext(connection) as capturadas:
+            resposta = self.client.get(url)
+        self.assertEqual(
+            resposta.status_code, status.HTTP_200_OK,
+            f"{url} retornou {resposta.status_code}: {getattr(resposta, 'data', None)}",
+        )
+        return len(capturadas.captured_queries), [q["sql"] for q in capturadas.captured_queries]
+
+    def _assert_o1(self, url, usuario, teto, criar_registros):
+        n5, sql5 = self._contar_queries(url, usuario)
+        criar_registros(20)
+        n25, sql25 = self._contar_queries(url, usuario)
+        self.assertLessEqual(n5, teto, f"{url} N=5 usou {n5} queries (teto {teto}): {sql5}")
+        self.assertLessEqual(n25, teto, f"{url} N=25 usou {n25} queries (teto {teto}): {sql25}")
+        self.assertEqual(n5, n25, f"{url} não é O(1): N=5 -> {n5}, N=25 -> {n25}\nN=5: {sql5}\nN=25: {sql25}")
+
+    def test_condominios_listagem_mantem_queries_constantes(self):
+        def criar(quantidade):
+            for i in range(quantidade):
+                Condominio.objects.create(nome=f"Condomínio Extra {i:02d}", endereco="Rua Perf")
+
+        criar(5)
+        self._assert_o1("/api/condominios/", self.sindico, 4, criar)
+
+    def test_unidades_listagem_mantem_queries_constantes_com_moradores(self):
+        criados = {"n": 0}
+
+        def criar(quantidade):
+            for _ in range(quantidade):
+                i = criados["n"]
+                criados["n"] += 1
+                unidade = Unidade.objects.create(
+                    condominio=self.condominio, identificador=f"20{i:02d}",
+                )
+                pessoa = Pessoa.objects.create(nome=f"Morador Extra {i:02d}")
+                VinculoPessoaUnidade.objects.create(
+                    pessoa=pessoa, unidade=unidade, data_inicio=date.today(),
+                )
+
+        criar(5)
+        self._assert_o1("/api/unidades/", self.sindico, 5, criar)
+
+    def test_pessoas_listagem_mantem_queries_constantes_sindico_e_conselheiro(self):
+        def criar(quantidade):
+            for i in range(quantidade):
+                pessoa = Pessoa.objects.create(nome=f"Pessoa Extra {i:02d}")
+                VinculoPessoaUnidade.objects.create(
+                    pessoa=pessoa, unidade=self.unidade, data_inicio=date.today(),
+                )
+
+        criar(5)
+        resultado_n5 = {
+            rotulo: self._contar_queries("/api/pessoas/", usuario)
+            for usuario, rotulo in ((self.sindico, "síndico"), (self.conselheiro, "conselheiro"))
+        }
+        criar(20)
+        resultado_n25 = {
+            rotulo: self._contar_queries("/api/pessoas/", usuario)
+            for usuario, rotulo in ((self.sindico, "síndico"), (self.conselheiro, "conselheiro"))
+        }
+        for rotulo in ("síndico", "conselheiro"):
+            n5, sql5 = resultado_n5[rotulo]
+            n25, sql25 = resultado_n25[rotulo]
+            self.assertLessEqual(n5, 7, f"/api/pessoas/ como {rotulo} N=5 usou {n5} queries: {sql5}")
+            self.assertLessEqual(n25, 7, f"/api/pessoas/ como {rotulo} N=25 usou {n25} queries: {sql25}")
+            self.assertEqual(
+                n5, n25,
+                f"/api/pessoas/ como {rotulo} não é O(1): N=5 -> {n5}, N=25 -> {n25}\n"
+                f"N=5: {sql5}\nN=25: {sql25}",
+            )
+
+
+class Onda2AAuditoriaHelperTests(TestCase):
+    """Redação de segredos, normalização e IP do helper core/audit.py (Seção 2.3)."""
+
+    @staticmethod
+    def _request(**meta):
+        from django.test import RequestFactory
+
+        return RequestFactory().post("/api/teste/", **meta)
+
+    def _registrar(self, request=None, dados_anteriores=None, dados_novos=None):
+        from core.audit import registrar_auditoria
+
+        return registrar_auditoria(
+            entidade="TesteAuditoria",
+            registro_id=1,
+            acao="CREATE",
+            request=request,
+            dados_anteriores=dados_anteriores,
+            dados_novos=dados_novos,
+        )
+
+    def test_redige_segredos_recursivamente_e_normaliza_decimal_e_data(self):
+        request = self._request(HTTP_X_FORWARDED_FOR="203.0.113.7, 10.0.0.1")
+        log = self._registrar(
+            request=request,
+            dados_anteriores={"password": "antiga", "nested": [{"senha": "s1", "ok": 1}]},
+            dados_novos={
+                "token": "t",
+                "secret": "s",
+                "refresh": "r",
+                "access": "a",
+                "valor": Decimal("10.50"),
+                "data": date(2026, 1, 2),
+                "interno": {"SenhaSmtp": "z", "mantido": "visível"},
+            },
+        )
+        self.assertEqual(log.ip_address, "203.0.113.7")
+        self.assertEqual(log.dados_anteriores["password"], "[REDACTED]")
+        self.assertEqual(log.dados_anteriores["nested"][0]["senha"], "[REDACTED]")
+        self.assertEqual(log.dados_anteriores["nested"][0]["ok"], 1)
+        for chave in ("token", "secret", "refresh", "access"):
+            self.assertEqual(log.dados_novos[chave], "[REDACTED]", chave)
+        self.assertEqual(log.dados_novos["interno"]["SenhaSmtp"], "[REDACTED]")
+        self.assertEqual(log.dados_novos["interno"]["mantido"], "visível")
+        self.assertEqual(log.dados_novos["valor"], "10.50")
+        self.assertEqual(log.dados_novos["data"], "2026-01-02")
+
+    def test_ip_invalido_grava_none(self):
+        request = self._request(HTTP_X_FORWARDED_FOR="não-e-um-ip")
+        self.assertIsNone(self._registrar(request=request).ip_address)
+
+    def test_usa_remote_addr_quando_sem_forwarded_for(self):
+        request = self._request(REMOTE_ADDR="198.51.100.9")
+        self.assertEqual(self._registrar(request=request).ip_address, "198.51.100.9")
+
+    def test_sem_request_nao_grava_ip(self):
+        self.assertIsNone(self._registrar().ip_address)
+
+
+class Onda2AAuditoriaViewSetsTests(TestCase):
+    """Mutação dos ViewSets administrativos grava AuditLog sem segredos (Seção 2.3)."""
+
+    def setUp(self):
+        from financeiro.models import AuditLog
+
+        self.AuditLog = AuditLog
+        self.client = APIClient()
+        self.perfil_sindico, _ = Perfil.objects.get_or_create(
+            codigo=Perfil.CodigoPerfil.SINDICO, defaults={"nome": "Síndico"},
+        )
+        self.perfil_condomino, _ = Perfil.objects.get_or_create(
+            codigo=Perfil.CodigoPerfil.CONDOMINO, defaults={"nome": "Condômino"},
+        )
+        self.condominio = Condominio.objects.create(nome="Audit Condo", endereco="Rua Audit")
+        self.pessoa = Pessoa.objects.create(nome="Audit Pessoa", cpf="123.456.789-09")
+        self.admin = Usuario.objects.create_superuser("audit-admin", "audit@example.com", "pw")
+        self.client.force_authenticate(self.admin)
+        self.headers = {"HTTP_X_CONDOMINIO_ID": str(self.condominio.id)}
+
+    def _assert_sem_segredos(self, log):
+        import json
+
+        bruto = json.dumps(
+            {"anteriores": log.dados_anteriores, "novos": log.dados_novos}, ensure_ascii=False,
+        ).lower()
+        for proibido in ("password", "senha_smtp"):
+            self.assertNotIn(proibido, bruto, f"Segredo {proibido} exposto no AuditLog {log.id}")
+
+    def test_usuario_create_update_e_delete_auditados_sem_password(self):
+        resposta = self.client.post(
+            "/api/usuarios/",
+            {
+                "username": "audit-criado",
+                "email": "criado@example.com",
+                "password": "SenhaForte#2026",
+                "condominio_id": self.condominio.id,
+                "perfil": "CONDOMINO",
+            },
+            format="json",
+            **self.headers,
+        )
+        self.assertEqual(resposta.status_code, status.HTTP_201_CREATED, resposta.data)
+        usuario_id = resposta.data["id"]
+        log = self.AuditLog.objects.get(entidade="Usuario", registro_id=str(usuario_id), acao="CREATE")
+        self._assert_sem_segredos(log)
+
+        resposta = self.client.patch(
+            f"/api/usuarios/{usuario_id}/", {"password": "OutraSenha#2026"}, format="json", **self.headers,
+        )
+        self.assertEqual(resposta.status_code, status.HTTP_200_OK, resposta.data)
+        log = self.AuditLog.objects.get(entidade="Usuario", registro_id=str(usuario_id), acao="UPDATE")
+        self._assert_sem_segredos(log)
+
+        resposta = self.client.delete(f"/api/usuarios/{usuario_id}/", **self.headers)
+        self.assertEqual(resposta.status_code, status.HTTP_204_NO_CONTENT)
+        log = self.AuditLog.objects.get(entidade="Usuario", registro_id=str(usuario_id), acao="DELETE")
+        self._assert_sem_segredos(log)
+
+    def test_usuario_condominio_create_auditado(self):
+        alvo = Usuario.objects.create_user("audit-vinculo", password="pw")
+        resposta = self.client.post(
+            "/api/usuarios-condominios/",
+            {"usuario": alvo.id, "condominio": self.condominio.id, "perfil": "CONDOMINO"},
+            format="json",
+            **self.headers,
+        )
+        self.assertEqual(resposta.status_code, status.HTTP_201_CREATED, resposta.data)
+        log = self.AuditLog.objects.get(entidade="UsuarioCondominio", acao="CREATE", registro_id=str(resposta.data["id"]))
+        self._assert_sem_segredos(log)
+
+    def test_cargo_condominial_create_auditado(self):
+        resposta = self.client.post(
+            "/api/cargos-condominiais/",
+            {
+                "condominio": self.condominio.id,
+                "pessoa": self.pessoa.id,
+                "cargo": "CONSELHEIRO_FISCAL",
+                "data_inicio": date.today().isoformat(),
+                "ativo": True,
+            },
+            format="json",
+            **self.headers,
+        )
+        self.assertEqual(resposta.status_code, status.HTTP_201_CREATED, resposta.data)
+        log = self.AuditLog.objects.get(entidade="CargoCondominial", acao="CREATE", registro_id=str(resposta.data["id"]))
+        self._assert_sem_segredos(log)
+
+    def test_configuracao_smtp_atual_create_e_update_auditados_sem_senha(self):
+        payload = {
+            "nome_exibicao_remetente": "Audit SMTP",
+            "email_remetente": "smtp@example.com",
+            "email_resposta": "resposta@example.com",
+            "host": "smtp.example.test",
+            "porta": 587,
+            "usuario_smtp": "smtp@example.com",
+            "senha_smtp": "senha-super-secreta",
+            "usar_tls": True,
+            "usar_ssl": False,
+            "timeout": 15,
+            "ativo": True,
+        }
+        with patch(
+            "core.email_utils.socket.getaddrinfo",
+            return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 587))],
+        ):
+            resposta = self.client.post("/api/configuracoes-smtp/atual/", payload, format="json", **self.headers)
+            self.assertEqual(resposta.status_code, status.HTTP_201_CREATED, resposta.data)
+            cfg_id = resposta.data["dados"]["id"]
+            log = self.AuditLog.objects.get(entidade="ConfiguracaoSMTP", acao="CREATE", registro_id=str(cfg_id))
+            self._assert_sem_segredos(log)
+
+            payload["nome_exibicao_remetente"] = "Audit SMTP Atualizado"
+            payload.pop("senha_smtp")
+            resposta = self.client.post("/api/configuracoes-smtp/atual/", payload, format="json", **self.headers)
+            self.assertEqual(resposta.status_code, status.HTTP_200_OK, resposta.data)
+        log = self.AuditLog.objects.filter(entidade="ConfiguracaoSMTP", acao="UPDATE", registro_id=str(cfg_id)).latest("created_at")
+        self._assert_sem_segredos(log)
+
+
+class Onda2AOpenAPIAcessoTests(TestCase):
+    """Controle de acesso do schema OpenAPI (Seção 3.1)."""
+
+    def test_schema_exige_autenticacao_e_superuser(self):
+        anonimo = APIClient()
+        self.assertEqual(anonimo.get("/api/schema/").status_code, status.HTTP_401_UNAUTHORIZED)
+
+        comum = Usuario.objects.create_user("schema-comum", password="pw")
+        cliente = APIClient()
+        cliente.force_authenticate(comum)
+        self.assertEqual(cliente.get("/api/schema/").status_code, status.HTTP_403_FORBIDDEN)
+
+        admin = Usuario.objects.create_superuser("schema-admin", "schema@example.com", "pw")
+        cliente.force_authenticate(admin)
+        resposta = cliente.get("/api/schema/")
+        self.assertEqual(resposta.status_code, status.HTTP_200_OK)
+        conteudo = b"".join(resposta.streaming_content) if resposta.streaming else resposta.content
+        self.assertIn(b"openapi", conteudo.lower())
 
 
