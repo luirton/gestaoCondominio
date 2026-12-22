@@ -185,8 +185,8 @@ const handleResetSubmit = async () => {
     errorMessage.value = "As senhas digitadas não conferem."
     return
   }
-  if (password.value.length < 4) {
-    errorMessage.value = "A nova senha deve conter no mínimo 4 caracteres."
+  if (password.value.length < 8) {
+    errorMessage.value = "A nova senha deve conter no mínimo 8 caracteres."
     return
   }
 

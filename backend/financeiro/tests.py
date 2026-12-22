@@ -1011,6 +1011,11 @@ class BaixaCotasAtrasadasTestCase(TestCase):
             self.assertEqual(resp_dl_db.content, b"%PDF-1.4 boleto_turso_blob")
 
         reg_db = BoletoTemporarioPublico.objects.get(token=token_boleto)
+        self.assertRegex(reg_db.arquivo_pdf.name.rsplit("/", 1)[-1], r"^[0-9a-f]{32}\.pdf$")
+        self.assertEqual(reg_db.nome_arquivo_original, f"boleto_unidade_{casa42.id}_outubro_2026.pdf")
+        self.assertNotIn("LUIRTON", resp_pub_boleto.get("Content-Disposition", "").upper())
+        self.assertNotIn("555.666.777-88", resp_pub_boleto.get("Content-Disposition", ""))
+        self.assertEqual(resp_pub_boleto.get("X-Content-Type-Options"), "nosniff")
         self.assertEqual(reg_db.acessos, 1)
 
         resp_pub_aviso = anon_client.get(f"/api/publico/aviso-debito/{token_aviso}/")
@@ -1117,6 +1122,209 @@ class BaixaCotasAtrasadasTestCase(TestCase):
             HTTP_X_CONDOMINIO_ID=str(self.condominio.id),
         )
         self.assertEqual(resp_del_block.status_code, 403)
+
+
+class Onda1FinanceiroPrivacyAndCleanupTests(TestCase):
+    def test_conselheiro_nao_recebe_cpf_de_sindico_ativo(self):
+        condo = Condominio.objects.create(nome="Privacy Condo", endereco="Rua P")
+        person = Pessoa.objects.create(nome="Sindico", cpf="123.456.789-00")
+        CargoCondominial.objects.create(
+            condominio=condo,
+            pessoa=person,
+            cargo=CargoCondominial.TipoCargo.SINDICO,
+            data_inicio=date.today(),
+            ativo=True,
+        )
+        council_profile, _ = Perfil.objects.get_or_create(
+            codigo="CONSELHEIRO", defaults={"nome": "Conselheiro"},
+        )
+        council = Usuario.objects.create_user("onda1-privacy-council", password="pw")
+        UsuarioCondominio.objects.create(
+            usuario=council, condominio=condo, perfil=council_profile,
+        )
+        client = APIClient()
+        client.force_authenticate(council)
+        response = client.get(
+            f"/api/financeiro/periodos/sindico-ativo/?condominio={condo.id}"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["cpf"], "")
+        self.assertEqual(response.data["sindicos"][0]["cpf"], "")
+
+    def test_limpar_boletos_expirados_dry_run_preserva_registros(self):
+        from datetime import timedelta
+        from io import StringIO
+        from django.core.management import call_command
+        from django.utils import timezone
+        from financeiro.models import BoletoTemporarioPublico
+
+        condo = Condominio.objects.create(nome="Cleanup Condo", endereco="Rua C")
+        unit = Unidade.objects.create(condominio=condo, identificador="C-1")
+        boleto = BoletoTemporarioPublico.objects.create(
+            token="a" * 32,
+            condominio=condo,
+            unidade=unit,
+            nome_arquivo_original="boleto_unidade_1.pdf",
+            expira_em=timezone.now() - timedelta(days=1),
+        )
+        output = StringIO()
+        call_command("limpar_boletos_expirados", dry_run=True, stdout=output)
+        self.assertIn("1 boletos tempor\u00e1rios expirados", output.getvalue())
+        self.assertTrue(BoletoTemporarioPublico.objects.filter(pk=boleto.pk).exists())
+
+
+class P1NadaConstaAndUploadValidationTests(TestCase):
+    def setUp(self):
+        self.condo = Condominio.objects.create(nome="P1 Condo", endereco="Rua P1")
+        self.other_condo = Condominio.objects.create(nome="Other P1", endereco="Rua Other")
+        self.primary = Unidade.objects.create(condominio=self.condo, identificador="P-1")
+        self.additional = Unidade.objects.create(condominio=self.condo, identificador="P-2")
+        self.unlinked = Unidade.objects.create(condominio=self.condo, identificador="P-3")
+        self.cross_tenant = Unidade.objects.create(condominio=self.other_condo, identificador="X-1")
+        self.owner = Pessoa.objects.create(nome="Owner P1", cpf="111.222.333-44")
+        VinculoPessoaUnidade.objects.create(
+            pessoa=self.owner, unidade=self.primary, tipo="PROPRIETARIO",
+            data_inicio=date.today(), responsavel=True,
+        )
+        VinculoPessoaUnidade.objects.create(
+            pessoa=self.owner, unidade=self.additional, tipo="PROPRIETARIO",
+            data_inicio=date.today(), responsavel=True,
+        )
+        sindico, _ = Perfil.objects.get_or_create(codigo="SINDICO", defaults={"nome": "Sindico"})
+        self.manager = Usuario.objects.create_user("p1-manager", password="pw")
+        UsuarioCondominio.objects.create(
+            usuario=self.manager, condominio=self.condo, perfil=sindico,
+        )
+        self.cert = self._create_certificate()
+
+    def _create_certificate(self):
+        from datetime import timedelta
+        from financeiro.models import CertidaoNadaConsta
+
+        return CertidaoNadaConsta.objects.create(
+            condominio=self.condo,
+            unidade=self.primary,
+            solicitante=self.manager,
+            codigo_autenticacao="P1-CERT-" + str(CertidaoNadaConsta.objects.count() + 1),
+            data_validade=date.today() + timedelta(days=20),
+            proprietario_nome=self.owner.nome,
+            proprietario_cpf=self.owner.cpf,
+            sindico_nome="Manager P1",
+            sindico_cpf="555.666.777-88",
+            sindico_endereco="Rua Manager",
+        )
+
+    def client_as(self, user):
+        client = APIClient()
+        client.force_authenticate(user)
+        return client
+
+    def test_certidao_rejeita_argumentos_livres_ids_invalidos_e_cross_tenant(self):
+        client = self.client_as(self.manager)
+        base_url = f"/api/financeiro/nada-consta/{self.cert.id}/pdf/"
+        self.assertEqual(client.get(base_url + "?unidades_multi=P-1,P-2").status_code, 400)
+        self.assertEqual(client.get(base_url + "?unidades_ids=abc").status_code, 400)
+        self.assertEqual(
+            client.get(base_url + f"?unidades_ids={self.cross_tenant.id}").status_code,
+            400,
+        )
+
+    def test_certidao_rejeita_unidade_inadimplente_e_morador_sem_vinculo(self):
+        from datetime import timedelta
+
+        periodo = PeriodoPrestacao.objects.create(
+            condominio=self.condo,
+            mes_referencia=date.today().replace(day=1),
+            mes_referencia_rotulo="P1",
+            data_vencimento=date.today() - timedelta(days=2),
+            data_inicio_prestacao=date.today().replace(day=1),
+            data_fim_prestacao=date.today(),
+            valor_cota_padrao=Decimal("100.00"),
+        )
+        ReceitaCota.objects.create(
+            periodo=periodo,
+            unidade=self.additional,
+            mes_referencia=periodo.mes_referencia,
+            data_vencimento=periodo.data_vencimento,
+            valor_titulo=Decimal("100.00"),
+            status=ReceitaCota.StatusCota.PENDENTE,
+        )
+        manager_client = self.client_as(self.manager)
+        url = f"/api/financeiro/nada-consta/{self.cert.id}/pdf/?unidades_ids={self.additional.id}"
+        self.assertEqual(manager_client.get(url).status_code, 400)
+
+        resident_profile, _ = Perfil.objects.get_or_create(
+            codigo="CONDOMINO", defaults={"nome": "Condomino"},
+        )
+        resident = Usuario.objects.create_user(
+            "p1-resident", password="pw", pessoa=self.owner,
+        )
+        UsuarioCondominio.objects.create(
+            usuario=resident, condominio=self.condo, perfil=resident_profile,
+        )
+        resident_client = self.client_as(resident)
+        self.assertEqual(resident_client.get(
+            f"/api/financeiro/nada-consta/{self.cert.id}/pdf/?unidades_ids={self.unlinked.id}"
+        ).status_code, 403)
+
+    def test_certidao_valida_ids_adimplentes_graficos_pdf(self):
+        client = self.client_as(self.manager)
+        response = client.get(
+            f"/api/financeiro/nada-consta/{self.cert.id}/pdf/?unidades_ids={self.primary.id},{self.additional.id}"
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.content.startswith(b"%PDF-"))
+
+    def test_upload_boleto_falso_e_comprovante_invalido_retorna_400(self):
+        import json
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        client = self.client_as(self.manager)
+        response = client.post(
+            "/api/financeiro/boletos/preparar-links-whatsapp/",
+            {
+                "payload": json.dumps({"condominio": self.condo.id}),
+                f"boleto_unidade_{self.primary.id}": SimpleUploadedFile(
+                    "fake.pdf", b"<html>not a pdf</html>", content_type="application/pdf",
+                ),
+            },
+            format="multipart",
+            HTTP_X_CONDOMINIO_ID=str(self.condo.id),
+        )
+        self.assertEqual(response.status_code, 400)
+
+        periodo = PeriodoPrestacao.objects.create(
+            condominio=self.condo,
+            mes_referencia=date.today().replace(day=1),
+            mes_referencia_rotulo="P1",
+            data_vencimento=date.today() - __import__("datetime").timedelta(days=1),
+            data_inicio_prestacao=date.today().replace(day=1),
+            data_fim_prestacao=date.today(),
+            valor_cota_padrao=Decimal("100.00"),
+        )
+        cota = ReceitaCota.objects.create(
+            periodo=periodo, unidade=self.primary,
+            mes_referencia=periodo.mes_referencia,
+            data_vencimento=periodo.data_vencimento,
+            valor_titulo=Decimal("100.00"),
+            status=ReceitaCota.StatusCota.PENDENTE,
+        )
+        response = client.post(
+            f"/api/financeiro/cotas/{cota.id}/dar-baixa-atrasada/",
+            {"comprovante": SimpleUploadedFile("bad.png", b"<script>x</script>")},
+            format="multipart",
+            HTTP_X_CONDOMINIO_ID=str(self.condo.id),
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_listar_despesas_como_sindico_nao_superuser(self):
+        self.assertFalse(self.manager.is_superuser)
+        client = self.client_as(self.manager)
+        response = client.get(
+            "/api/financeiro/despesas/",
+            HTTP_X_CONDOMINIO_ID=str(self.condo.id),
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
 
 
 

@@ -78,7 +78,7 @@ const fetchCondos = async () => { try { const res=await apiClient.get('/condomin
 const toggleMenu = () => { if (window.matchMedia('(min-width: 1024px)').matches) { sidebarCollapsed.value=!sidebarCollapsed.value; localStorage.setItem('sidebar_collapsed',String(sidebarCollapsed.value)) } else sidebarOpen.value=true }
 const handleCondominioChange = id => { authStore.setActiveCondominio(id); window.location.reload() }
 const handleProfileChange = role => { authStore.setActiveProfile(role); window.location.reload() }
-const handleLogout = () => { authStore.logout(); router.push('/login') }
+const handleLogout = async () => { await authStore.logout(); router.push('/login') }
 const onKeydown = e => { if(e.key==='Escape') { sidebarOpen.value=false; showSystemInfo.value=false } }
 watch(() => route.fullPath, () => { sidebarOpen.value=false })
 onMounted(() => { fetchCondos(); window.addEventListener('keydown',onKeydown) })

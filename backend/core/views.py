@@ -10,7 +10,12 @@ from rest_framework.filters import SearchFilter, OrderingFilter
 from django.contrib.auth import get_user_model
 from django.db.models import Count, Q
 from django.core.mail import EmailMessage
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.contrib.auth.password_validation import validate_password
 from django.shortcuts import get_object_or_404
+from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
+from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.exceptions import TokenError
 
 from .models import (
     Condominio,
@@ -63,12 +68,46 @@ from .permissions import (
 
 Usuario = get_user_model()
 
+GENERIC_RESET_RESPONSE = {
+    "success": True,
+    "detail": "Se o CPF informado estiver vinculado a uma conta ativa com e-mail cadastrado, você receberá as instruções de recuperação em instantes.",
+}
+
+
+class ThrottledTokenObtainPairView(TokenObtainPairView):
+    throttle_scope = "auth_login"
+
+
+class ThrottledTokenRefreshView(TokenRefreshView):
+    throttle_scope = "auth_refresh"
+
+
+class LogoutView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        refresh_str = request.data.get("refresh")
+        if not refresh_str:
+            return Response(
+                {"detail": "Refresh token é obrigatório."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            token = RefreshToken(refresh_str)
+            if str(token.get("user_id")) != str(request.user.id):
+                return Response({"detail": "Token não pertence ao usuário autenticado."}, status=status.HTTP_403_FORBIDDEN)
+            token.blacklist()
+        except TokenError:
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
 
 # ---------------------------------------------------------------------------
 # Endpoint: /api/auth/register-condomino/ (Cadastro público pelo morador)
 # ---------------------------------------------------------------------------
 class RegisterCondominoView(APIView):
     permission_classes = [permissions.AllowAny]
+    throttle_scope = "auth_register"
 
     def post(self, request):
         from django.conf import settings
@@ -137,6 +176,12 @@ class RegisterCondominoView(APIView):
                 {"detail": "Preencha a senha desejada para o seu acesso."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+
+        try:
+            validate_password(password)
+        except DjangoValidationError as exc:
+            errors = list(exc.messages)
+            return Response({"detail": " ".join(errors), "errors": errors}, status=status.HTTP_400_BAD_REQUEST)
 
         # O login do morador passa a ser o próprio CPF (apenas dígitos, aceitando login com ou sem pontuação)
         username = cpf_clean
@@ -269,6 +314,7 @@ def _obter_base_url_recuperacao(request) -> str:
 # ---------------------------------------------------------------------------
 class PasswordResetRequestView(APIView):
     permission_classes = [permissions.AllowAny]
+    throttle_scope = "auth_password_reset"
 
     def post(self, request):
         import html as html_lib
@@ -310,30 +356,12 @@ class PasswordResetRequestView(APIView):
                 or Usuario.objects.filter(username=cpf_formatado).first()
             )
 
-        if not pessoa and not user:
-            return Response(
-                {
-                    "detail": "CPF não localizado no cadastro de moradores. Verifique o número digitado ou procure a administração."
-                },
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        if not user:
-            return Response(
-                {
-                    "detail": "Este CPF ainda não possui credencial de acesso ativa. Procure o Síndico ou a administração do condomínio para cadastrar seu usuário."
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        if not user or not user.is_active:
+            return Response(GENERIC_RESET_RESPONSE, status=status.HTTP_200_OK)
 
         email_destino = ((pessoa.email if pessoa else "") or user.email or "").strip()
         if not email_destino:
-            return Response(
-                {
-                    "detail": "Não há endereço de e-mail vinculado a este CPF. Entre em contato com o síndico ou administração para atualizar seu cadastro."
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return Response(GENERIC_RESET_RESPONSE, status=status.HTTP_200_OK)
 
         # Sincroniza o e-mail no usuário caso estivesse apenas na Pessoa
         if not user.email:
@@ -411,23 +439,11 @@ class PasswordResetRequestView(APIView):
             )
             msg.attach_alternative(corpo_html, "text/html")
             msg.send(fail_silently=False)
-        except Exception as exc:
-            return Response(
-                {
-                    "detail": f"Não foi possível enviar o e-mail de recuperação no momento ({exc}). Verifique a configuração SMTP ou contate a administração."
-                },
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        except Exception:
+            logger.exception("Falha SMTP ao enviar recuperação de senha para user_id=%s", user.id)
+            return Response(GENERIC_RESET_RESPONSE, status=status.HTTP_200_OK)
 
-        email_mascarado = _mascarar_email(email_destino)
-        return Response(
-            {
-                "success": True,
-                "email_mascarado": email_mascarado,
-                "detail": f"Enviamos um link de recuperação de senha para o e-mail vinculado ao seu CPF ({email_mascarado}).",
-            },
-            status=status.HTTP_200_OK,
-        )
+        return Response(GENERIC_RESET_RESPONSE, status=status.HTTP_200_OK)
 
 
 # ---------------------------------------------------------------------------
@@ -435,6 +451,7 @@ class PasswordResetRequestView(APIView):
 # ---------------------------------------------------------------------------
 class PasswordResetConfirmView(APIView):
     permission_classes = [permissions.AllowAny]
+    throttle_scope = "auth_password_reset"
 
     def _resolver_usuario_e_validar_token(self, uidb64: str, token: str):
         from django.contrib.auth.tokens import default_token_generator
@@ -464,12 +481,13 @@ class PasswordResetConfirmView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         cpf_info = user.pessoa.cpf if (hasattr(user, "pessoa") and user.pessoa and user.pessoa.cpf) else user.username
+        cpf_clean_info = "".join(filter(str.isdigit, cpf_info or ""))
         nome_info = (user.pessoa.nome if (hasattr(user, "pessoa") and user.pessoa) else user.get_full_name()) or user.username
         return Response(
             {
                 "valid": True,
                 "nome": nome_info,
-                "cpf": cpf_info,
+                "cpf": f"***.***.***-{cpf_clean_info[-2:]}" if len(cpf_clean_info) == 11 else "",
             },
             status=status.HTTP_200_OK,
         )
@@ -479,16 +497,19 @@ class PasswordResetConfirmView(APIView):
         token = (request.data.get("token") or "").strip()
         password = (request.data.get("password") or "").strip()
 
-        if len(password) < 4:
-            return Response(
-                {"detail": "A nova senha deve conter no mínimo 4 caracteres."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
         user = self._resolver_usuario_e_validar_token(uidb64, token)
         if not user:
             return Response(
                 {"detail": "Este link de recuperação é inválido ou já expirou. Solicite um novo link na tela de login."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            validate_password(password, user=user)
+        except DjangoValidationError as exc:
+            errors = list(exc.messages)
+            return Response(
+                {"detail": " ".join(errors), "errors": errors},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -761,7 +782,7 @@ class DashboardStatsView(APIView):
                     "unidades_total": p.cotas.count() if pode_ver_nao_publicada else None,
                 }
         except Exception:
-            pass
+            logger.exception("Falha ao montar ultima_prestacao no dashboard")
 
         return Response({
             "is_sindico": is_sindico,
@@ -835,19 +856,35 @@ class UnidadeViewSet(viewsets.ModelViewSet):
 # ---------------------------------------------------------------------------
 # ViewSet: Pessoa (Scoped ao condomínio do usuário)
 # ---------------------------------------------------------------------------
+class PessoaSearchFilter(SearchFilter):
+    def get_search_fields(self, view, request):
+        return view.get_search_fields(request)
+
+
 class PessoaViewSet(viewsets.ModelViewSet):
     serializer_class = PessoaSerializer
     permission_classes = [CondominioModulePermission]
-    filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
+    filter_backends = [DjangoFilterBackend, PessoaSearchFilter, OrderingFilter]
     search_fields = ["nome", "cpf", "email", "telefone"]
     ordering_fields = ["nome", "created_at"]
 
     def get_queryset(self):
         condos = get_request_condominios(self.request)
-        if condos is None:
+        if self.request.user.is_superuser or condos is None:
             return Pessoa.objects.all()
 
         user = self.request.user
+        is_manager = any(
+            is_condominio_manager(user, request=self.request, condominio_id=condo_id)
+            for condo_id in condos
+        )
+        profiles = set()
+        for condo_id in condos:
+            profiles.update(get_user_profiles(user, self.request, condo_id))
+        if not is_manager and not profiles.intersection({"CONSELHEIRO", "FUNCIONARIO"}):
+            pessoa_id = getattr(user, "pessoa_id", None)
+            return Pessoa.objects.filter(id=pessoa_id) if pessoa_id else Pessoa.objects.none()
+
         # Retorna pessoas com vínculos, cargos, funcionários ou usuários naquele condomínio
         # ou a própria pessoa do usuário
         return Pessoa.objects.filter(
@@ -857,6 +894,18 @@ class PessoaViewSet(viewsets.ModelViewSet):
             | Q(usuario__condominios__condominio_id__in=condos)
             | Q(id=getattr(user, "pessoa_id", None))
         ).distinct()
+
+    def get_search_fields(self, request):
+        user = request.user
+        if user.is_superuser:
+            return self.search_fields
+        condos = get_request_condominios(request)
+        if condos is None or any(
+            is_condominio_manager(user, request=request, condominio_id=condo_id)
+            for condo_id in condos
+        ):
+            return self.search_fields
+        return ["nome"]
 
     def perform_create(self, serializer):
         condos = get_request_condominios(self.request)
@@ -1483,9 +1532,9 @@ def _enviar_notificacao_reserva(reserva: ReservaEspaco, evento: str, detalhe_ext
             to=destinatarios,
             reply_to=reply_to,
             connection=connection,
-        ).send(fail_silently=True)
+        ).send(fail_silently=False)
     except Exception:
-        pass
+        logger.warning("Falha ao enviar e-mail da reserva %s", reserva.id, exc_info=True)
 
 
 class EspacoComumPermission(permissions.BasePermission):
@@ -1589,7 +1638,7 @@ class BloqueioEspacoViewSet(viewsets.ModelViewSet):
                 ano_str, mes_str = mes.split("-", 1)
                 qs = qs.filter(data_bloqueio__year=int(ano_str), data_bloqueio__month=int(mes_str))
             except (ValueError, TypeError):
-                pass
+                logger.debug("Filtro mes inválido ignorado: %r", mes)
         return qs
 
     def perform_create(self, serializer):
@@ -1683,7 +1732,7 @@ class ReservaEspacoViewSet(viewsets.ModelViewSet):
                 ano_str, mes_str = mes.split("-", 1)
                 qs = qs.filter(data_reserva__year=int(ano_str), data_reserva__month=int(mes_str))
             except (ValueError, TypeError):
-                pass
+                logger.debug("Filtro mes inválido ignorado: %r", mes)
 
         apenas_ativas = self.request.query_params.get("ativas")
         if apenas_ativas in ("1", "true", "True"):

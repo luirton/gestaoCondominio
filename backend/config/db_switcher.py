@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextvars
 import json
+import logging
 import os
 import sys
 import threading
@@ -21,6 +22,7 @@ from typing import Any
 from django.conf import settings
 from django.db import connections
 
+logger = logging.getLogger(__name__)
 _active_db_var: contextvars.ContextVar[str | None] = contextvars.ContextVar("active_db_alias", default=None)
 _DB_SWITCH_LOCK = threading.RLock()
 
@@ -149,10 +151,10 @@ def sync_turso_connection_settings() -> bool:
                     try:
                         connections["turso"].close()
                     except Exception:
-                        pass
+                        logger.debug("Erro ao fechar conexão turso", exc_info=True)
                     del connections["turso"]
             except Exception:
-                pass
+                logger.debug("Erro ao limpar alias turso", exc_info=True)
             settings.DATABASES["turso"] = desired
             try:
                 configured = connections.configure_settings(
@@ -160,7 +162,7 @@ def sync_turso_connection_settings() -> bool:
                 )
                 connections.settings["turso"] = configured["turso"]
             except Exception:
-                pass
+                logger.warning("Falha ao sincronizar settings do Turso", exc_info=True)
 
     return True
 

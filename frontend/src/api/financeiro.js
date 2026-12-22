@@ -207,8 +207,10 @@ export const financeiroApi = {
   emitirNadaConstaConsolidado() {
     return apiClient.post("/financeiro/nada-consta/morador/consolidado/")
   },
-  getNadaConstaPdf(certidaoId, unidadesMulti = "") {
-    const params = unidadesMulti ? { unidades_multi: unidadesMulti } : {}
+  getNadaConstaPdf(certidaoId, unidadesIds = []) {
+    const params = Array.isArray(unidadesIds) && unidadesIds.length
+      ? { unidades_ids: unidadesIds.join(",") }
+      : {}
     return apiClient.get(`/financeiro/nada-consta/${certidaoId}/pdf/`, {
       params,
       responseType: "blob",

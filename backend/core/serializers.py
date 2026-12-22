@@ -2,6 +2,8 @@ from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from django.contrib.auth import get_user_model
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 
 from .models import (
@@ -19,7 +21,8 @@ from .models import (
     BloqueioEspaco,
 )
 from .permissions import (get_user_profiles, subsindico_has_full_access,
-                          get_request_condominios, has_sindico_full_access)
+                          get_request_condominios, has_sindico_full_access,
+                          is_condominio_manager)
 from .email_utils import validate_smtp_target
 
 Usuario = get_user_model()
@@ -282,6 +285,40 @@ class PessoaSerializer(serializers.ModelSerializer):
     tipo_vinculo = serializers.CharField(write_only=True, required=False, default="MORADOR")
     responsavel = serializers.BooleanField(write_only=True, required=False, default=False)
     data_inicio_vinculo = serializers.DateField(write_only=True, required=False, allow_null=True)
+
+    @staticmethod
+    def mask_email(email: str) -> str:
+        if not email:
+            return ""
+        local, separator, domain = email.partition("@")
+        if not separator:
+            return "***"
+        return f"{local[:1]}***@{domain}" if local else f"***@{domain}"
+
+    @staticmethod
+    def mask_cpf(cpf: str) -> str:
+        return "***.***.***-**" if cpf else ""
+
+    def _pode_ver_pii(self, request, instance):
+        if request is None:
+            return True
+        user = request.user
+        if user.is_superuser or instance.id == getattr(user, "pessoa_id", None):
+            return True
+        condominio_id = self.get_condominio_id(instance)
+        return bool(condominio_id and is_condominio_manager(
+            user, request=request, condominio_id=condominio_id
+        ))
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        request = self.context.get("request")
+        if not self._pode_ver_pii(request, instance):
+            data["cpf"] = self.mask_cpf(data.get("cpf") or "")
+            data["telefone"] = None
+            data["email"] = self.mask_email(data.get("email") or "")
+            data["data_nascimento"] = None
+        return data
 
     class Meta:
         model = Pessoa
@@ -703,6 +740,14 @@ class UsuarioSerializer(serializers.ModelSerializer):
                     fields[key].read_only = True
         return fields
 
+    def validate_password(self, value):
+        if value:
+            try:
+                validate_password(value, user=self.instance)
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError(list(exc.messages)) from exc
+        return value
+
     def validate(self, attrs):
         request = self.context.get("request")
         actor = getattr(request, "user", None)
@@ -850,29 +895,32 @@ class UsuarioSerializer(serializers.ModelSerializer):
         condominio_id = validated_data.pop("condominio_id", None)
         perfil_codigo = validated_data.pop("perfil", None)
         acesso_total_sindico = bool(validated_data.pop("acesso_total_sindico", False))
-        user = Usuario(**validated_data)
-        if password:
-            user.set_password(password)
-        else:
-            user.set_unusable_password()
-        user.save()
+        with transaction.atomic():
+            user = Usuario(**validated_data)
+            if password:
+                user.set_password(password)
+            else:
+                user.set_unusable_password()
+            user.save()
 
-        if condominio_id and perfil_codigo:
-            try:
-                perfil_obj = get_or_create_perfil_by_codigo(perfil_codigo)
-                acesso_efetivo = acesso_total_sindico if perfil_codigo == "SUBSINDICO" else False
-                UsuarioCondominio.objects.update_or_create(
-                    usuario=user,
-                    condominio_id=condominio_id,
-                    defaults={
-                        "perfil": perfil_obj,
-                        "acesso_total_sindico": acesso_efetivo,
-                        "ativo": True,
-                    },
-                )
-                self._sincronizar_mandato_subsindico(user, condominio_id, perfil_codigo, acesso_efetivo)
-            except (Perfil.DoesNotExist, Exception):
-                pass
+            if condominio_id and perfil_codigo:
+                try:
+                    perfil_obj = get_or_create_perfil_by_codigo(perfil_codigo)
+                    acesso_efetivo = acesso_total_sindico if perfil_codigo == "SUBSINDICO" else False
+                    UsuarioCondominio.objects.update_or_create(
+                        usuario=user,
+                        condominio_id=condominio_id,
+                        defaults={
+                            "perfil": perfil_obj,
+                            "acesso_total_sindico": acesso_efetivo,
+                            "ativo": True,
+                        },
+                    )
+                    self._sincronizar_mandato_subsindico(user, condominio_id, perfil_codigo, acesso_efetivo)
+                except Perfil.DoesNotExist as exc:
+                    raise serializers.ValidationError(
+                        {"perfil": "Perfil informado não encontrado."}
+                    ) from exc
 
         return user
 
@@ -885,28 +933,31 @@ class UsuarioSerializer(serializers.ModelSerializer):
         # Bloqueia alteração da pessoa física vinculada na edição de usuário existente
         validated_data.pop("pessoa", None)
 
-        for attr, value in validated_data.items():
-            setattr(instance, attr, value)
-        if password:
-            instance.set_password(password)
-        instance.save()
+        with transaction.atomic():
+            for attr, value in validated_data.items():
+                setattr(instance, attr, value)
+            if password:
+                instance.set_password(password)
+            instance.save()
 
-        if condominio_id and perfil_codigo:
-            try:
-                perfil_obj = get_or_create_perfil_by_codigo(perfil_codigo)
-                defaults = {"perfil": perfil_obj, "ativo": True}
-                if perfil_codigo != "SUBSINDICO":
-                    defaults["acesso_total_sindico"] = False
-                elif acesso_total_enviado:
-                    defaults["acesso_total_sindico"] = acesso_total_sindico
-                vinculo, _ = UsuarioCondominio.objects.update_or_create(
-                    usuario=instance,
-                    condominio_id=condominio_id,
-                    defaults=defaults,
-                )
-                self._sincronizar_mandato_subsindico(instance, condominio_id, perfil_codigo, vinculo.acesso_total_sindico)
-            except (Perfil.DoesNotExist, Exception):
-                pass
+            if condominio_id and perfil_codigo:
+                try:
+                    perfil_obj = get_or_create_perfil_by_codigo(perfil_codigo)
+                    defaults = {"perfil": perfil_obj, "ativo": True}
+                    if perfil_codigo != "SUBSINDICO":
+                        defaults["acesso_total_sindico"] = False
+                    elif acesso_total_enviado:
+                        defaults["acesso_total_sindico"] = acesso_total_sindico
+                    vinculo, _ = UsuarioCondominio.objects.update_or_create(
+                        usuario=instance,
+                        condominio_id=condominio_id,
+                        defaults=defaults,
+                    )
+                    self._sincronizar_mandato_subsindico(instance, condominio_id, perfil_codigo, vinculo.acesso_total_sindico)
+                except Perfil.DoesNotExist as exc:
+                    raise serializers.ValidationError(
+                        {"perfil": "Perfil informado não encontrado."}
+                    ) from exc
 
         return instance
 

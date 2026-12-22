@@ -13,6 +13,7 @@ from .views import (
     RegisterCondominoView,
     PasswordResetRequestView,
     PasswordResetConfirmView,
+    LogoutView,
     DashboardStatsView,
     CondominioViewSet,
     UnidadeViewSet,
@@ -49,6 +50,7 @@ urlpatterns = [
     path("auth/register-condomino/", RegisterCondominoView.as_view(), name="auth-register-condomino"),
     path("auth/password-reset/", PasswordResetRequestView.as_view(), name="auth-password-reset"),
     path("auth/password-reset-confirm/", PasswordResetConfirmView.as_view(), name="auth-password-reset-confirm"),
+    path("auth/logout/", LogoutView.as_view(), name="auth-logout"),
     path("dashboard/stats/", DashboardStatsView.as_view(), name="dashboard-stats"),
     path("", include(router.urls)),
 ]

@@ -7,6 +7,7 @@ Geração de PDFs executivos para o Módulo de Inadimplência e Certidões:
 import io
 import re
 from decimal import Decimal
+from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -762,7 +763,7 @@ def _obter_estilos_nada_consta():
     }
 
 
-def _montar_pagina_nada_consta(certidao, unidades_adicionais_str=None, styles=None):
+def _montar_pagina_nada_consta(certidao, unidades_adicionais=None, styles=None):
     if styles is None:
         styles = _obter_estilos_nada_consta()
 
@@ -770,20 +771,20 @@ def _montar_pagina_nada_consta(certidao, unidades_adicionais_str=None, styles=No
     condominio = certidao.condominio
 
     # 1. Cabeçalho Institucional (Largura útil = 17.4 cm com margens de 1.8 cm)
-    partes_end = [p for p in [condominio.endereco, f"nº {condominio.numero}" if condominio.numero else ""] if p]
+    partes_end = [p for p in [escape(condominio.endereco or ""), f"nº {escape(condominio.numero)}" if condominio.numero else ""] if p]
     end_text = ", ".join(partes_end)
     if condominio.bairro:
-        end_text += f" – {condominio.bairro}"
+        end_text += f" – {escape(condominio.bairro)}"
     uf_str = getattr(condominio, "uf", "")
     if condominio.cidade and uf_str:
-        end_text += f" - {condominio.cidade}/{uf_str}"
+        end_text += f" - {escape(condominio.cidade)}/{escape(uf_str)}"
     elif condominio.cidade:
-        end_text += f" - {condominio.cidade}"
+        end_text += f" - {escape(condominio.cidade)}"
     if condominio.cnpj:
-        end_text += f"<br/>CNPJ: <b>{condominio.cnpj}</b>"
+        end_text += f"<br/>CNPJ: <b>{escape(condominio.cnpj)}</b>"
 
     bloco_esq = [
-        Paragraph(f"<b>{condominio.nome.upper()}</b>", styles["header_title"]),
+        Paragraph(f"<b>{escape(condominio.nome.upper())}</b>", styles["header_title"]),
         Spacer(1, 2),
         Paragraph(end_text, styles["header_sub"]),
     ]
@@ -821,7 +822,7 @@ def _montar_pagina_nada_consta(certidao, unidades_adicionais_str=None, styles=No
     dia_str = f"{data_emissao.day:02d}"
     mes_str = MESES_PT_BR.get(data_emissao.month, "")
     ano_str = str(data_emissao.year)
-    cidade_str = condominio.cidade or "Fortaleza"
+    cidade_str = escape(condominio.cidade or "Fortaleza")
 
     data_formatada_topo = f"{cidade_str}, {dia_str} de {mes_str} de {ano_str}."
     elementos.append(Paragraph(data_formatada_topo, styles["data_top"]))
@@ -836,23 +837,31 @@ def _montar_pagina_nada_consta(certidao, unidades_adicionais_str=None, styles=No
         HRFlowable(width="28%", thickness=2, color=colors.HexColor("#059669"), hAlign="CENTER", spaceAfter=22)
     )
 
-    sindico_nome = (certidao.sindico_nome or "SÍNDICO(A)").upper()
-    sindico_cpf = certidao.sindico_cpf or "---"
-    sindico_end = certidao.sindico_endereco or f"{condominio.endereco}, {condominio.numero}".strip(", ")
+    sindico_nome = escape((certidao.sindico_nome or "SÍNDICO(A)").upper())
+    sindico_cpf = escape(certidao.sindico_cpf or "---")
+    sindico_end = escape(certidao.sindico_endereco or f"{condominio.endereco}, {condominio.numero}".strip(", "))
 
-    prop_nome = (certidao.proprietario_nome or "CONDÔMINO(A)").upper()
-    prop_cpf = certidao.proprietario_cpf or "---"
+    prop_nome = escape((certidao.proprietario_nome or "CONDÔMINO(A)").upper())
+    prop_cpf = escape(certidao.proprietario_cpf or "---")
 
-    if unidades_adicionais_str:
-        unidade_ident = unidades_adicionais_str
+    if unidades_adicionais:
+        unidade_ident = ", ".join(
+            [certidao.unidade.identificador]
+            + [u.identificador for u in unidades_adicionais if u.id != certidao.unidade_id]
+        )
         prop_label = "proprietário(a) das unidades"
     else:
         unidade_ident = certidao.unidade.identificador
         prop_label = f"proprietário(a) da {unidade_ident}"
+    unidade_ident = escape(unidade_ident)
+    prop_label = escape(prop_label)
 
-    cota_ref = certidao.ultima_cota_referencia or "MÊS ANTERIOR"
-    cota_venc = format_data(certidao.ultima_cota_vencimento) if certidao.ultima_cota_vencimento else "---"
-    validade_str = format_data(certidao.data_validade)
+    cota_ref = escape(certidao.ultima_cota_referencia or "MÊS ANTERIOR")
+    cota_venc = escape(format_data(certidao.ultima_cota_vencimento) if certidao.ultima_cota_vencimento else "---")
+    validade_str = escape(format_data(certidao.data_validade))
+    condominio_nome = escape(condominio.nome)
+    condominio_endereco = escape(condominio.endereco)
+    condominio_numero = escape(condominio.numero or "")
 
     # 4. Quadro Resumo de Identificação
     resumo_table = Table(
@@ -884,20 +893,20 @@ def _montar_pagina_nada_consta(certidao, unidades_adicionais_str=None, styles=No
     elementos.append(Spacer(1, 24))
 
     # 5. Texto Formal da Declaração
-    if unidades_adicionais_str:
+    if unidades_adicionais:
         texto_declaracao = (
             f"Eu, <b>{sindico_nome}</b>, residente em {sindico_end}, inscrito(a) no CPF sob o nº <b>{sindico_cpf}</b>, "
-            f"na qualidade de Síndico(a) do <b>{condominio.nome}</b> na presente data, declaro para os devidos fins que o(a) "
-            f"Sr(a). <b>{prop_nome}</b>, CPF <b>{prop_cpf}</b>, {prop_label} <b>{unidade_ident}</b> do {condominio.nome}, "
-            f"situado em {condominio.endereco}, nº {condominio.numero}, <b>não possui nenhuma pendência financeira em aberto junto ao condomínio para as referidas unidades</b>. "
+            f"na qualidade de Síndico(a) do <b>{condominio_nome}</b> na presente data, declaro para os devidos fins que o(a) "
+            f"Sr(a). <b>{prop_nome}</b>, CPF <b>{prop_cpf}</b>, {prop_label} <b>{unidade_ident}</b> do {condominio_nome}, "
+            f"situado em {condominio_endereco}, nº {condominio_numero}, <b>não possui nenhuma pendência financeira em aberto junto ao condomínio para as referidas unidades</b>. "
             f"Consta registrada como última obrigação quitada a cota condominial referente ao mês de <b>{cota_ref}</b>, com vencimento em <b>{cota_venc}</b>."
         )
     else:
         texto_declaracao = (
             f"Eu, <b>{sindico_nome}</b>, residente em {sindico_end}, inscrito(a) no CPF sob o nº <b>{sindico_cpf}</b>, "
-            f"na qualidade de Síndico(a) do <b>{condominio.nome}</b> na presente data, declaro para os devidos fins que o(a) "
-            f"Sr(a). <b>{prop_nome}</b>, CPF <b>{prop_cpf}</b>, {prop_label} do {condominio.nome}, "
-            f"situado em {condominio.endereco}, nº {condominio.numero}, <b>não possui nenhuma pendência financeira em aberto junto ao condomínio</b>. "
+            f"na qualidade de Síndico(a) do <b>{condominio_nome}</b> na presente data, declaro para os devidos fins que o(a) "
+            f"Sr(a). <b>{prop_nome}</b>, CPF <b>{prop_cpf}</b>, {prop_label} do {condominio_nome}, "
+            f"situado em {condominio_endereco}, nº {condominio_numero}, <b>não possui nenhuma pendência financeira em aberto junto ao condomínio</b>. "
             f"Consta registrada como última obrigação quitada a cota condominial referente ao mês de <b>{cota_ref}</b>, com vencimento em <b>{cota_venc}</b>."
         )
 
@@ -930,7 +939,7 @@ def _montar_pagina_nada_consta(certidao, unidades_adicionais_str=None, styles=No
                 [
                     Paragraph("SELO DE AUTENTICAÇÃO ELETRÔNICA", styles["auth_title"]),
                     Spacer(1, 2),
-                    Paragraph(certidao.codigo_autenticacao, styles["auth_code"]),
+        Paragraph(escape(certidao.codigo_autenticacao or ""), styles["auth_code"]),
                     Spacer(1, 2),
                     Paragraph(
                         f"Documento emitido eletronicamente em {format_data(certidao.data_emissao)} pelo Sistema CondoGestão.",
@@ -959,7 +968,7 @@ def _montar_pagina_nada_consta(certidao, unidades_adicionais_str=None, styles=No
         HRFlowable(width="58%", thickness=0.9, color=colors.HexColor("#0F172A"), hAlign="CENTER", spaceAfter=7),
         Paragraph(sindico_nome, styles["signature"]),
         Paragraph(f"CPF: {sindico_cpf}", styles["signature_sub"]),
-        Paragraph(f"Síndico(a) • {condominio.nome}", styles["signature_sub"]),
+        Paragraph(f"Síndico(a) • {condominio_nome}", styles["signature_sub"]),
         Spacer(1, 28),
         selo_auth,
     ]
@@ -967,7 +976,7 @@ def _montar_pagina_nada_consta(certidao, unidades_adicionais_str=None, styles=No
     return elementos
 
 
-def gerar_pdf_nada_consta(certidao, unidades_adicionais_str=None):
+def gerar_pdf_nada_consta(certidao, unidades_adicionais=None):
     """
     Gera o PDF de 'DECLARAÇÃO DE NADA CONSTA' com layout institucional refinado.
     """
@@ -983,7 +992,7 @@ def gerar_pdf_nada_consta(certidao, unidades_adicionais_str=None):
     )
 
     styles = _obter_estilos_nada_consta()
-    story = _montar_pagina_nada_consta(certidao, unidades_adicionais_str, styles=styles)
+    story = _montar_pagina_nada_consta(certidao, unidades_adicionais, styles=styles)
     doc.build(story, onFirstPage=_desenhar_moldura_certidao, onLaterPages=_desenhar_moldura_certidao)
     pdf = buffer.getvalue()
     buffer.close()

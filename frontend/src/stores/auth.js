@@ -2,16 +2,32 @@ import { defineStore } from "pinia"
 import apiClient, { API_BASE_URL } from "@/api/client"
 import axios from "axios"
 
+let tokenSyncListenerRegistered = false
+
+function registerTokenSyncListener() {
+  if (tokenSyncListenerRegistered || typeof window === "undefined") return
+  window.addEventListener("auth:tokens-updated", (event) => {
+    const store = useAuthStore()
+    const { access, refresh } = event.detail || {}
+    if (access) store.accessToken = access
+    if (refresh) store.refreshToken = refresh
+  })
+  tokenSyncListenerRegistered = true
+}
+
 export const useAuthStore = defineStore("auth", {
-  state: () => ({
-    user: JSON.parse(localStorage.getItem("user_data") || "null"),
-    accessToken: localStorage.getItem("access_token") || null,
-    refreshToken: localStorage.getItem("refresh_token") || null,
-    activeProfile: localStorage.getItem("active_profile") || null,
-    activeCondominioId: localStorage.getItem("active_condominio_id") || null,
-    loading: false,
-    error: null,
-  }),
+  state: () => {
+    registerTokenSyncListener()
+    return {
+      user: JSON.parse(localStorage.getItem("user_data") || "null"),
+      accessToken: localStorage.getItem("access_token") || null,
+      refreshToken: localStorage.getItem("refresh_token") || null,
+      activeProfile: localStorage.getItem("active_profile") || null,
+      activeCondominioId: localStorage.getItem("active_condominio_id") || null,
+      loading: false,
+      error: null,
+    }
+  },
 
   getters: {
     isAuthenticated: (state) => !!state.accessToken,
@@ -147,7 +163,11 @@ export const useAuthStore = defineStore("auth", {
       localStorage.setItem("active_condominio_id", String(condominioId))
     },
 
-    logout() {
+    async logout() {
+      const refresh = this.refreshToken || localStorage.getItem("refresh_token")
+      if (refresh) {
+        await apiClient.post("/auth/logout/", { refresh }).catch(() => {})
+      }
       this.user = null
       this.accessToken = null
       this.refreshToken = null

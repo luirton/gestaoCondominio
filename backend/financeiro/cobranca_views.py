@@ -2,14 +2,17 @@
 Views da API para o Módulo de Inadimplência e Declaração de Nada Consta.
 """
 
+import logging
 import uuid
 import json
 import calendar
+import re
 from datetime import date
 from decimal import Decimal
 from django.db import transaction
 from django.core import signing
 from django.db.models import Q, F
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -20,6 +23,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.decorators import action
 
 from core.models import Unidade, Condominio, VinculoPessoaUnidade
+from core.validators import validate_pdf_uploaded_file, validate_comprovante_file
 from core.permissions import (
     CobrancaModulePermission,
     get_request_condominios,
@@ -68,9 +72,12 @@ from financeiro.whatsapp_services import (
     gerar_token_aviso_debito,
     validar_token_aviso_debito,
     criar_ou_atualizar_boleto_temporario,
+    _gerar_nome_publico_boleto,
     montar_url_publica_boleto,
     montar_url_publica_aviso_debito,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class InadimplenciaGeralView(APIView):
@@ -94,7 +101,7 @@ class InadimplenciaGeralView(APIView):
             try:
                 data_corte = date.fromisoformat(data_corte_param)
             except ValueError:
-                pass
+                logger.debug("data_corte inválida ignorada: %r", data_corte_param)
 
         relatorio = obter_relatorio_geral_inadimplencia(condominio, data_corte=data_corte)
         for dev in relatorio.get("devedores", []):
@@ -137,7 +144,7 @@ class InadimplenciaUnidadeView(APIView):
             try:
                 data_corte = date.fromisoformat(data_corte_param)
             except ValueError:
-                pass
+                logger.debug("data_corte inválida ignorada: %r", data_corte_param)
 
         extrato = obter_extrato_inadimplencia_unidade(unidade, data_corte=data_corte)
         return Response(extrato)
@@ -267,6 +274,10 @@ class EnviarEmailCobrancaView(APIView):
         anexos_extras = []
         if hasattr(request, "FILES") and request.FILES:
             for f in request.FILES.getlist("boletos"):
+                try:
+                    validate_pdf_uploaded_file(f)
+                except DjangoValidationError as exc:
+                    return Response({"detail": exc.messages}, status=status.HTTP_400_BAD_REQUEST)
                 anexos_extras.append((f.name, f.read(), f.content_type or "application/pdf"))
 
         resultado = enviar_email_cobranca(
@@ -323,6 +334,11 @@ class EnviarEmailsCobrancaLoteView(APIView):
         if hasattr(request, "FILES") and request.FILES:
             for chave in request.FILES.keys():
                 if chave.startswith("boleto_"):
+                    for f in request.FILES.getlist(chave):
+                        try:
+                            validate_pdf_uploaded_file(f)
+                        except DjangoValidationError as exc:
+                            return Response({"detail": exc.messages}, status=status.HTTP_400_BAD_REQUEST)
                     uid_str = chave.replace("boleto_", "").strip()
                     if uid_str.isdigit():
                         uid = int(uid_str)
@@ -461,6 +477,13 @@ class EnviarBoletosLoteView(APIView):
         arquivos_extras_por_grupo = {}
 
         if hasattr(request, "FILES") and request.FILES:
+            for chave in request.FILES.keys():
+                if chave.startswith(("boleto_unidade_", "boleto_grupo_")):
+                    for f in request.FILES.getlist(chave):
+                        try:
+                            validate_pdf_uploaded_file(f)
+                        except DjangoValidationError as exc:
+                            return Response({"detail": exc.messages}, status=status.HTTP_400_BAD_REQUEST)
             for chave in request.FILES.keys():
                 if chave.startswith("boleto_unidade_"):
                     uid_str = chave.replace("boleto_unidade_", "").strip()
@@ -733,8 +756,84 @@ class DownloadCertidaoNadaConstaPdfView(APIView):
             if not vinculos_usuario:
                 return Response({"detail": "Não autorizado."}, status=status.HTTP_403_FORBIDDEN)
 
-        unidades_multi = request.query_params.get("unidades_multi")
-        pdf_bytes = gerar_pdf_nada_consta(certidao, unidades_adicionais_str=unidades_multi)
+        if request.query_params.get("unidades_multi") is not None:
+            return Response(
+                {"detail": "Par\u00e2metro 'unidades_multi' descontinuado por seguran\u00e7a. Utilize 'unidades_ids' com IDs num\u00e9ricos de unidades v\u00e1lidas ou o endpoint consolidado."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        unidades_ids_raw = request.query_params.get("unidades_ids")
+        unidades_validadas = []
+        if unidades_ids_raw is not None:
+            tokens = unidades_ids_raw.split(",")
+            if not tokens or any(
+                not token.strip().isascii() or not token.strip().isdigit()
+                for token in tokens
+            ):
+                return Response(
+                    {"detail": "Informe unidades_ids como uma lista CSV de IDs inteiros."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            ids = [int(token.strip()) for token in tokens]
+            unidades_validadas = list(
+                Unidade.objects.filter(
+                    id__in=set(ids), condominio_id=certidao.condominio_id
+                ).order_by("identificador")
+            )
+            if len(unidades_validadas) != len(set(ids)):
+                return Response(
+                    {"detail": "Uma ou mais unidades informadas s\u00e3o inv\u00e1lidas para esta certid\u00e3o."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            eh_gestor = can_read_financeiro_gestao(
+                user, request=request, condominio_id=certidao.condominio_id
+            )
+            responsaveis_base = set(
+                VinculoPessoaUnidade.objects.filter(
+                    unidade_id=certidao.unidade_id,
+                    data_fim__isnull=True,
+                ).filter(Q(responsavel=True) | Q(tipo="PROPRIETARIO")).values_list(
+                    "pessoa_id", flat=True
+                )
+            )
+            for unidade_adicional in unidades_validadas:
+                if unidade_adicional.id == certidao.unidade_id:
+                    continue
+                if not eh_gestor:
+                    tem_vinculo = bool(getattr(user, "pessoa_id", None)) and VinculoPessoaUnidade.objects.filter(
+                        pessoa_id=user.pessoa_id,
+                        unidade=unidade_adicional,
+                        data_fim__isnull=True,
+                    ).exists()
+                    if not tem_vinculo:
+                        return Response(
+                            {"detail": "Sem v\u00ednculo ativo com uma das unidades informadas."},
+                            status=status.HTTP_403_FORBIDDEN,
+                        )
+
+                if responsaveis_base:
+                    responsaveis_unidade = set(
+                        VinculoPessoaUnidade.objects.filter(
+                            unidade=unidade_adicional,
+                            data_fim__isnull=True,
+                        ).filter(Q(responsavel=True) | Q(tipo="PROPRIETARIO")).values_list(
+                            "pessoa_id", flat=True
+                        )
+                    )
+                    mesmo_responsavel = bool(responsaveis_base.intersection(responsaveis_unidade))
+                else:
+                    mesmo_responsavel = True
+                extrato_adicional = obter_extrato_inadimplencia_unidade(unidade_adicional)
+                if not mesmo_responsavel or extrato_adicional.get("esta_em_dia") is not True:
+                    return Response(
+                        {"detail": f"A unidade {unidade_adicional.identificador} n\u00e3o est\u00e1 eleg\u00edvel para inclus\u00e3o na certid\u00e3o de Nada Consta."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+        pdf_bytes = gerar_pdf_nada_consta(
+            certidao, unidades_adicionais=unidades_validadas
+        )
         response = HttpResponse(pdf_bytes, content_type="application/pdf")
         filename = f"nada_consta_{certidao.unidade.identificador.replace(' ', '_').lower()}_{certidao.codigo_autenticacao}.pdf"
         response["Content-Disposition"] = f'inline; filename="{filename}"'
@@ -974,6 +1073,10 @@ class BaixaCotaAtrasadaView(APIView):
 
         observacao = request.data.get("observacao", "")
         comprovante = request.FILES.get("comprovante")
+        try:
+            validate_comprovante_file(comprovante)
+        except DjangoValidationError as exc:
+            return Response({"detail": exc.messages}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
             resultado = executar_baixa_cota_atrasada(
@@ -1139,6 +1242,13 @@ class PrepararLinksWhatsAppBoletosView(APIView):
             }
             for chave in request.FILES.keys():
                 if chave.startswith("boleto_unidade_"):
+                    for f in request.FILES.getlist(chave):
+                        try:
+                            validate_pdf_uploaded_file(f)
+                        except DjangoValidationError as exc:
+                            return Response({"detail": exc.messages}, status=status.HTTP_400_BAD_REQUEST)
+            for chave in request.FILES.keys():
+                if chave.startswith("boleto_unidade_"):
                     uid_str = chave.replace("boleto_unidade_", "").strip()
                     if uid_str.isdigit():
                         uid = int(uid_str)
@@ -1223,8 +1333,12 @@ class PublicoDownloadBoletoPdfView(APIView):
             if registro.arquivo_pdf:
                 try:
                     registro.arquivo_pdf.delete(save=False)
-                except Exception:
-                    pass
+                except OSError:
+                    logger.warning(
+                        "Falha ao remover PDF de boleto expirado %s",
+                        registro.id,
+                        exc_info=True,
+                    )
             registro.delete()
             return HttpResponse(
                 "<html><body style='font-family:sans-serif;text-align:center;padding:40px;color:#334155;'>"
@@ -1254,10 +1368,12 @@ class PublicoDownloadBoletoPdfView(APIView):
 
         BoletoTemporarioPublico.objects.filter(id=registro.id).update(acessos=F("acessos") + 1)
 
-        filename = registro.nome_arquivo_original or f"boleto_{registro.unidade.identificador.replace(' ', '_').lower()}.pdf"
+        filename = _gerar_nome_publico_boleto(registro.unidade, registro.mes_referencia)
+        filename = re.sub(r'[^A-Za-z0-9_.-]', "_", filename).replace('"', "_")
         response = HttpResponse(pdf_bytes, content_type="application/pdf")
         response["Content-Disposition"] = f'inline; filename="{filename}"'
         response["Cache-Control"] = "private, max-age=3600"
+        response["X-Content-Type-Options"] = "nosniff"
         return response
 
 

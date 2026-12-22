@@ -1,6 +1,8 @@
 from rest_framework import serializers
 from decimal import Decimal
 from django.utils import timezone
+from django.core.exceptions import ValidationError as DjangoValidationError
+from core.validators import validate_comprovante_file
 from .models import (
     ContaBancaria,
     PeriodoPrestacao,
@@ -104,6 +106,13 @@ class ReceitaCotaSerializer(serializers.ModelSerializer):
     tipo_lancamento_display = serializers.CharField(source="get_tipo_lancamento_display", read_only=True)
     rotulo_referencia = serializers.CharField(read_only=True)
 
+    def validate_comprovante(self, value):
+        try:
+            validate_comprovante_file(value)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.messages) from exc
+        return value
+
     class Meta:
         model = ReceitaCota
         fields = [
@@ -187,6 +196,13 @@ class DespesaSerializer(serializers.ModelSerializer):
     tipo_display = serializers.CharField(source="get_tipo_display", read_only=True)
     categoria_display = serializers.CharField(source="get_categoria_display", read_only=True)
     valor = serializers.DecimalField(max_digits=18, decimal_places=2, required=True)
+
+    def validate_comprovante(self, value):
+        try:
+            validate_comprovante_file(value)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.messages) from exc
+        return value
 
     class Meta:
         model = Despesa

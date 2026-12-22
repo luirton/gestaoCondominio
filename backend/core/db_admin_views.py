@@ -5,6 +5,7 @@ para configurar, testar, alternar, aplicar migrações e clonar dados entre o Ba
 
 from __future__ import annotations
 
+import logging
 import os
 import time
 from io import StringIO
@@ -12,7 +13,7 @@ from io import StringIO
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
-from django.db import connections
+from django.db import DatabaseError, OperationalError, connections
 from rest_framework import permissions, status
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
@@ -35,6 +36,7 @@ from config.db_switcher import (
 )
 
 Usuario = get_user_model()
+logger = logging.getLogger(__name__)
 
 
 def _is_local_request(request) -> bool:
@@ -84,7 +86,12 @@ def _authenticate_against_any_db(request):
                     found = qs.filter(username=username).first()
                 if found:
                     return found
-            except Exception:
+            except (DatabaseError, OperationalError):
+                logger.warning(
+                    "Falha ao consultar superusuário no banco %s",
+                    alias,
+                    exc_info=True,
+                )
                 continue
     except Exception:
         return None
@@ -223,7 +230,7 @@ class DatabaseConnectionStatusView(APIView):
                         connections["turso"].close()
                         del connections["turso"]
                 except Exception:
-                    pass
+                    logger.debug("Erro ao fechar conexão turso", exc_info=True)
                 settings.DATABASES.pop("turso", None)
                 connections.settings.pop("turso", None)
 
@@ -337,7 +344,7 @@ class DatabaseTestConnectionView(APIView):
                         connections[test_alias].close()
                         del connections[test_alias]
                 except Exception:
-                    pass
+                    logger.debug("Erro ao fechar alias temporário de teste", exc_info=True)
                 settings.DATABASES.pop(test_alias, None)
                 connections.settings.pop(test_alias, None)
 
@@ -503,8 +510,12 @@ class DatabaseSyncDataView(APIView):
             if tmp_path and tmp_path.exists():
                 try:
                     tmp_path.unlink()
-                except Exception:
-                    pass
+                except OSError:
+                    logger.warning(
+                        "Falha ao remover arquivo temporário %s",
+                        tmp_path,
+                        exc_info=True,
+                    )
 
         label = "Local → Turso" if direction == "local_to_turso" else "Turso → Local"
         return Response(

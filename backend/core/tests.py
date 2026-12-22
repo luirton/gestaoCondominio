@@ -554,6 +554,7 @@ class CondominioAPITestCase(TestCase):
 
         self.assertEqual(resp_req.status_code, status.HTTP_200_OK)
         self.assertTrue(resp_req.data["success"])
+        self.assertNotIn("email_mascarado", resp_req.data)
         self.assertEqual(len(mail.outbox), 1)
 
         msg = mail.outbox[0]
@@ -570,7 +571,7 @@ class CondominioAPITestCase(TestCase):
         resp_check = self.client.get("/api/auth/password-reset-confirm/", {"uid": uid, "token": token})
         self.assertEqual(resp_check.status_code, status.HTTP_200_OK)
         self.assertTrue(resp_check.data["valid"])
-        self.assertEqual(resp_check.data["cpf"], "321.654.987-00")
+        self.assertEqual(resp_check.data["cpf"], "***.***.***-00")
 
         # 4. Redefine a senha via POST
         resp_confirm = self.client.post("/api/auth/password-reset-confirm/", {
@@ -838,7 +839,7 @@ class CondominioAPITestCase(TestCase):
             {
                 "username": "morador_criado_pelo_sub",
                 "email": "m_sub@condo.com",
-                "password": "password123",
+                "password": "SenhaForte#2026",
                 "condominio_id": self.condominio.id,
                 "perfil": "CONDOMINO",
             },
@@ -1087,5 +1088,330 @@ class TestIsolationAntiTursoTests(TestCase):
     def test_roteamento_local_continua_apontando_para_default(self):
         self.assertEqual(db_switcher.resolve_alias_for_target("local"), "default")
         self.assertEqual(db_switcher.get_active_db_alias(), "default")
+
+
+class PessoaPIIRegressionTests(TestCase):
+    def test_resident_scope_and_council_pii_masking_and_search(self):
+        condo = Condominio.objects.create(nome="PII Condo", endereco="Rua PII")
+        unit = Unidade.objects.create(condominio=condo, identificador="101")
+        owner = Pessoa.objects.create(
+            nome="Owner Person", cpf="111.222.333-44", email="owner@example.com",
+            telefone="11999990000", data_nascimento=date(1980, 1, 2),
+        )
+        other = Pessoa.objects.create(
+            nome="Other Person", cpf="555.666.777-88", email="other@example.com",
+            telefone="11888880000", data_nascimento=date(1985, 2, 3),
+        )
+        VinculoPessoaUnidade.objects.create(
+            pessoa=owner, unidade=unit, data_inicio=date.today(), responsavel=True,
+        )
+        VinculoPessoaUnidade.objects.create(
+            pessoa=other, unidade=unit, data_inicio=date.today(),
+        )
+        resident_profile, _ = Perfil.objects.get_or_create(
+            codigo="CONDOMINO", defaults={"nome": "Condomino"},
+        )
+        council_profile, _ = Perfil.objects.get_or_create(
+            codigo="CONSELHEIRO", defaults={"nome": "Conselheiro"},
+        )
+        resident = Usuario.objects.create_user(
+            username="pii-resident", password="pw", pessoa=owner,
+        )
+        UsuarioCondominio.objects.create(
+            usuario=resident, condominio=condo, perfil=resident_profile,
+        )
+        council = Usuario.objects.create_user(username="pii-council", password="pw")
+        UsuarioCondominio.objects.create(
+            usuario=council, condominio=condo, perfil=council_profile,
+        )
+
+        client = APIClient()
+        client.force_authenticate(resident)
+        response = client.get("/api/pessoas/", {"condominio": condo.id})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        resident_rows = response.data.get("results", response.data)
+        self.assertEqual([row["id"] for row in resident_rows], [owner.id])
+
+        client.force_authenticate(council)
+        response = client.get("/api/pessoas/", {"condominio": condo.id})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        rows = response.data.get("results", response.data)
+        other_row = next(row for row in rows if row["id"] == other.id)
+        self.assertEqual(other_row["cpf"], "***.***.***-**")
+        self.assertIsNone(other_row["telefone"])
+        self.assertIsNone(other_row["data_nascimento"])
+        self.assertEqual(other_row["email"], "o***@example.com")
+
+        response = client.get(
+            "/api/pessoas/", {"condominio": condo.id, "search": "555.666.777-88"}
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data.get("results", response.data), [])
+
+
+class PDFMagicBytesValidationTests(TestCase):
+    def test_pdf_bytes_valid_fake_empty_and_size_limit(self):
+        from django.core.exceptions import ValidationError
+        from core.validators import validate_pdf_bytes
+
+        self.assertIsNone(validate_pdf_bytes(b"%PDF-1.7 body", "receipt.PDF"))
+        for content, filename, limit in (
+            (b"<html>fake</html>", "fake.pdf", 100),
+            (b"", "empty.pdf", 100),
+            (b"%PDF-1.7 too large", "large.pdf", 5),
+        ):
+            with self.subTest(filename=filename), self.assertRaises(ValidationError):
+                validate_pdf_bytes(content, filename, max_bytes=limit)
+
+    def test_uploaded_pdf_and_comprovantes_preserve_cursor_and_validate_signatures(self):
+        from django.core.exceptions import ValidationError
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from core.validators import validate_pdf_uploaded_file, validate_comprovante_file
+
+        pdf = SimpleUploadedFile("receipt.pdf", b"%PDF-1.7 payload")
+        pdf.seek(8)
+        validate_pdf_uploaded_file(pdf)
+        self.assertEqual(pdf.tell(), 8)
+
+        valid_files = (
+            ("receipt.pdf", b"%PDF-1.7 payload"),
+            ("image.png", b"\x89PNG\r\n\x1a\n" + b"data"),
+            ("image.jpg", b"\xff\xd8\xff" + b"data"),
+            ("image.webp", b"RIFFxxxxWEBPdata"),
+        )
+        for filename, content in valid_files:
+            with self.subTest(filename=filename):
+                uploaded = SimpleUploadedFile(filename, content)
+                uploaded.seek(min(2, len(content)))
+                old_position = uploaded.tell()
+                validate_comprovante_file(uploaded)
+                self.assertEqual(uploaded.tell(), old_position)
+
+        invalid = SimpleUploadedFile("script.pdf", b"<script>alert(1)</script>")
+        with self.assertRaises(ValidationError):
+            validate_comprovante_file(invalid)
+        with self.assertRaises(ValidationError):
+            validate_pdf_uploaded_file(SimpleUploadedFile("fake.pdf", b"<html>fake</html>"))
+        with self.assertRaises(ValidationError):
+            validate_comprovante_file(SimpleUploadedFile("too-big.png", b"\x89PNG\r\n\x1a\n" + b"x" * 8), max_bytes=8)
+
+
+class P102AuthSecurityTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.user = Usuario.objects.create_user(
+            username="p102-user",
+            email="p102@example.test",
+            password="SenhaInicial#2026",
+        )
+
+    def test_password_reset_request_is_generic_for_missing_email_and_smtp_error(self):
+        from core.views import GENERIC_RESET_RESPONSE
+
+        missing = self.client.post("/api/auth/password-reset/", {"cpf": "98765432100"})
+        self.assertEqual(missing.status_code, status.HTTP_200_OK)
+        self.assertEqual(missing.data, GENERIC_RESET_RESPONSE)
+
+        pessoa_sem_email = Pessoa.objects.create(nome="Sem Email", cpf="123.456.789-01")
+        Usuario.objects.create_user(username="12345678901", password="SenhaInicial#2026", pessoa=pessoa_sem_email)
+        no_email = self.client.post("/api/auth/password-reset/", {"cpf": "12345678901"})
+        self.assertEqual(no_email.status_code, status.HTTP_200_OK)
+        self.assertEqual(no_email.data, GENERIC_RESET_RESPONSE)
+
+        pessoa_com_email = Pessoa.objects.create(
+            nome="Com Email", cpf="234.567.890-12", email="secret@example.test"
+        )
+        Usuario.objects.create_user(
+            username="23456789012", email=pessoa_com_email.email,
+            password="SenhaInicial#2026", pessoa=pessoa_com_email,
+        )
+        with patch("core.views.obter_conexao_email_condominio", side_effect=RuntimeError("smtp secret")):
+            smtp_error = self.client.post("/api/auth/password-reset/", {"cpf": "23456789012"})
+        self.assertEqual(smtp_error.status_code, status.HTTP_200_OK)
+        self.assertEqual(smtp_error.data, GENERIC_RESET_RESPONSE)
+        self.assertNotIn("smtp secret", str(smtp_error.data))
+        self.assertNotIn("email_mascarado", smtp_error.data)
+
+    def test_weak_passwords_are_rejected_in_registration_and_reset(self):
+        from django.contrib.auth.tokens import default_token_generator
+        from django.test import override_settings
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+
+        with override_settings(ALLOW_FIRST_ACCESS_REGISTRATION=True):
+            pessoa = Pessoa.objects.create(nome="Novo Morador", cpf="345.678.901-23", email="new@example.test")
+            register = self.client.post("/api/auth/register-condomino/", {
+                "cpf": "34567890123", "password": "abc", "email": "new@example.test",
+            })
+            self.assertEqual(register.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertIn("errors", register.data)
+
+        uid = urlsafe_base64_encode(force_bytes(self.user.pk))
+        token = default_token_generator.make_token(self.user)
+        reset = self.client.post("/api/auth/password-reset-confirm/", {
+            "uid": uid, "token": token, "password": "abc",
+        })
+        self.assertEqual(reset.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("errors", reset.data)
+
+    def test_logout_revokes_own_token_blocks_other_users_and_is_idempotent(self):
+        from rest_framework_simplejwt.tokens import RefreshToken
+
+        self.client.force_authenticate(self.user)
+        missing = self.client.post("/api/auth/logout/", {})
+        self.assertEqual(missing.status_code, status.HTTP_400_BAD_REQUEST)
+
+        other = Usuario.objects.create_user(username="p102-other", password="SenhaInicial#2026")
+        other_token = str(RefreshToken.for_user(other))
+        denied = self.client.post("/api/auth/logout/", {"refresh": other_token})
+        self.assertEqual(denied.status_code, status.HTTP_403_FORBIDDEN)
+
+        own_token = str(RefreshToken.for_user(self.user))
+        logout = self.client.post("/api/auth/logout/", {"refresh": own_token})
+        self.assertEqual(logout.status_code, status.HTTP_204_NO_CONTENT)
+        repeated = self.client.post("/api/auth/logout/", {"refresh": own_token})
+        self.assertEqual(repeated.status_code, status.HTTP_204_NO_CONTENT)
+
+        self.client.force_authenticate(user=None)
+        refresh = self.client.post("/api/token/refresh/", {"refresh": own_token})
+        self.assertEqual(refresh.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_refresh_rotation_blacklists_old_token(self):
+        from rest_framework_simplejwt.tokens import RefreshToken
+
+        old_token = str(RefreshToken.for_user(self.user))
+        rotated = self.client.post("/api/token/refresh/", {"refresh": old_token})
+        self.assertEqual(rotated.status_code, status.HTTP_200_OK)
+        self.assertIn("refresh", rotated.data)
+        reused = self.client.post("/api/token/refresh/", {"refresh": old_token})
+        self.assertEqual(reused.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_auth_password_reset_throttle_can_be_enabled_in_tests(self):
+        from django.core.cache import cache
+        from django.test import override_settings
+
+        cache.clear()
+        try:
+            with override_settings(ENABLE_THROTTLING_IN_TESTS=True):
+                responses = [
+                    self.client.post("/api/auth/password-reset/", {"cpf": "98765432100"})
+                    for _ in range(6)
+                ]
+            self.assertTrue(all(response.status_code == status.HTTP_200_OK for response in responses[:5]))
+            self.assertEqual(responses[5].status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+        finally:
+            cache.clear()
+
+
+class ObservabilityTests(TestCase):
+    def test_health_check_ok_returns_200_with_no_store_and_no_secrets(self):
+        response = APIClient().get("/api/health/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["status"], "ok")
+        self.assertEqual(response.data["database"], "ok")
+        self.assertIsInstance(response.data["latency_ms"], (int, float))
+        self.assertRegex(
+            response.data["timestamp"],
+            r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$",
+        )
+        self.assertEqual(response["Cache-Control"], "no-store")
+
+        body = response.content.decode("utf-8")
+        for secret in (settings.SECRET_KEY, "DATABASE_URL", "db.sqlite3", "password", "Traceback"):
+            self.assertNotIn(secret, body)
+
+    def test_health_check_database_failure_returns_503_without_leaking_details(self):
+        with patch("core.health_views.connection") as mock_connection:
+            mock_connection.cursor.side_effect = RuntimeError(
+                "FATAL: password authentication failed postgres://user:secret@db/db.sqlite3\nTraceback"
+            )
+            with self.assertLogs("core.health", level="ERROR") as captured:
+                response = APIClient().get("/api/health/")
+
+        self.assertEqual(response.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        self.assertEqual(response.data["status"], "degraded")
+        self.assertEqual(response.data["database"], "unavailable")
+        self.assertRegex(
+            response.data["timestamp"],
+            r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$",
+        )
+        self.assertEqual(response["Cache-Control"], "no-store")
+        self.assertNotIn("latency_ms", response.data)
+
+        body = response.content.decode("utf-8")
+        for leak in ("postgres://", "password", "secret", "db.sqlite3", "Traceback", "RuntimeError"):
+            self.assertNotIn(leak, body)
+        self.assertIn("Health check failed: database unavailable", captured.output[0])
+
+    def test_json_formatter_and_sensitive_filter_redact_secrets(self):
+        import json as json_lib
+        import logging as logging_lib
+        from io import StringIO
+        from config.logging_utils import JsonLogFormatter, SensitiveDataFilter
+
+        stream = StringIO()
+        handler = logging_lib.StreamHandler(stream)
+        handler.setFormatter(JsonLogFormatter())
+        handler.addFilter(SensitiveDataFilter())
+
+        logger = logging_lib.Logger("core.tests.observability", level=logging_lib.INFO)
+        logger.addHandler(handler)
+
+        logger.info(
+            "Login recebido: %s",
+            {
+                "password": "SenhaSecreta123",
+                "token": "jwt-secreto",
+                "cpf": "12345678901",
+                "nome": "Ana",
+            },
+        )
+        line = stream.getvalue().strip()
+        self.assertEqual(len(line.splitlines()), 1)
+        payload = json_lib.loads(line)
+        self.assertTrue(payload["timestamp"].endswith("Z"))
+        self.assertEqual(payload["level"], "INFO")
+        self.assertEqual(payload["logger"], "core.tests.observability")
+        self.assertEqual(payload["module"], "tests")
+        self.assertIsInstance(payload["lineno"], int)
+        self.assertIn("exception", payload)
+        self.assertIsNone(payload["exception"])
+        self.assertIn("Ana", payload["message"])
+        self.assertIn("'password': '***'", payload["message"])
+        self.assertIn("'token': '***'", payload["message"])
+        self.assertIn("'cpf': '***'", payload["message"])
+        for secret in ("SenhaSecreta123", "jwt-secreto", "12345678901"):
+            self.assertNotIn(secret, line)
+
+        extra_record = logger.makeRecord(
+            logger.name,
+            logging_lib.INFO,
+            __file__,
+            1,
+            "Contexto",
+            (),
+            None,
+            extra={
+                "authorization": "Bearer segredo",
+                "contexto": {"api_key": "chave-secreta", "senha": "outra-senha", "ok": "visivel"},
+            },
+        )
+        self.assertTrue(SensitiveDataFilter().filter(extra_record))
+        self.assertEqual(extra_record.authorization, "***")
+        self.assertEqual(
+            extra_record.contexto,
+            {"api_key": "***", "senha": "***", "ok": "visivel"},
+        )
+
+        try:
+            raise ValueError("falha controlada")
+        except ValueError:
+            logger.exception("Erro controlado: %s", {"token": "mais-um-segredo"})
+        lines = stream.getvalue().strip().splitlines()
+        self.assertEqual(len(lines), 2)
+        error_payload = json_lib.loads(lines[1])
+        self.assertIn("ValueError: falha controlada", error_payload["exception"])
+        self.assertNotIn("mais-um-segredo", lines[1])
 
 

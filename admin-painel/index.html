@@ -4,12 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CondoGestão - Super Painel Administrativo Global</title>
-  <!-- Tailwind CSS CDN para ser 100% autônomo e sem necessidade de npm build -->
-  <script src="https://cdn.tailwindcss.com"></script>
-  <!-- Vue 3 CDN -->
-  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
-  <!-- Axios CDN -->
-  <script src="https://unpkg.com/axios/dist/axios.min.js"></script>
+  <link rel="stylesheet" href="./admin.css">
+  <script src="./vendor/vue.global.prod.js"></script>
+  <script src="./vendor/axios.min.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -1556,6 +1553,7 @@
             token.value = res.data.access
             user.value = res.data.user
             localStorage.setItem("admin_root_token", res.data.access)
+            if (res.data.refresh) localStorage.setItem("admin_root_refresh", res.data.refresh)
             localStorage.setItem("admin_root_user", JSON.stringify(res.data.user))
             await fetchDatabaseStatus(false)
             loadAllAux()
@@ -1569,10 +1567,19 @@
 
         
 
-        const logout = () => {
+        const logout = async () => {
+          const refresh = localStorage.getItem("admin_root_refresh")
+          if (refresh && token.value) {
+            try {
+              await axios.post(`${API_URL}/auth/logout/`, { refresh }, getAxiosConfig())
+            } catch (_) {
+              // Best effort: local logout must finish even if revocation is unavailable.
+            }
+          }
           token.value = ""
           user.value = null
           localStorage.removeItem("admin_root_token")
+          localStorage.removeItem("admin_root_refresh")
           localStorage.removeItem("admin_root_user")
         }
 

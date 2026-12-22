@@ -1,4 +1,5 @@
 import io
+import logging
 from decimal import Decimal
 from django.utils import timezone
 from django.db import transaction
@@ -15,6 +16,8 @@ from reportlab.platypus import (
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 
 from .models import PeriodoPrestacao, ReceitaCota, ReceitaExtra, Despesa, SaldoPeriodo, AuditLog
+
+logger = logging.getLogger(__name__)
 
 
 def calcular_totais_periodo(periodo: PeriodoPrestacao):
@@ -1126,7 +1129,7 @@ def enviar_prestacao_email_condominos(
         try:
             connection.close()
         except Exception:
-            pass
+            logger.debug("Erro ao fechar conexão SMTP", exc_info=True)
 
     if enviados > 0:
         AuditLog.objects.create(

@@ -1,10 +1,8 @@
 from django.contrib import admin
 from django.conf import settings
 from django.urls import path, include
-from rest_framework_simplejwt.views import (
-    TokenObtainPairView,
-    TokenRefreshView,
-)
+from core.views import ThrottledTokenObtainPairView, ThrottledTokenRefreshView
+from core.health_views import HealthCheckView
 from financeiro.cobranca_views import (
     PublicoDownloadBoletoPdfView,
     PublicoDownloadAvisoDebitoPdfView,
@@ -15,8 +13,10 @@ urlpatterns = [
     path("api/publico/boleto/<str:token>/", PublicoDownloadBoletoPdfView.as_view(), name="publico-boleto-pdf"),
     path("api/publico/aviso-debito/<str:token>/", PublicoDownloadAvisoDebitoPdfView.as_view(), name="publico-aviso-debito-pdf"),
     # JWT Authentication Endpoints
-    path("api/token/", TokenObtainPairView.as_view(), name="token_obtain_pair"),
-    path("api/token/refresh/", TokenRefreshView.as_view(), name="token_refresh"),
+    path("api/token/", ThrottledTokenObtainPairView.as_view(), name="token_obtain_pair"),
+    path("api/token/refresh/", ThrottledTokenRefreshView.as_view(), name="token_refresh"),
+    # Health Check
+    path("api/health/", HealthCheckView.as_view(), name="api-health"),
     # Core API Endpoints
     path("api/", include("core.urls")),
     # Financeiro / Prestação de Contas API Endpoints

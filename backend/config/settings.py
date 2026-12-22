@@ -4,6 +4,8 @@ Django settings for config project.
 
 from pathlib import Path
 from datetime import timedelta
+import json
+import logging
 import os
 import sys
 import tempfile
@@ -46,6 +48,7 @@ INSTALLED_APPS = [
     # Third party apps
     "rest_framework",
     "rest_framework_simplejwt",
+    "rest_framework_simplejwt.token_blacklist",
     "corsheaders",
     "django_filters",
     # Local apps
@@ -100,14 +103,14 @@ _LOCAL_TURSO_URL = ""
 _LOCAL_TURSO_TOKEN = ""
 if not IS_TESTING and not os.getenv("VERCEL") and _LOCAL_TURSO_CFG_FILE.exists():
     try:
-        import json as _json
-
-        _saved_cfg = _json.loads(_LOCAL_TURSO_CFG_FILE.read_text(encoding="utf-8"))
+        _saved_cfg = json.loads(_LOCAL_TURSO_CFG_FILE.read_text(encoding="utf-8"))
         if isinstance(_saved_cfg, dict):
             _LOCAL_TURSO_URL = (_saved_cfg.get("turso_url") or "").strip()
             _LOCAL_TURSO_TOKEN = (_saved_cfg.get("turso_auth_token") or "").strip()
-    except Exception:
-        pass
+    except (OSError, json.JSONDecodeError) as exc:
+        logging.getLogger("config").warning(
+            "Falha ao carregar configuração local do Turso: %s", exc
+        )
 
 _EFFECTIVE_TURSO_URL = _LOCAL_TURSO_URL or TURSO_DATABASE_URL
 _EFFECTIVE_TURSO_TOKEN = _LOCAL_TURSO_TOKEN or TURSO_AUTH_TOKEN
@@ -164,7 +167,10 @@ DATABASE_ROUTERS = ["config.db_switcher.DynamicDatabaseRouter"] if ENABLE_LOCAL_
 
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
-    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
+    {
+        "NAME": "django.contrib.auth.password_validation.MinimumLengthValidator",
+        "OPTIONS": {"min_length": 8},
+    },
     {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
 ]
@@ -181,6 +187,12 @@ MEDIA_URL = "media/"
 MEDIA_ROOT = Path(tempfile.gettempdir()) / "condogestao-test-media" if IS_TESTING else BASE_DIR / "media"
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+    },
+}
 
 # Limite ampliado para upload em lote de PDFs de boletos (50 MB)
 DATA_UPLOAD_MAX_MEMORY_SIZE = 52428800
@@ -201,6 +213,19 @@ REST_FRAMEWORK = {
     ),
     "DEFAULT_PAGINATION_CLASS": "core.pagination.StandardFlexiblePagination",
     "PAGE_SIZE": 500,
+    "DEFAULT_THROTTLE_CLASSES": (
+        "core.throttles.ConditionalAnonRateThrottle",
+        "core.throttles.ConditionalUserRateThrottle",
+        "core.throttles.ConditionalScopedRateThrottle",
+    ),
+    "DEFAULT_THROTTLE_RATES": {
+        "anon": os.getenv("THROTTLE_RATE_ANON", "60/min"),
+        "user": os.getenv("THROTTLE_RATE_USER", "300/min"),
+        "auth_login": os.getenv("THROTTLE_RATE_AUTH_LOGIN", "10/min"),
+        "auth_refresh": os.getenv("THROTTLE_RATE_AUTH_REFRESH", "30/min"),
+        "auth_password_reset": os.getenv("THROTTLE_RATE_AUTH_RESET", "5/hour"),
+        "auth_register": os.getenv("THROTTLE_RATE_AUTH_REGISTER", "5/hour"),
+    },
 }
 
 # Email Settings (Configuração SMTP dinâmica via variáveis de ambiente)
@@ -222,10 +247,11 @@ PASSWORD_RESET_TIMEOUT = int(os.getenv("PASSWORD_RESET_TIMEOUT", "3600"))  # Val
 
 # SimpleJWT Settings
 SIMPLE_JWT = {
-    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=int(os.getenv("JWT_ACCESS_MINUTES", "120"))),
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=int(os.getenv("JWT_ACCESS_MINUTES", "15"))),
     "REFRESH_TOKEN_LIFETIME": timedelta(days=int(os.getenv("JWT_REFRESH_DAYS", "7"))),
     "ROTATE_REFRESH_TOKENS": True,
-    "BLACKLIST_AFTER_ROTATION": False,
+    "BLACKLIST_AFTER_ROTATION": True,
+    "UPDATE_LAST_LOGIN": True,
     "AUTH_HEADER_TYPES": ("Bearer",),
     "TOKEN_OBTAIN_SERIALIZER": "core.serializers.CustomTokenObtainPairSerializer",
 }
@@ -250,6 +276,7 @@ if not DEBUG and not IS_TESTING:
     CSRF_COOKIE_SAMESITE = "Lax"
     SECURE_CONTENT_TYPE_NOSNIFF = True
     X_FRAME_OPTIONS = "DENY"
+    SECURE_SSL_REDIRECT = os.getenv("SECURE_SSL_REDIRECT", "True").lower() in ("true", "1", "yes")
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
     SECURE_HSTS_SECONDS = int(os.getenv("SECURE_HSTS_SECONDS", "31536000"))
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
@@ -262,3 +289,83 @@ CORS_ALLOW_HEADERS = list(default_headers) + [
 CORS_EXPOSE_HEADERS = [
     "X-Active-Database",
 ]
+
+# Observabilidade: logging estruturado em stdout com redação de dados sensíveis
+LOG_LEVEL = (os.getenv("LOG_LEVEL") or ("WARNING" if IS_TESTING else "INFO")).upper()
+_DEFAULT_LOG_FORMATTER = (
+    "console"
+    if DEBUG and os.getenv("LOG_FORMAT", "console").lower() == "console"
+    else "json"
+)
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "filters": {
+        "sensitive_data": {
+            "()": "config.logging_utils.SensitiveDataFilter",
+        },
+    },
+    "formatters": {
+        "json": {
+            "()": "config.logging_utils.JsonLogFormatter",
+        },
+        "console": {
+            "format": "%(asctime)s %(levelname)s %(name)s %(module)s:%(lineno)d %(message)s",
+        },
+    },
+    "handlers": {
+        "stdout": {
+            "class": "logging.StreamHandler",
+            "stream": "ext://sys.stdout",
+            "filters": ["sensitive_data"],
+            "formatter": _DEFAULT_LOG_FORMATTER,
+        },
+    },
+    "loggers": {
+        "django": {
+            "handlers": ["stdout"],
+            "level": LOG_LEVEL,
+            "propagate": False,
+        },
+        "django.request": {
+            "handlers": ["stdout"],
+            "level": LOG_LEVEL,
+            "propagate": False,
+        },
+        "core": {
+            "handlers": ["stdout"],
+            "level": LOG_LEVEL,
+            "propagate": False,
+        },
+        "financeiro": {
+            "handlers": ["stdout"],
+            "level": LOG_LEVEL,
+            "propagate": False,
+        },
+        "config": {
+            "handlers": ["stdout"],
+            "level": LOG_LEVEL,
+            "propagate": False,
+        },
+    },
+}
+
+# Gancho opcional do Sentry (nunca inicializado em testes)
+_SENTRY_DSN = os.getenv("SENTRY_DSN", "").strip()
+if _SENTRY_DSN and not IS_TESTING:
+    try:
+        import sentry_sdk
+        from sentry_sdk.integrations.django import DjangoIntegration
+    except ImportError:
+        logging.getLogger("config").warning(
+            "Sentry SDK não instalado; monitoramento Sentry desativado."
+        )
+    else:
+        sentry_sdk.init(
+            dsn=_SENTRY_DSN,
+            integrations=[DjangoIntegration()],
+            send_default_pii=False,
+            environment=DJANGO_ENV,
+            traces_sample_rate=float(os.getenv("SENTRY_TRACES_SAMPLE_RATE", "0.1")),
+        )

@@ -567,7 +567,7 @@ def enviar_boletos_lote(
         try:
             connection.close()
         except Exception:
-            pass
+            logger.debug("Erro ao fechar conexão SMTP", exc_info=True)
 
     return {
         "sucesso": enviados > 0,

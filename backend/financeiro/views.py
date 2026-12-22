@@ -1,3 +1,5 @@
+import logging
+
 from rest_framework import viewsets, permissions, status
 from rest_framework.views import APIView
 from rest_framework.decorators import action
@@ -7,7 +9,7 @@ from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework.filters import SearchFilter, OrderingFilter
 from django.http import HttpResponse
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Q
 from django.utils import timezone
 import datetime
 from decimal import Decimal
@@ -15,7 +17,7 @@ from decimal import Decimal
 from financeiro.exceptions import ConflitoEstadoFinanceiroError
 
 from core.models import CargoCondominial
-from core.views import get_request_condominios
+logger = logging.getLogger(__name__)
 from core.permissions import (
     IsSindico,
     IsSindicoOrSubSindico,
@@ -353,6 +355,7 @@ class PeriodoPrestacaoViewSet(viewsets.ModelViewSet):
         if not can_read_financeiro_gestao(request.user, request=request, condominio_id=condominio.id):
             raise PermissionDenied("Sem permissão para consultar este condomínio.")
         condominio_id = condominio.id
+        pode_ver_cpf_gestor = is_condominio_manager(request.user, request=request, condominio_id=condominio_id)
 
         cargos_qs = CargoCondominial.objects.filter(
             condominio_id=condominio_id,
@@ -365,7 +368,12 @@ class PeriodoPrestacaoViewSet(viewsets.ModelViewSet):
                 "id": c.id,
                 "pessoa_id": c.pessoa_id,
                 "nome": c.pessoa.nome,
-                "cpf": c.pessoa.cpf or "",
+                "cpf": (
+                    c.pessoa.cpf or ""
+                    if pode_ver_cpf_gestor
+                    or c.pessoa_id == getattr(request.user, "pessoa_id", None)
+                    else ""
+                ),
                 "cargo": c.get_cargo_display(),
             }
             for c in cargos_qs
@@ -485,8 +493,8 @@ class PeriodoPrestacaoViewSet(viewsets.ModelViewSet):
                 else:
                     dt_limite = datetime.date.fromisoformat(data_ref_str)
                 qs = qs.filter(data_inicio_prestacao__lt=dt_limite)
-            except Exception:
-                pass
+            except (ValueError, TypeError):
+                logger.warning("data_ref inválida ignorada: %r", data_ref_str)
 
         periodo_ant = qs.order_by("-data_inicio_prestacao", "-id").first()
         if not periodo_ant:
@@ -855,7 +863,7 @@ class AreaMoradorPrestacaoView(APIView):
                     cid = int(cond_param)
                     v_qs = v_qs.filter(unidade__condominio_id=cid)
                 except (ValueError, TypeError):
-                    pass
+                    logger.debug("cond_param inválido ignorado: %r", cond_param)
             unidades_ids = list(v_qs.values_list("unidade_id", flat=True))
 
         lista_prestas = []
@@ -932,7 +940,7 @@ class AreaMoradorPrestacaoView(APIView):
                     cid = int(cond_param)
                     cotas_qs = cotas_qs.filter(unidade__condominio_id=cid)
                 except (ValueError, TypeError):
-                    pass
+                    logger.debug("cond_param inválido ignorado: %r", cond_param)
 
             cotas_qs = cotas_qs.select_related("periodo", "unidade").order_by(
                 "-data_vencimento", "unidade__identificador"
