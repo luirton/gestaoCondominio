@@ -1,4 +1,4 @@
-import { createRouter, createWebHistory } from "vue-router"
+﻿import { createRouter, createWebHistory } from "vue-router"
 import { useAuthStore } from "@/stores/auth"
 
 import AppLayout from "@/layouts/AppLayout.vue"
@@ -31,7 +31,7 @@ const routes = [
     path: "/login",
     name: "Login",
     component: LoginView,
-    meta: { guestOnly: true },
+    meta: { title: "Acesso ao Sistema", guestOnly: true },
   },
   {
     path: PASSWORD_RESET_PATH,
@@ -41,128 +41,128 @@ const routes = [
   {
     path: "/",
     component: AppLayout,
-    meta: { requiresAuth: true },
+    meta: { title: "Visão Geral", requiresAuth: true },
     children: [
       {
         path: "",
         name: "Dashboard",
         component: DashboardView,
-        meta: { allowedRoles: ["SINDICO", "SUBSINDICO", "CONSELHEIRO", "CONDOMINO", "FUNCIONARIO"] },
+        meta: { title: "Visão Geral", allowedRoles: ["SINDICO", "SUBSINDICO", "CONSELHEIRO", "CONDOMINO", "FUNCIONARIO"] },
       },
       {
         path: "condominios",
         name: "Condominios",
         component: CondominiosView,
-        meta: { allowedRoles: ["SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
+        meta: { title: "Condomínios", allowedRoles: ["SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
       },
       {
         path: "unidades",
         name: "Unidades",
         component: UnidadesView,
-        meta: { allowedRoles: ["SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
+        meta: { title: "Unidades", allowedRoles: ["SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
       },
       {
         path: "pessoas",
         name: "Pessoas",
         component: PessoasView,
-        meta: { allowedRoles: ["SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
+        meta: { title: "Pessoas", allowedRoles: ["SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
       },
       {
         path: "vinculos",
         name: "Vinculos",
         component: VinculosView,
-        meta: { allowedRoles: ["SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
+        meta: { title: "Vínculos", allowedRoles: ["SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
       },
       {
         path: "funcionarios",
         name: "Funcionarios",
         component: FuncionariosView,
-        meta: { allowedRoles: ["SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
+        meta: { title: "Funcionários", allowedRoles: ["SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
       },
       {
         path: "cargos",
         name: "Cargos",
         component: CargosView,
-        meta: { allowedRoles: ["SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
+        meta: { title: "Cargos e Mandatos", allowedRoles: ["SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
       },
       {
         path: "usuarios",
         name: "Usuarios",
         component: UsuariosView,
-        meta: { allowedRoles: ["SINDICO", "SUBSINDICO"] },
+        meta: { title: "Usuários", allowedRoles: ["SINDICO", "SUBSINDICO"] },
       },
       {
         path: "configuracao-smtp",
         name: "ConfiguracaoSmtp",
         component: ConfiguracaoSmtpView,
-        meta: { allowedRoles: ["SINDICO", "SUBSINDICO"] },
+        meta: { title: "Configuração de E-mail / SMTP", allowedRoles: ["SINDICO", "SUBSINDICO"] },
       },
       {
         path: "meu-espaco",
         name: "MeuEspaco",
         component: MeuEspacoView,
-        meta: { allowedRoles: ["CONDOMINO", "INQUILINO", "SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
+        meta: { title: "Meu Espaço", allowedRoles: ["CONDOMINO", "INQUILINO", "SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
       },
       {
         path: "reservas",
         name: "ReservasDeck",
         component: ReservasDeckView,
-        meta: { allowedRoles: ["CONDOMINO", "INQUILINO", "SINDICO", "SUBSINDICO", "CONSELHEIRO", "FUNCIONARIO"] },
+        meta: { title: "Reserva de Deck", allowedRoles: ["CONDOMINO", "INQUILINO", "SINDICO", "SUBSINDICO", "CONSELHEIRO", "FUNCIONARIO"] },
       },
       {
         path: "minhas-financas",
         name: "MinhasFinancas",
         component: MinhaInadimplenciaView,
-        meta: { allowedRoles: ["CONDOMINO", "INQUILINO", "SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
+        meta: { title: "Minhas Finanças", allowedRoles: ["CONDOMINO", "INQUILINO", "SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
       },
       // Módulo de Prestação de Contas (Financeiro)
       {
         path: "prestacao",
         name: "PrestacaoDashboard",
         component: DashboardFinanceiroView,
-        meta: { allowedRoles: ["SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
+        meta: { title: "Dashboard Financeiro", allowedRoles: ["SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
       },
       {
         path: "prestacao/periodos",
         name: "PrestacaoPeriodos",
         component: ConfiguracaoPeriodoView,
-        meta: { allowedRoles: ["SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
+        meta: { title: "Períodos de Prestação", allowedRoles: ["SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
       },
       {
         path: "prestacao/pagamentos/:periodoId?",
         name: "PrestacaoPagamentos",
         component: LancamentoPagamentosView,
-        meta: { allowedRoles: ["SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
+        meta: { title: "Lançar Pagamentos", allowedRoles: ["SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
       },
       {
         path: "prestacao/despesas/:periodoId?",
         name: "PrestacaoDespesas",
         component: DespesasView,
-        meta: { allowedRoles: ["SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
+        meta: { title: "Despesas", allowedRoles: ["SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
       },
       {
         path: "prestacao/relatorio/:periodoId?",
         name: "PrestacaoRelatorio",
         component: RelatorioPrestacaoView,
-        meta: { allowedRoles: ["SINDICO", "SUBSINDICO", "CONSELHEIRO", "CONDOMINO"] },
+        meta: { title: "Prestação de Contas", allowedRoles: ["SINDICO", "SUBSINDICO", "CONSELHEIRO", "CONDOMINO"] },
       },
       {
         path: "prestacao/morador",
         name: "PrestacaoMorador",
         component: AreaMoradorPrestacaoView,
-        meta: { allowedRoles: ["CONDOMINO", "SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
+        meta: { title: "Prestação de Contas", allowedRoles: ["CONDOMINO", "SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
       },
       {
         path: "boletos",
         name: "EnvioBoletos",
         component: EnvioBoletosView,
-        meta: { allowedRoles: ["SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
+        meta: { title: "Envio de Boletos", allowedRoles: ["SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
       },
       {
         path: "inadimplencia",
         name: "Inadimplencia",
         component: InadimplenciaView,
-        meta: { allowedRoles: ["SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
+        meta: { title: "Inadimplência e Nada Consta", allowedRoles: ["SINDICO", "SUBSINDICO", "CONSELHEIRO"] },
       },
     ],
   },
@@ -213,3 +213,4 @@ router.beforeEach((to, from, next) => {
 })
 
 export default router
+
