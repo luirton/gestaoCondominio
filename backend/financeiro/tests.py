@@ -1,10 +1,13 @@
 from decimal import Decimal
 from datetime import date
+from unittest.mock import patch
+from rest_framework.test import APIClient
+from rest_framework import status
 from django.test import TestCase
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 
-from core.models import Condominio, Unidade, Pessoa, VinculoPessoaUnidade, CargoCondominial
+from core.models import Condominio, Unidade, Pessoa, VinculoPessoaUnidade, CargoCondominial, Perfil, UsuarioCondominio
 from financeiro.models import (
     ContaBancaria,
     PeriodoPrestacao,
@@ -13,6 +16,8 @@ from financeiro.models import (
     ReceitaExtra,
     Despesa,
     SaldoPeriodo,
+    ParametroCobranca,
+    AcordoDescontoCota,
 )
 from financeiro.services import (
     calcular_totais_periodo,
@@ -21,6 +26,7 @@ from financeiro.services import (
     exportar_relatorio_pdf,
     exportar_relatorio_excel,
 )
+from financeiro.exceptions import ConflitoEstadoFinanceiroError
 
 Usuario = get_user_model()
 
@@ -153,7 +159,7 @@ class FinanceiroCalculosTestCase(TestCase):
         self.assertEqual(snapshot.fechado_por, usuario)
 
         # Não deve permitir fechar novamente um período fechado
-        with self.assertRaises(ValidationError):
+        with self.assertRaises(ConflitoEstadoFinanceiroError):
             fechar_periodo_prestacao(self.periodo, usuario)
 
     def test_exportacao_pdf_e_excel(self):
@@ -282,6 +288,101 @@ class FinanceiroCalculosTestCase(TestCase):
         saldo_conta = periodo.saldos_contas.first()
         self.assertEqual(saldo_conta.saldo_anterior, Decimal("0.00"))
         self.assertEqual(saldo_conta.saldo_final, Decimal("0.00"))
+
+
+class Onda0FinanceiroRBACAtomicityTests(TestCase):
+    def setUp(self):
+        self.condo = Condominio.objects.create(nome="Tenant A", endereco="Rua A")
+        self.outro = Condominio.objects.create(nome="Tenant B", endereco="Rua B")
+        self.unidade = Unidade.objects.create(condominio=self.condo, identificador="A-1")
+        self.unidade_outro = Unidade.objects.create(condominio=self.outro, identificador="B-1")
+        self.admin = Usuario.objects.create_superuser("onda0-fin-admin", "a@example.com", "pw")
+        self.manager = Usuario.objects.create_user("onda0-fin-manager", password="pw")
+        sindico, _ = Perfil.objects.get_or_create(codigo="SINDICO", defaults={"nome": "Síndico"})
+        conselho, _ = Perfil.objects.get_or_create(codigo="CONSELHEIRO", defaults={"nome": "Conselheiro"})
+        morador, _ = Perfil.objects.get_or_create(codigo="CONDOMINO", defaults={"nome": "Condômino"})
+        UsuarioCondominio.objects.create(usuario=self.manager, condominio=self.condo, perfil=sindico)
+        self.conselheiro = Usuario.objects.create_user("onda0-conselho", password="pw")
+        UsuarioCondominio.objects.create(usuario=self.conselheiro, condominio=self.condo, perfil=conselho)
+        self.morador = Usuario.objects.create_user("onda0-residente", password="pw")
+        self.pessoa = Pessoa.objects.create(nome="Residente", cpf="98765432100")
+        self.morador.pessoa = self.pessoa
+        self.morador.save(update_fields=["pessoa"])
+        UsuarioCondominio.objects.create(usuario=self.morador, condominio=self.condo, perfil=morador)
+        VinculoPessoaUnidade.objects.create(pessoa=self.pessoa, unidade=self.unidade, tipo="MORADOR", data_inicio=date.today(), responsavel=True)
+        self.periodo = PeriodoPrestacao.objects.create(
+            condominio=self.condo, mes_referencia=date(2026, 10, 1), mes_referencia_rotulo="OUT/2026",
+            data_vencimento=date(2026, 10, 5), data_inicio_prestacao=date(2026, 10, 1),
+            data_fim_prestacao=date(2026, 10, 31), valor_cota_padrao=Decimal("100.00"),
+        )
+        self.cota = ReceitaCota.objects.create(
+            periodo=self.periodo, unidade=self.unidade, mes_referencia=date(2026, 10, 1),
+            data_vencimento=date(2026, 10, 5), valor_titulo=Decimal("100.00"),
+        )
+
+    def client_as(self, user):
+        client = APIClient()
+        client.force_authenticate(user)
+        return client
+
+    def test_saldos_periodo_anterior_rejeita_tenant_arbitrario(self):
+        response = self.client_as(self.manager).get(
+            "/api/financeiro/periodos/saldos-periodo-anterior/",
+            {"condominio": self.outro.id, "mes_referencia": "2026-11-01"},
+            HTTP_X_CONDOMINIO_ID=str(self.condo.id),
+        )
+        self.assertIn(response.status_code, (status.HTTP_403_FORBIDDEN, status.HTTP_404_NOT_FOUND))
+
+    def test_conselheiro_pode_ler_parametro_atual_sem_gravar_mas_nao_escrever(self):
+        client = self.client_as(self.conselheiro)
+        url = f"/api/financeiro/parametros-cobranca/atual/?condominio={self.condo.id}"
+        response = client.get(url, HTTP_X_CONDOMINIO_ID=str(self.condo.id))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertFalse(ParametroCobranca.objects.filter(condominio=self.condo).exists())
+        response = client.post(url, {"valor_multa": "20.00"}, format="json", HTTP_X_CONDOMINIO_ID=str(self.condo.id))
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertFalse(ParametroCobranca.objects.filter(condominio=self.condo).exists())
+
+    def test_morador_so_consulta_inadimplencia_e_nada_consta_da_propria_unidade(self):
+        client = self.client_as(self.morador)
+        own = client.get(f"/api/financeiro/inadimplencia/unidade/{self.unidade.id}/")
+        other = client.get(f"/api/financeiro/inadimplencia/unidade/{self.unidade_outro.id}/")
+        self.assertEqual(own.status_code, status.HTTP_200_OK)
+        self.assertEqual(other.status_code, status.HTTP_403_FORBIDDEN)
+        self.cota.status = ReceitaCota.StatusCota.PAGO
+        self.cota.data_pagamento = date.today()
+        self.cota.valor_pago = self.cota.valor_titulo
+        self.cota.save()
+        own_certificate = client.post("/api/financeiro/nada-consta/emitir/", {"unidade_id": self.unidade.id}, format="json")
+        other_certificate = client.post("/api/financeiro/nada-consta/emitir/", {"unidade_id": self.unidade_outro.id}, format="json")
+        self.assertIn(own_certificate.status_code, (status.HTTP_200_OK, status.HTTP_201_CREATED))
+        self.assertEqual(other_certificate.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_baixa_em_lote_reverte_cota_valida_se_outra_ja_foi_paga(self):
+        paid_unit = Unidade.objects.create(condominio=self.condo, identificador="A-2")
+        paid = ReceitaCota.objects.create(
+            periodo=self.periodo, unidade=paid_unit, mes_referencia=date(2026, 10, 1),
+            data_vencimento=date(2026, 10, 5), valor_titulo=Decimal("100.00"),
+            status=ReceitaCota.StatusCota.PAGO, data_pagamento=date.today(), valor_pago=Decimal("100.00"),
+        )
+        client = self.client_as(self.admin)
+        response = client.post(
+            "/api/financeiro/cotas/dar-baixa-atrasadas-lote/",
+            {"cota_ids": [self.cota.id, paid.id], "data_pagamento": date.today().isoformat()},
+            format="json", HTTP_X_CONDOMINIO_ID=str(self.condo.id),
+        )
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+        self.cota.refresh_from_db()
+        self.assertNotEqual(self.cota.status, ReceitaCota.StatusCota.PAGO)
+        self.assertFalse(ReceitaExtra.objects.filter(periodo=self.periodo).exists())
+
+    def test_segundo_fechamento_de_periodo_retorna_409(self):
+        client = self.client_as(self.admin)
+        url = f"/api/financeiro/periodos/{self.periodo.id}/fechar/"
+        first = client.post(url, {}, format="json", HTTP_X_CONDOMINIO_ID=str(self.condo.id))
+        self.assertEqual(first.status_code, status.HTTP_200_OK)
+        second = client.post(url, {}, format="json", HTTP_X_CONDOMINIO_ID=str(self.condo.id))
+        self.assertEqual(second.status_code, status.HTTP_409_CONFLICT)
 
 
 class BaixaCotasAtrasadasTestCase(TestCase):

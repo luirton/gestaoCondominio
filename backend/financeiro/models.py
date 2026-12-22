@@ -74,7 +74,7 @@ class PeriodoPrestacao(TimeStampedModel):
     mes_prox_vencimento = models.CharField(
         max_length=50,
         blank=True,
-        default="OUTUBRO",
+        default="",
         verbose_name="Mês Próx. Vencimento"
     )
     data_prox_vencimento = models.DateField(
@@ -752,7 +752,8 @@ class ParametroCobranca(TimeStampedModel):
         verbose_name="Qtd. Mínima de Parcelas para Ajuizamento",
     )
     email_cobranca = models.EmailField(
-        default="condominiohortenciasiii@gmail.com",
+        blank=True,
+        default="",
         verbose_name="E-mail de Contato para Cobrança",
     )
     telefone_cobranca = models.CharField(
@@ -765,7 +766,7 @@ class ParametroCobranca(TimeStampedModel):
         blank=True,
         default=(
             "Prezado(a) condômino(a),\n\n"
-            "Constatamos em nosso sistema títulos pendentes referentes à sua unidade no Condomínio Hortências III.\n"
+            "Constatamos em nosso sistema títulos pendentes referentes à sua unidade no {condominio}.\n"
             "Em anexo enviamos o demonstrativo atualizado de débitos com os cálculos de encargos.\n\n"
             "Caso já tenha realizado o pagamento ou identifique alguma inconsistência, por favor nos responda com os devidos comprovantes para atualização cadastral.\n\n"
             "Estamos à disposição para esclarecimentos e propostas de negociação.\n\n"

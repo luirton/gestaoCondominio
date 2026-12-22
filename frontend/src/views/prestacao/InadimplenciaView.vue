@@ -1447,7 +1447,7 @@ const parametrosForm = ref({
   valor_multa: 10.00,
   percentual_juros_dia: 0.0024,
   qtd_parcelas_ajuizamento: 6,
-  email_cobranca: "condominiohortenciasiii@gmail.com",
+  email_cobranca: "",
   prazo_negociacao_info: "O PRAZO PARA NEGOCIAÇÃO OU RENEGOCIAÇÃO DE DÍVIDAS ENCERRA-SE NO FINAL DESTE MÊS.",
 })
 const salvandoParametros = ref(false)
@@ -1833,7 +1833,7 @@ const confirmarBaixa = async () => {
 
     modalBaixaAberto.value = false
     cotasSelecionadasIds.value = []
-    alert("✅ Baixa registrada com sucesso! Cota liquidada no sistema.")
+    alert("Baixa registrada com sucesso! Cota liquidada no sistema.")
 
     // Atualiza dados
     const unidadeIdAtual = unidadeSelecionada.value?.unidade?.id
@@ -1851,6 +1851,14 @@ const confirmarBaixa = async () => {
       }
     }
   } catch (err) {
+    if (err.response?.status === 409) {
+      const detail = err.response?.data?.detail || err.response?.data?.error || 'Esta cota j? foi alterada por outra requisi??o.'
+      alert(detail)
+      modalBaixaAberto.value = false
+      cotasSelecionadasIds.value = []
+      await carregarDados()
+      return
+    }
     console.error("Erro ao registrar baixa:", err)
     const msg = err.response?.data?.error || err.response?.data?.detail || "Erro ao processar baixa da cota."
     alert(`Erro ao dar baixa: ${msg}`)

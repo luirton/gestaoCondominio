@@ -1,4 +1,5 @@
 from django.contrib import admin
+from django.conf import settings
 from django.urls import path, include
 from rest_framework_simplejwt.views import (
     TokenObtainPairView,
@@ -10,7 +11,6 @@ from financeiro.cobranca_views import (
 )
 
 urlpatterns = [
-    path("admin/", admin.site.urls),
     # Endpoints Públicos Assinados (Download de PDFs via link WhatsApp sem login)
     path("api/publico/boleto/<str:token>/", PublicoDownloadBoletoPdfView.as_view(), name="publico-boleto-pdf"),
     path("api/publico/aviso-debito/<str:token>/", PublicoDownloadAvisoDebitoPdfView.as_view(), name="publico-aviso-debito-pdf"),
@@ -22,3 +22,6 @@ urlpatterns = [
     # Financeiro / Prestação de Contas API Endpoints
     path("api/financeiro/", include("financeiro.urls")),
 ]
+
+if getattr(settings, "ENABLE_DJANGO_ADMIN", False):
+    urlpatterns.insert(0, path("admin/", admin.site.urls))

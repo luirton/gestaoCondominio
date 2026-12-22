@@ -694,7 +694,12 @@ async function darBaixa(cota) {
     })
     Object.assign(cota, res.data)
   } catch (err) {
-    alert(err.response?.data?.error || "Erro ao dar baixa na cota.")
+    if (err.response?.status === 409) {
+      alert(err.response?.data?.detail || err.response?.data?.error || 'Esta cota já foi alterada por outra requisição.')
+      await loadData()
+    } else {
+      alert(err.response?.data?.error || "Erro ao dar baixa na cota.")
+    }
   }
 }
 
@@ -705,7 +710,12 @@ async function removerBaixa(cota) {
     const res = await financeiroApi.removerBaixaCota(cota.id)
     Object.assign(cota, res.data)
   } catch (err) {
-    alert(err.response?.data?.error || "Erro ao remover baixa da cota.")
+    if (err.response?.status === 409) {
+      alert(err.response?.data?.detail || err.response?.data?.error || 'Esta cota já foi alterada por outra requisição.')
+      await loadData()
+    } else {
+      alert(err.response?.data?.error || "Erro ao remover baixa da cota.")
+    }
   }
 }
 
@@ -772,7 +782,12 @@ async function marcarEmMassa(acao = "BAIXAR") {
     alert(res.data.message)
     await loadData()
   } catch (err) {
-    alert(err.response?.data?.error || "Erro ao processar cotas em massa.")
+    if (err.response?.status === 409) {
+      alert(err.response?.data?.detail || err.response?.data?.error || 'Esta cota já foi alterada por outra requisição.')
+      await loadData()
+    } else {
+      alert(err.response?.data?.error || "Erro ao processar cotas em massa.")
+    }
   } finally {
     isUpdating.value = false
   }

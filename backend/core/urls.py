@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 
@@ -49,9 +50,13 @@ urlpatterns = [
     path("auth/password-reset/", PasswordResetRequestView.as_view(), name="auth-password-reset"),
     path("auth/password-reset-confirm/", PasswordResetConfirmView.as_view(), name="auth-password-reset-confirm"),
     path("dashboard/stats/", DashboardStatsView.as_view(), name="dashboard-stats"),
-    path("system/database/", DatabaseConnectionStatusView.as_view(), name="system-database-status"),
-    path("system/database/test/", DatabaseTestConnectionView.as_view(), name="system-database-test"),
-    path("system/database/migrate-turso/", DatabaseMigrateTursoView.as_view(), name="system-database-migrate-turso"),
-    path("system/database/sync/", DatabaseSyncDataView.as_view(), name="system-database-sync"),
     path("", include(router.urls)),
 ]
+
+if getattr(settings, "ENABLE_LOCAL_DB_SWITCHER", False):
+    urlpatterns += [
+        path("system/database/", DatabaseConnectionStatusView.as_view(), name="system-database-status"),
+        path("system/database/test/", DatabaseTestConnectionView.as_view(), name="system-database-test"),
+        path("system/database/migrate-turso/", DatabaseMigrateTursoView.as_view(), name="system-database-migrate-turso"),
+        path("system/database/sync/", DatabaseSyncDataView.as_view(), name="system-database-sync"),
+    ]

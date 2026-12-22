@@ -1,3 +1,5 @@
+import logging
+
 from rest_framework import viewsets, permissions, status
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -25,6 +27,9 @@ from .models import (
     BloqueioEspaco,
 )
 from .email_utils import obter_conexao_email_condominio, enviar_email_teste_smtp
+from .permissions import can_read_financeiro_gestao
+logger = logging.getLogger(__name__)
+
 from .serializers import (
     CondominioSerializer,
     UnidadeSerializer,
@@ -51,52 +56,12 @@ from .permissions import (
     get_user_profiles,
     has_sindico_full_access,
     subsindico_has_full_access,
+    get_request_condominios,
+    resolve_request_condominio,
+    is_condominio_manager,
 )
 
 Usuario = get_user_model()
-
-
-def get_request_condominios(request):
-    """
-    Retorna a lista de IDs de condomínios que o usuário pode visualizar.
-    - Se superuser e sem filtro: retorna None (indica que vê todos).
-    - Se superuser com filtro (header X-Condominio-Id ou query param ?condominio=): retorna [id].
-    - Se usuário regular: retorna condomínios aos quais ele tem vínculo ativo (UsuarioCondominio, Mandato, Unidade, Funcionário).
-      Caso especifique um condomínio válido, retorna apenas aquele condomínio.
-    """
-    user = request.user
-    if not user or not user.is_authenticated:
-        return []
-
-    cond_param = request.headers.get("X-Condominio-Id") or request.query_params.get("condominio")
-
-    if user.is_superuser:
-        if cond_param:
-            try:
-                return [int(cond_param)]
-            except (ValueError, TypeError):
-                pass
-        return None
-
-    user_condos = set(user.condominios.filter(ativo=True).values_list("condominio_id", flat=True))
-    if hasattr(user, "pessoa") and user.pessoa:
-        for cid in user.pessoa.vinculos_unidade.filter(data_fim__isnull=True).values_list("unidade__condominio_id", flat=True):
-            user_condos.add(cid)
-        for cid in user.pessoa.cargos_gestao.filter(ativo=True).values_list("condominio_id", flat=True):
-            user_condos.add(cid)
-        for cid in user.pessoa.dados_funcionario.filter(ativo=True).values_list("condominio_id", flat=True):
-            user_condos.add(cid)
-
-    user_condos = list(user_condos)
-    if cond_param:
-        try:
-            cid = int(cond_param)
-            if cid in user_condos:
-                return [cid]
-        except (ValueError, TypeError):
-            pass
-
-    return user_condos
 
 
 # ---------------------------------------------------------------------------
@@ -739,14 +704,12 @@ class DashboardStatsView(APIView):
 
         active_condo_id = active_condo.id if active_condo else None
         is_sindico = has_sindico_full_access(user, request=request, condominio_id=active_condo_id)
-        active_role = request.headers.get("X-Active-Role") or request.query_params.get("active_role")
         perfis_usuario = get_user_profiles(user, request=request, condominio_id=active_condo_id)
-        if active_role == "INQUILINO" or (not active_role and perfis_usuario == ["INQUILINO"]):
-            raise PermissionDenied("O perfil de Inquilino possui acesso exclusivo à tela 'Meu Espaço'.")
-        if active_role:
-            is_gestao = is_sindico or active_role in ["SINDICO", "SUBSINDICO", "CONSELHEIRO"]
-        else:
-            is_gestao = is_sindico or any(p in ["SINDICO", "SUBSINDICO", "CONSELHEIRO"] for p in perfis_usuario)
+        if perfis_usuario == ["INQUILINO"] or (not perfis_usuario and not user.is_superuser):
+            raise PermissionDenied("O perfil de Inquilino possui acesso exclusivo \u00e0 tela 'Meu Espa\u00e7o'.")
+        is_gestao = can_read_financeiro_gestao(
+            user, request=request, condominio_id=active_condo_id
+        )
 
         # 3. Informações da Última Prestação de Contas
         ultima_prestacao = None
@@ -758,7 +721,7 @@ class DashboardStatsView(APIView):
                 periodos_qs = periodos_qs.filter(condominio_id__in=condos)
 
             # Gestores (Síndico e Subsíndico) visualizam períodos em qualquer status; demais apenas PUBLICADA
-            pode_ver_nao_publicada = is_sindico or (active_role == "SUBSINDICO" if active_role else "SUBSINDICO" in get_user_profiles(user, request=request))
+            pode_ver_nao_publicada = is_condominio_manager(user, request=request, condominio_id=active_condo_id)
             if not pode_ver_nao_publicada:
                 periodos_qs = periodos_qs.filter(status=PeriodoPrestacao.StatusPeriodo.PUBLICADO)
 
@@ -862,6 +825,12 @@ class UnidadeViewSet(viewsets.ModelViewSet):
             raise PermissionDenied("Você não tem permissão para cadastrar unidades neste condomínio.")
         serializer.save()
 
+    def perform_update(self, serializer):
+        c = serializer.validated_data.get('condominio', serializer.instance.condominio)
+        allowed = get_request_condominios(self.request)
+        if allowed is not None and (serializer.instance.condominio_id not in allowed or c.id not in allowed): raise PermissionDenied()
+        serializer.save()
+
 
 # ---------------------------------------------------------------------------
 # ViewSet: Pessoa (Scoped ao condomínio do usuário)
@@ -928,6 +897,11 @@ class VinculoPessoaUnidadeViewSet(viewsets.ModelViewSet):
             raise PermissionDenied("Você não tem permissão para vincular pessoas a unidades de outro condomínio.")
         serializer.save()
 
+    def perform_update(self, serializer):
+        u=serializer.validated_data.get('unidade',serializer.instance.unidade); allowed=get_request_condominios(self.request)
+        if allowed is not None and (serializer.instance.unidade.condominio_id not in allowed or u.condominio_id not in allowed): raise PermissionDenied()
+        serializer.save()
+
 
 # ---------------------------------------------------------------------------
 # ViewSet: Funcionário (Scoped)
@@ -952,6 +926,11 @@ class FuncionarioViewSet(viewsets.ModelViewSet):
         condos = get_request_condominios(self.request)
         if condos is not None and condominio.id not in condos:
             raise PermissionDenied("Você não tem permissão para cadastrar funcionários neste condomínio.")
+        serializer.save()
+
+    def perform_update(self, serializer):
+        c=serializer.validated_data.get('condominio',serializer.instance.condominio); allowed=get_request_condominios(self.request)
+        if allowed is not None and (serializer.instance.condominio_id not in allowed or c.id not in allowed): raise PermissionDenied()
         serializer.save()
 
 
@@ -985,10 +964,16 @@ class CargoCondominialViewSet(viewsets.ModelViewSet):
         serializer.save()
 
     def perform_update(self, serializer):
-        instance = self.get_object()
+        instance = serializer.instance
+        old_condominio_id = instance.condominio_id
+        novo_condominio_id = serializer.validated_data.get("condominio", instance.condominio).id
+        allowed = get_request_condominios(self.request)
+        if allowed is not None and (old_condominio_id not in allowed or novo_condominio_id not in allowed):
+            raise PermissionDenied("Sem permissão para alterar mandatos fora do escopo autorizado.")
+
         novo_acesso_total = serializer.validated_data.get("acesso_total_sindico", instance.acesso_total_sindico)
         if novo_acesso_total != instance.acesso_total_sindico and not has_sindico_full_access(
-            self.request.user, request=self.request, condominio_id=instance.condominio_id
+            self.request.user, request=self.request, condominio_id=old_condominio_id
         ):
             raise PermissionDenied("Apenas o Síndico pode conceder ou revogar o acesso total de Síndico de um Subsíndico.")
         serializer.save()
@@ -1019,6 +1004,23 @@ class UsuarioViewSet(viewsets.ModelViewSet):
     ordering_fields = ["username", "created_at"]
     ordering = ["username"]
 
+    def perform_update(self, serializer):
+        instance = serializer.instance
+        actor = self.request.user
+        if instance.is_superuser and not actor.is_superuser:
+            raise PermissionDenied("Apenas Superusuários podem alterar ou excluir contas de Superusuário.")
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        actor = self.request.user
+        if instance.is_superuser and not actor.is_superuser:
+            raise PermissionDenied("Apenas Superusuários podem alterar ou excluir contas de Superusuário.")
+        if instance.id == actor.id:
+            raise ValidationError({"detail": "Não é permitido excluir a própria conta."})
+        allowed = get_request_condominios(self.request)
+        if not actor.is_superuser and allowed is not None and instance.condominios.filter(ativo=True).exclude(condominio_id__in=allowed).exists():
+            raise PermissionDenied("Este usuário possui vínculos em outros condomínios; remova apenas o vínculo deste condomínio.")
+        instance.delete()
     def get_serializer_context(self):
         ctx = super().get_serializer_context()
         # Só filtra a exibição dos chips de condomínio para usuários não-superuser;
@@ -1073,6 +1075,18 @@ class UsuarioCondominioViewSet(viewsets.ModelViewSet):
             qs = qs.filter(condominio_id__in=condos)
         return qs
 
+    def perform_update(self, serializer):
+        instance=serializer.instance; actor=self.request.user
+        if instance.usuario.is_superuser and not actor.is_superuser: raise PermissionDenied("Apenas Superusuários podem alterar vínculos de Superusuário.")
+        allowed=get_request_condominios(self.request); new=serializer.validated_data.get("condominio",instance.condominio).id
+        if not actor.is_superuser and (allowed is None or instance.condominio_id not in allowed or new not in allowed or not has_sindico_full_access(actor,request=self.request,condominio_id=instance.condominio_id) or not has_sindico_full_access(actor,request=self.request,condominio_id=new)): raise PermissionDenied()
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        actor=self.request.user; allowed=get_request_condominios(self.request)
+        if instance.usuario.is_superuser and not actor.is_superuser: raise PermissionDenied("Apenas Superusuários podem excluir vínculos de Superusuário.")
+        if not actor.is_superuser and (allowed is None or instance.condominio_id not in allowed or not has_sindico_full_access(actor,request=self.request,condominio_id=instance.condominio_id)): raise PermissionDenied()
+        instance.delete()
     def create(self, request, *args, **kwargs):
         usuario_id = request.data.get("usuario")
         condominio_id = request.data.get("condominio")
@@ -1082,6 +1096,19 @@ class UsuarioCondominioViewSet(viewsets.ModelViewSet):
         acesso_total_sindico = bool(request.data.get("acesso_total_sindico", False))
 
         if usuario_id and condominio_id:
+            target = get_object_or_404(Usuario, pk=usuario_id)
+            try:
+                cid = int(condominio_id)
+            except (ValueError, TypeError):
+                raise ValidationError({"condominio": "ID de condom\u00ednio inv\u00e1lido."})
+            allowed = get_request_condominios(request)
+            if not request.user.is_superuser:
+                if allowed is None or cid not in allowed or not has_sindico_full_access(request.user, request=request, condominio_id=cid):
+                    raise PermissionDenied("Você não tem permissão para gerenciar vínculos neste condomínio.")
+                if target.is_superuser:
+                    raise PermissionDenied("Apenas Superusuários podem alterar vínculos de Superusuário.")
+                if target.condominios.filter(ativo=True).exclude(condominio_id__in=allowed).exists() and not target.condominios.filter(ativo=True, condominio_id__in=allowed).exists():
+                    raise PermissionDenied("Este usuário possui vínculos exclusivos em outros condomínios.")
             if perfil_codigo in ["SINDICO", "SUBSINDICO", "CONSELHEIRO", "CONDOMINO", "INQUILINO", "FUNCIONARIO"]:
                 get_or_create_perfil_by_codigo(perfil_codigo)
             vinculo = UsuarioCondominio.objects.filter(usuario_id=usuario_id, condominio_id=condominio_id).first()
@@ -1129,31 +1156,7 @@ class ConfiguracaoSMTPViewSet(viewsets.ModelViewSet):
         return qs
 
     def _resolver_condominio_autorizado(self, request, condominio_id=None):
-        condos = get_request_condominios(request)
-        cid = (
-            condominio_id
-            or request.data.get("condominio")
-            or request.headers.get("X-Condominio-Id")
-            or request.query_params.get("condominio")
-        )
-        if cid:
-            try:
-                cid = int(cid)
-            except (ValueError, TypeError):
-                raise ValidationError({"condominio": "ID de condomínio inválido."})
-            if condos is not None and cid not in condos:
-                raise PermissionDenied("Você não tem permissão para configurar o SMTP deste condomínio.")
-            return get_object_or_404(Condominio, id=cid)
-
-        if condos is not None:
-            if not condos:
-                raise PermissionDenied("Nenhum condomínio vinculado ao seu usuário.")
-            return get_object_or_404(Condominio, id=condos[0])
-
-        primeiro = Condominio.objects.first()
-        if not primeiro:
-            raise ValidationError({"condominio": "Nenhum condomínio cadastrado no sistema."})
-        return primeiro
+        return resolve_request_condominio(request, condominio_id=condominio_id)
 
     def create(self, request, *args, **kwargs):
         condominio_id = request.data.get("condominio")
@@ -1277,7 +1280,7 @@ class ConfiguracaoSMTPViewSet(viewsets.ModelViewSet):
         if senha_informada:
             senha_smtp = senha_informada
         elif existente and existente.senha_smtp:
-            senha_smtp = existente.senha_smtp
+            senha_smtp = existente.get_senha_smtp_plain()
         else:
             senha_smtp = ""
 
@@ -1340,12 +1343,12 @@ class ConfiguracaoSMTPViewSet(viewsets.ModelViewSet):
                 },
                 status=status.HTTP_200_OK,
             )
+        except ValueError as err:
+            return Response({"sucesso": False, "detail": str(err)}, status=status.HTTP_400_BAD_REQUEST)
         except Exception as err:
+            logger.warning("Falha inesperada no teste SMTP da configura\u00e7\u00e3o %s (condom\u00ednio %s): %s", getattr(existente, "pk", None), condominio.pk, err, exc_info=True)
             return Response(
-                {
-                    "sucesso": False,
-                    "detail": f"Falha ao conectar ou autenticar no servidor SMTP: {str(err)}",
-                },
+                {"sucesso": False, "detail": "Falha ao conectar ou autenticar no servidor SMTP. Verifique as configura\u00e7\u00f5es e tente novamente."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -2061,5 +2064,10 @@ class ReservaEspacoViewSet(viewsets.ModelViewSet):
 
         _enviar_notificacao_reserva(reserva, "RECUSADA", detalhe_extra=motivo)
         return Response(self.get_serializer(reserva).data, status=status.HTTP_200_OK)
+
+
+
+
+
 
 

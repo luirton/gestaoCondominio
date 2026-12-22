@@ -13,6 +13,8 @@ from __future__ import annotations
 import contextvars
 import json
 import os
+import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +22,29 @@ from django.conf import settings
 from django.db import connections
 
 _active_db_var: contextvars.ContextVar[str | None] = contextvars.ContextVar("active_db_alias", default=None)
+_DB_SWITCH_LOCK = threading.RLock()
+
+
+def _build_turso_config(url: str, token: str) -> dict[str, Any]:
+    return {
+        "ENGINE": "django_libsql",
+        "NAME": url,
+        "AUTH_TOKEN": token,
+        "ATOMIC_REQUESTS": False,
+        "AUTOCOMMIT": True,
+        "CONN_MAX_AGE": 0,
+        "CONN_HEALTH_CHECKS": False,
+        "OPTIONS": {"timeout": int(os.getenv("TURSO_TIMEOUT", "30"))},
+        "TIME_ZONE": getattr(settings, "TIME_ZONE", None),
+        "TEST": {},
+    }
+
+def _testing() -> bool:
+    return bool(getattr(settings, "IS_TESTING", False) or "test" in sys.argv or os.getenv("PYTEST_CURRENT_TEST") or os.getenv("DJANGO_TESTING") == "1")
+
+def _block_turso_in_tests() -> None:
+    if _testing():
+        raise RuntimeError("Acesso ao banco remoto Turso bloqueado durante execução de testes.")
 
 CONFIG_FILENAME = ".turso_local.json"
 
@@ -57,15 +82,15 @@ def get_effective_turso_credentials() -> tuple[str, str, str]:
     1. Credenciais salvas no painel local (`.turso_local.json`), se preenchidas.
     2. Caso contrário, variáveis de ambiente (`TURSO_DATABASE_URL` / `TURSO_DB_URL` e `TURSO_AUTH_TOKEN`).
     """
-    if os.getenv("VERCEL"):
-        return "turso"
+    _block_turso_in_tests()
+    env_url = (os.getenv("TURSO_DATABASE_URL") or os.getenv("TURSO_DB_URL") or "").strip()
+    env_token = (os.getenv("TURSO_AUTH_TOKEN") or "").strip()
+    if os.getenv("VERCEL") or not getattr(settings, "ENABLE_LOCAL_DB_SWITCHER", False):
+        return (env_url, env_token, "env") if env_url else ("", "", "none")
 
     cfg = load_local_db_config()
     file_url = (cfg.get("turso_url") or "").strip()
     file_token = (cfg.get("turso_auth_token") or "").strip()
-
-    env_url = (os.getenv("TURSO_DATABASE_URL") or os.getenv("TURSO_DB_URL") or "").strip()
-    env_token = (os.getenv("TURSO_AUTH_TOKEN") or "").strip()
 
     if file_url:
         return file_url, (file_token or env_token), "painel_local"
@@ -101,53 +126,41 @@ def sync_turso_connection_settings() -> bool:
     tenham sido salvas ou alteradas pelo Super Painel sem exigir reinício do servidor.
     Retorna True se o alias `turso` está pronto para uso.
     """
+    _block_turso_in_tests()
+    if os.getenv("VERCEL") or not getattr(settings, "ENABLE_LOCAL_DB_SWITCHER", False):
+        return bool(get_effective_turso_credentials()[0])
     url, token, _ = get_effective_turso_credentials()
     if not url:
         return False
 
-    timeout = int(os.getenv("TURSO_TIMEOUT", "30"))
-    desired = {
-        "ENGINE": "django_libsql",
-        "NAME": url,
-        "AUTH_TOKEN": token,
-        "ATOMIC_REQUESTS": False,
-        "AUTOCOMMIT": True,
-        "CONN_MAX_AGE": 0,
-        "CONN_HEALTH_CHECKS": False,
-        "OPTIONS": {
-            "timeout": timeout,
-        },
-        "TIME_ZONE": getattr(settings, "TIME_ZONE", None),
-        "TEST": {},
-    }
+    desired = _build_turso_config(url, token)
+    with _DB_SWITCH_LOCK:
+        existing = settings.DATABASES.get("turso")
+        changed = (
+            not existing
+            or existing.get("NAME") != url
+            or existing.get("AUTH_TOKEN") != token
+            or existing.get("ENGINE") != "django_libsql"
+        )
 
-    existing = settings.DATABASES.get("turso")
-    changed = (
-        not existing
-        or existing.get("NAME") != url
-        or existing.get("AUTH_TOKEN") != token
-        or existing.get("ENGINE") != "django_libsql"
-    )
-
-    if changed:
-        # Fecha e descarta wrapper anterior se já tiver sido inicializado na thread atual
-        try:
-            if hasattr(connections._connections, "turso"):
-                try:
-                    connections["turso"].close()
-                except Exception:
-                    pass
-                del connections["turso"]
-        except Exception:
-            pass
-        settings.DATABASES["turso"] = desired
-        try:
-            configured = connections.configure_settings(
-                {"default": settings.DATABASES["default"], "turso": desired}
-            )
-            connections.settings["turso"] = configured["turso"]
-        except Exception:
-            pass
+        if changed:
+            try:
+                if hasattr(connections._connections, "turso"):
+                    try:
+                        connections["turso"].close()
+                    except Exception:
+                        pass
+                    del connections["turso"]
+            except Exception:
+                pass
+            settings.DATABASES["turso"] = desired
+            try:
+                configured = connections.configure_settings(
+                    {"default": settings.DATABASES["default"], "turso": desired}
+                )
+                connections.settings["turso"] = configured["turso"]
+            except Exception:
+                pass
 
     return True
 
@@ -187,6 +200,7 @@ def resolve_alias_for_target(target: str | None) -> str:
 
     t = (target or "").strip().lower()
     if t == "turso":
+        _block_turso_in_tests()
         if sync_turso_connection_settings():
             return "turso"
         # Caso o próprio `default` já seja Turso
@@ -275,12 +289,12 @@ class DatabaseSwitchMiddleware:
 
     @staticmethod
     def _is_local_dev_request(request) -> bool:
-        if os.getenv("VERCEL"):
+        if os.getenv("VERCEL") or not getattr(settings, "ENABLE_LOCAL_DB_SWITCHER", False):
             return False
-        if getattr(settings, "DEBUG", False):
-            return True
         remote_addr = (request.META.get("REMOTE_ADDR") or "").strip()
-        return remote_addr in ("127.0.0.1", "::1", "localhost")
+        forwarded = (request.META.get("HTTP_X_FORWARDED_FOR") or "").split(",", 1)[0].strip()
+        loopback = {"127.0.0.1", "::1"}
+        return remote_addr in loopback and (not forwarded or forwarded in loopback)
 
     def __call__(self, request):
         requested_target = None

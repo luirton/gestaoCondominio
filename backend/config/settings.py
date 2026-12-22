@@ -5,23 +5,35 @@ Django settings for config project.
 from pathlib import Path
 from datetime import timedelta
 import os
+import sys
+import tempfile
 from dotenv import load_dotenv
 from corsheaders.defaults import default_headers
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
+IS_TESTING = ("test" in sys.argv or bool(os.getenv("PYTEST_CURRENT_TEST")) or os.getenv("DJANGO_TESTING") == "1")
 
 # Carrega variáveis do arquivo .env caso exista
 load_dotenv(BASE_DIR / ".env")
+IS_VERCEL = bool(os.getenv("VERCEL"))
+DJANGO_ENV = os.getenv("DJANGO_ENV", "production" if IS_VERCEL else "development").strip().lower()
+IS_PRODUCTION = IS_VERCEL or DJANGO_ENV == "production"
 
-SECRET_KEY = os.getenv(
-    "SECRET_KEY", 
-    "django-insecure-condominio-dev-secret-key-change-in-production-12345678"
-)
+from django.core.exceptions import ImproperlyConfigured
 
-DEBUG = os.getenv("DEBUG", "True").lower() in ("true", "1", "yes")
+_secret_key = os.getenv("SECRET_KEY", "").strip()
+DEBUG = False if IS_PRODUCTION else os.getenv("DEBUG", "False").lower() in ("true", "1", "yes")
+if (not DEBUG or IS_PRODUCTION) and not IS_TESTING and (not _secret_key or _secret_key.startswith("django-insecure-")):
+    raise ImproperlyConfigured("SECRET_KEY obrigatória em produção.")
+SECRET_KEY = _secret_key or "django-insecure-local-dev-only"
 
-ALLOWED_HOSTS = os.getenv("ALLOWED_HOSTS", "*").split(",")
+_hosts = [h.strip() for h in os.getenv("ALLOWED_HOSTS", "").split(",") if h.strip()]
+if (not DEBUG or IS_PRODUCTION) and not IS_TESTING and (not _hosts or "*" in _hosts):
+    raise ImproperlyConfigured("ALLOWED_HOSTS deve conter hosts explícitos em produção.")
+ALLOWED_HOSTS = _hosts or ["127.0.0.1", "localhost", "testserver"]
+ENABLE_LOCAL_DB_SWITCHER = (not IS_PRODUCTION) and DEBUG and not IS_TESTING and os.getenv("ENABLE_LOCAL_DB_SWITCHER", "True").lower() in ("true", "1", "yes")
+ENABLE_DJANGO_ADMIN = (not IS_PRODUCTION) or os.getenv("ENABLE_DJANGO_ADMIN", "False").lower() in ("true", "1", "yes")
 
 # Application definition
 INSTALLED_APPS = [
@@ -43,7 +55,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "corsheaders.middleware.CorsMiddleware",  # Deve ficar no topo
-    "config.db_switcher.DatabaseSwitchMiddleware",
+    *(["config.db_switcher.DatabaseSwitchMiddleware"] if ENABLE_LOCAL_DB_SWITCHER else []),
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -86,7 +98,7 @@ TURSO_AUTH_TOKEN = (os.getenv("TURSO_AUTH_TOKEN") or "").strip()
 _LOCAL_TURSO_CFG_FILE = BASE_DIR / ".turso_local.json"
 _LOCAL_TURSO_URL = ""
 _LOCAL_TURSO_TOKEN = ""
-if not os.getenv("VERCEL") and _LOCAL_TURSO_CFG_FILE.exists():
+if not IS_TESTING and not os.getenv("VERCEL") and _LOCAL_TURSO_CFG_FILE.exists():
     try:
         import json as _json
 
@@ -105,7 +117,9 @@ _SQLITE_LOCAL_DB = {
     "NAME": BASE_DIR / "db.sqlite3",
 }
 
-if TURSO_DATABASE_URL or DB_ENGINE in ("turso", "libsql"):
+if IS_TESTING:
+    DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}}
+elif TURSO_DATABASE_URL or DB_ENGINE in ("turso", "libsql"):
     DATABASES = {
         "default": {
             "ENGINE": "django_libsql",
@@ -135,17 +149,18 @@ else:
         "local": _SQLITE_LOCAL_DB,
     }
 
-if _EFFECTIVE_TURSO_URL:
+if IS_PRODUCTION:
+    DATABASES.pop("local", None)
+
+if _EFFECTIVE_TURSO_URL and not IS_TESTING and not IS_PRODUCTION:
     DATABASES["turso"] = {
         "ENGINE": "django_libsql",
         "NAME": _EFFECTIVE_TURSO_URL,
         "AUTH_TOKEN": _EFFECTIVE_TURSO_TOKEN,
-        "OPTIONS": {
-            "timeout": int(os.getenv("TURSO_TIMEOUT", "30")),
-        },
+        "OPTIONS": {"timeout": int(os.getenv("TURSO_TIMEOUT", "30"))},
     }
 
-DATABASE_ROUTERS = ["config.db_switcher.DynamicDatabaseRouter"]
+DATABASE_ROUTERS = ["config.db_switcher.DynamicDatabaseRouter"] if ENABLE_LOCAL_DB_SWITCHER else []
 
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
@@ -163,7 +178,7 @@ STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
 MEDIA_URL = "media/"
-MEDIA_ROOT = BASE_DIR / "media"
+MEDIA_ROOT = Path(tempfile.gettempdir()) / "condogestao-test-media" if IS_TESTING else BASE_DIR / "media"
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
@@ -194,9 +209,9 @@ EMAIL_HOST = os.getenv("EMAIL_HOST", "smtp.gmail.com")
 EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
 EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "True").lower() in ("true", "1", "yes")
 EMAIL_USE_SSL = os.getenv("EMAIL_USE_SSL", "False").lower() in ("true", "1", "yes")
-EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "condominiohortenciasiii@gmail.com")
+EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
 EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
-DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", f"Condomínio Hortências III <{os.getenv('EMAIL_HOST_USER', 'condominiohortenciasiii@gmail.com')}>")
+DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "CondoGestão <noreply@condogestao.local>")
 EMAIL_TIMEOUT = int(os.getenv("EMAIL_TIMEOUT", "15"))
 
 # URL Pública do Frontend e Path de Recuperação de Senha (fácil alteração para Produção via .env)
@@ -216,8 +231,29 @@ SIMPLE_JWT = {
 }
 
 # CORS Configuration
-CORS_ALLOW_ALL_ORIGINS = True  # Para desenvolvimento flexível com Vue Vite
+CORS_ALLOWED_ORIGINS = [origin.strip().rstrip("/") for origin in os.getenv("CORS_ALLOWED_ORIGINS", "").split(",") if origin.strip()]
+if FRONTEND_BASE_URL.startswith(("http://", "https://")):
+    CORS_ALLOWED_ORIGINS.append(FRONTEND_BASE_URL)
+if DEBUG and not IS_PRODUCTION:
+    CORS_ALLOWED_ORIGINS.extend([
+        "http://localhost:5173", "http://127.0.0.1:5173",
+        "http://localhost:5500", "http://127.0.0.1:5500",
+        "http://localhost:8080", "http://127.0.0.1:8080",
+    ])
+CORS_ALLOWED_ORIGINS = list(dict.fromkeys(CORS_ALLOWED_ORIGINS))
 CORS_ALLOW_CREDENTIALS = True
+if not DEBUG and not IS_TESTING:
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SESSION_COOKIE_HTTPONLY = True
+    SESSION_COOKIE_SAMESITE = "Lax"
+    CSRF_COOKIE_SAMESITE = "Lax"
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+    X_FRAME_OPTIONS = "DENY"
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SECURE_HSTS_SECONDS = int(os.getenv("SECURE_HSTS_SECONDS", "31536000"))
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_HSTS_PRELOAD = True
 CORS_ALLOW_HEADERS = list(default_headers) + [
     "x-condominio-id",
     "x-active-role",

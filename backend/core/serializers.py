@@ -1,4 +1,5 @@
 from rest_framework import serializers
+from rest_framework.exceptions import PermissionDenied
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from django.contrib.auth import get_user_model
 from django.db import transaction
@@ -17,7 +18,9 @@ from .models import (
     ReservaEspaco,
     BloqueioEspaco,
 )
-from .permissions import get_user_profiles, subsindico_has_full_access
+from .permissions import (get_user_profiles, subsindico_has_full_access,
+                          get_request_condominios, has_sindico_full_access)
+from .email_utils import validate_smtp_target
 
 Usuario = get_user_model()
 
@@ -691,6 +694,60 @@ class UsuarioSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["created_at", "updated_at"]
 
+    def get_fields(self):
+        fields = super().get_fields()
+        request = self.context.get("request")
+        if not (request and request.user and request.user.is_superuser):
+            for key in ("is_staff", "is_superuser"):
+                if key in fields:
+                    fields[key].read_only = True
+        return fields
+
+    def validate(self, attrs):
+        request = self.context.get("request")
+        actor = getattr(request, "user", None)
+        if actor and actor.is_superuser:
+            return attrs
+        for key in ("is_staff", "is_superuser"):
+            if key in getattr(self, "initial_data", {}):
+                incoming = bool(self.initial_data.get(key))
+                current = bool(getattr(self.instance, key, False))
+                if incoming or incoming != current:
+                    raise PermissionDenied("Apenas Superusuários podem alterar privilégios globais (is_staff/is_superuser).")
+            attrs.pop(key, None)
+        condominio_id = attrs.get("condominio_id")
+        if condominio_id is not None:
+            allowed = get_request_condominios(request)
+            if (allowed is not None and condominio_id not in allowed) or not has_sindico_full_access(actor, request=request, condominio_id=condominio_id):
+                raise PermissionDenied("Você não tem permissão para gerenciar usuários neste condomínio.")
+        pessoa = attrs.get("pessoa")
+        if pessoa is not None:
+            allowed = get_request_condominios(request)
+            if allowed is not None:
+                ids = set(pessoa.vinculos_unidade.filter(data_fim__isnull=True).values_list("unidade__condominio_id", flat=True))
+                ids.update(pessoa.cargos_gestao.filter(ativo=True).values_list("condominio_id", flat=True))
+                ids.update(pessoa.dados_funcionario.filter(ativo=True).values_list("condominio_id", flat=True))
+                if ids and not ids.intersection(allowed):
+                    raise PermissionDenied("A pessoa informada não pertence a um condomínio autorizado.")
+        if attrs.get("acesso_total_sindico"):
+            if condominio_id is None or not has_sindico_full_access(actor, request=request, condominio_id=condominio_id):
+                raise PermissionDenied("Você não pode conceder acesso total de síndico.")
+        return attrs
+
+    def create(self, validated_data):
+        request = self.context.get("request")
+        if not getattr(getattr(request, "user", None), "is_superuser", False):
+            validated_data.pop("is_staff", None)
+            validated_data.pop("is_superuser", None)
+        return super().create(validated_data)
+
+    def update(self, instance, validated_data):
+        request = self.context.get("request")
+        if not getattr(getattr(request, "user", None), "is_superuser", False):
+            validated_data.pop("is_staff", None)
+            validated_data.pop("is_superuser", None)
+        return super().update(instance, validated_data)
+
     def get_vinculos_condominios(self, obj):
         allowed_condos = self.context.get("allowed_condos")
         items = []
@@ -909,11 +966,27 @@ class ConfiguracaoSMTPSerializer(serializers.ModelSerializer):
         porta = attrs.get("porta", getattr(self.instance, "porta", 587))
         if porta is not None and (porta < 1 or porta > 65535):
             raise serializers.ValidationError({"porta": "Informe uma porta TCP válida (1 a 65535)."})
+        host = attrs.get("host", getattr(self.instance, "host", ""))
+        if host:
+            try:
+                host, porta = validate_smtp_target(host, porta)
+                attrs["host"], attrs["porta"] = host, porta
+            except ValueError as exc:
+                key = "porta" if "porta" in str(exc).lower() else "host"
+                raise serializers.ValidationError({key: str(exc)})
+        timeout = attrs.get("timeout", getattr(self.instance, "timeout", 10))
+        if timeout is not None and not 3 <= timeout <= 30:
+            raise serializers.ValidationError({"timeout": "O timeout deve ficar entre 3 e 30 segundos."})
         return attrs
 
     def create(self, validated_data):
-        validated_data.pop("limpar_senha", None)
-        return super().create(validated_data)
+        validated_data.pop("limpar_senha", False)
+        senha = validated_data.pop("senha_smtp", None)
+        instance = super().create(validated_data)
+        if senha:
+            instance.set_senha_smtp(senha)
+            instance.save(update_fields=["senha_smtp"])
+        return instance
 
     def update(self, instance, validated_data):
         limpar_senha = validated_data.pop("limpar_senha", False)
@@ -925,7 +998,7 @@ class ConfiguracaoSMTPSerializer(serializers.ModelSerializer):
         if limpar_senha:
             instance.senha_smtp = ""
         elif senha:
-            instance.senha_smtp = senha
+            instance.set_senha_smtp(senha)
 
         instance.save()
         return instance

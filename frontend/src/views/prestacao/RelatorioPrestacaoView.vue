@@ -117,10 +117,10 @@
       <!-- Cabeçalho Institucional -->
       <div class="text-center border-b border-slate-200 pb-5">
         <h2 class="text-xl font-extrabold text-slate-900 tracking-wide uppercase">
-          {{ currentPeriodo.condominio_nome || 'CONDOMÍNIO HORTÊNCIAS III' }}
+          {{ currentPeriodo.condominio_nome || 'CONDOMÍNIO' }}
         </h2>
-        <p class="text-xs text-slate-600 mt-1">
-          Rua Manuel Teixeira de Melo, nº 827 – José de Alencar - Fortaleza/CE
+        <p v-if="currentPeriodo.condominio_endereco" class="text-xs text-slate-600 mt-1">
+          {{ currentPeriodo.condominio_endereco }}
         </p>
         <p class="text-xs text-slate-500">
           CNPJ: 06.275.266/0001-23

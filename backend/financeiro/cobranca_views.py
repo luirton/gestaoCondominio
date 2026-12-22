@@ -7,6 +7,7 @@ import json
 import calendar
 from datetime import date
 from decimal import Decimal
+from django.db import transaction
 from django.core import signing
 from django.db.models import Q, F
 from django.http import HttpResponse
@@ -15,10 +16,17 @@ from django.utils import timezone
 from rest_framework import viewsets, permissions, status
 from rest_framework.views import APIView
 from rest_framework.response import Response
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.decorators import action
 
 from core.models import Unidade, Condominio, VinculoPessoaUnidade
-from core.permissions import get_user_profiles
+from core.permissions import (
+    CobrancaModulePermission,
+    get_request_condominios,
+    resolve_request_condominio,
+    can_read_financeiro_gestao,
+    is_condominio_manager,
+)
 from financeiro.models import (
     ParametroCobranca,
     AcordoDescontoCota,
@@ -45,6 +53,7 @@ from financeiro.cobranca_services import (
     calcular_encargos_cota,
     executar_baixa_cota_atrasada
 )
+from financeiro.exceptions import ConflitoEstadoFinanceiroError
 from financeiro.pdf_services import (
     gerar_pdf_aviso_debito,
     gerar_pdf_avisos_debito_lote,
@@ -64,28 +73,20 @@ from financeiro.whatsapp_services import (
 )
 
 
-def usuario_tem_permissao_gestao(user, request=None, condominio_id=None):
-    if not user or not user.is_authenticated:
-        return False
-    if user.is_superuser or user.is_staff:
-        return True
-    perfis = get_user_profiles(user, request=request, condominio_id=condominio_id)
-    return any(p in ["SINDICO", "SUBSINDICO", "CONSELHEIRO"] for p in perfis)
-
-
 class InadimplenciaGeralView(APIView):
     """
     Retorna o relatório geral de inadimplência do condomínio (Visão Síndico).
     GET /api/financeiro/inadimplencia/
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CobrancaModulePermission]
 
     def get(self, request):
-        condominio_id = request.headers.get("x-condominio-id") or request.query_params.get("condominio")
-        if not condominio_id:
-            condominio = Condominio.objects.first()
-        else:
-            condominio = get_object_or_404(Condominio, id=condominio_id)
+        condominio = resolve_request_condominio(request, allow_body=False)
+        if not condominio:
+            return Response({"detail": "Condomínio não informado ou sem permissão."}, status=status.HTTP_403_FORBIDDEN)
+
+        if not can_read_financeiro_gestao(request.user, request=request, condominio_id=condominio.id):
+            return Response({"detail": "Não autorizado."}, status=status.HTTP_403_FORBIDDEN)
 
         data_corte_param = request.query_params.get("data_corte")
         data_corte = None
@@ -114,11 +115,11 @@ class InadimplenciaUnidadeView(APIView):
 
     def get(self, request, unidade_id):
         unidade = get_object_or_404(Unidade, id=unidade_id)
-        
-        # Se for morador comum (não síndico/admin), só pode ver sua própria unidade
+
         user = request.user
-        is_admin_ou_sindico = usuario_tem_permissao_gestao(user, request=request, condominio_id=unidade.condominio_id)
-        if not is_admin_ou_sindico:
+        condominio = unidade.condominio
+
+        if not can_read_financeiro_gestao(user, request=request, condominio_id=condominio.id):
             vinculos_usuario = VinculoPessoaUnidade.objects.filter(
                 pessoa=user.pessoa,
                 unidade=unidade,
@@ -177,14 +178,17 @@ class DownloadAvisoDebitoConsolidadoPdfView(APIView):
     def get(self, request):
         user = request.user
         if not hasattr(user, "pessoa") or not user.pessoa:
-            return Response({"detail": "Não autorizado."}, status=status.HTTP_400_BAD_REQUEST)
-
+            return Response({"detail": "N\u00e3o autorizado."}, status=status.HTTP_403_FORBIDDEN)
         unidades_ids = VinculoPessoaUnidade.objects.filter(
             pessoa=user.pessoa,
-            data_fim__isnull=True
+            data_fim__isnull=True,
         ).values_list("unidade_id", flat=True)
+        condominios = get_request_condominios(request)
+        unidades_qs = Unidade.objects.filter(id__in=unidades_ids)
+        if condominios is not None:
+            unidades_qs = unidades_qs.filter(condominio_id__in=condominios)
+        unidades = list(unidades_qs.order_by("identificador"))
 
-        unidades = list(Unidade.objects.filter(id__in=unidades_ids).order_by("identificador"))
         extrato_cons = obter_extrato_consolidado_unidades(unidades)
         if not extrato_cons:
             return Response({"detail": "Nenhum dado encontrado."}, status=status.HTTP_404_NOT_FOUND)
@@ -205,10 +209,10 @@ class DownloadAvisoDebitoPdfView(APIView):
 
     def get(self, request, unidade_id):
         unidade = get_object_or_404(Unidade, id=unidade_id)
-        
         user = request.user
-        is_admin_ou_sindico = usuario_tem_permissao_gestao(user, request=request, condominio_id=unidade.condominio_id)
-        if not is_admin_ou_sindico:
+        condominio = unidade.condominio
+
+        if not can_read_financeiro_gestao(user, request=request, condominio_id=condominio.id):
             vinculos_usuario = VinculoPessoaUnidade.objects.filter(
                 pessoa=user.pessoa,
                 unidade=unidade,
@@ -237,15 +241,16 @@ class EnviarEmailCobrancaView(APIView):
        "assunto": "Assunto opcional"
     }
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CobrancaModulePermission]
 
     def post(self, request, unidade_id):
         unidade = get_object_or_404(Unidade, id=unidade_id)
         user = request.user
-        is_admin_ou_sindico = usuario_tem_permissao_gestao(user, request=request, condominio_id=unidade.condominio_id)
-        if not is_admin_ou_sindico:
+        condominio = unidade.condominio
+
+        if not is_condominio_manager(user, request=request, condominio_id=condominio.id):
             return Response(
-                {"detail": "Apenas o síndico ou administradores podem disparar e-mails de cobrança."},
+                {"detail": "Apenas o síndico, subsíndico ou gestores podem disparar e-mails de cobrança."},
                 status=status.HTTP_403_FORBIDDEN
             )
 
@@ -285,7 +290,7 @@ class EnviarEmailsCobrancaLoteView(APIView):
     do condomínio (ou apenas para `unidades_ids` selecionadas).
     POST /api/financeiro/inadimplencia/enviar-emails-lote/
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CobrancaModulePermission]
 
     def post(self, request):
         condominio_id = (
@@ -293,15 +298,12 @@ class EnviarEmailsCobrancaLoteView(APIView):
             or request.headers.get("x-condominio-id")
             or request.query_params.get("condominio")
         )
-        if not condominio_id:
-            condominio = Condominio.objects.first()
-        else:
-            condominio = get_object_or_404(Condominio, id=condominio_id)
 
+        condominio = resolve_request_condominio(request, condominio_id=condominio_id, allow_body=True)
         if not condominio:
-            return Response({"detail": "Condomínio não encontrado."}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"detail": "Condomínio não informado ou sem permissão."}, status=status.HTTP_403_FORBIDDEN)
 
-        if not usuario_tem_permissao_gestao(request.user, request=request, condominio_id=condominio.id):
+        if not is_condominio_manager(request.user, request=request, condominio_id=condominio.id):
             return Response(
                 {"detail": "Apenas o síndico, subsíndico ou gestores podem disparar avisos de cobrança em lote."},
                 status=status.HTTP_403_FORBIDDEN,
@@ -351,19 +353,14 @@ class DownloadAvisosDebitoLotePdfView(APIView):
     do condomínio (ou de `unidades` filtradas por IDs separados por vírgula), ideal para impressão.
     GET /api/financeiro/inadimplencia/avisos-lote/pdf/?unidades=1,2,3
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CobrancaModulePermission]
 
     def get(self, request):
-        condominio_id = request.headers.get("x-condominio-id") or request.query_params.get("condominio")
-        if not condominio_id:
-            condominio = Condominio.objects.first()
-        else:
-            condominio = get_object_or_404(Condominio, id=condominio_id)
-
+        condominio = resolve_request_condominio(request, allow_body=False)
         if not condominio:
-            return Response({"detail": "Condomínio não encontrado."}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"detail": "Condomínio não informado ou sem permissão."}, status=status.HTTP_403_FORBIDDEN)
 
-        if not usuario_tem_permissao_gestao(request.user, request=request, condominio_id=condominio.id):
+        if not can_read_financeiro_gestao(request.user, request=request, condominio_id=condominio.id):
             return Response({"detail": "Não autorizado."}, status=status.HTTP_403_FORBIDDEN)
 
         unidades_qs = Unidade.objects.filter(condominio=condominio).order_by("identificador")
@@ -398,19 +395,14 @@ class DestinatariosBoletosView(APIView):
     com número de unidade extraído para vínculo automático dos PDFs da pasta local e situação de inadimplência.
     GET /api/financeiro/boletos/destinatarios/?periodo_id=4
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CobrancaModulePermission]
 
     def get(self, request):
-        condominio_id = request.headers.get("x-condominio-id") or request.query_params.get("condominio")
-        if not condominio_id:
-            condominio = Condominio.objects.first()
-        else:
-            condominio = get_object_or_404(Condominio, id=condominio_id)
-
+        condominio = resolve_request_condominio(request, allow_body=False)
         if not condominio:
-            return Response({"detail": "Condomínio não encontrado."}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"detail": "Condomínio não informado ou sem permissão."}, status=status.HTTP_403_FORBIDDEN)
 
-        if not usuario_tem_permissao_gestao(request.user, request=request, condominio_id=condominio.id):
+        if not can_read_financeiro_gestao(request.user, request=request, condominio_id=condominio.id):
             return Response({"detail": "Não autorizado."}, status=status.HTTP_403_FORBIDDEN)
 
         periodo = None
@@ -435,7 +427,7 @@ class EnviarBoletosLoteView(APIView):
     para cada unidade que possua inadimplência (quando habilitado).
     POST /api/financeiro/boletos/enviar-lote/
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CobrancaModulePermission]
 
     def post(self, request):
         raw_payload = request.data.get("payload")
@@ -454,15 +446,12 @@ class EnviarBoletosLoteView(APIView):
             or request.headers.get("x-condominio-id")
             or request.query_params.get("condominio")
         )
-        if not condominio_id:
-            condominio = Condominio.objects.first()
-        else:
-            condominio = get_object_or_404(Condominio, id=condominio_id)
 
+        condominio = resolve_request_condominio(request, condominio_id=condominio_id, allow_body=True)
         if not condominio:
-            return Response({"detail": "Condomínio não encontrado."}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"detail": "Condomínio não informado ou sem permissão."}, status=status.HTTP_403_FORBIDDEN)
 
-        if not usuario_tem_permissao_gestao(request.user, request=request, condominio_id=condominio.id):
+        if not is_condominio_manager(request.user, request=request, condominio_id=condominio.id):
             return Response(
                 {"detail": "Apenas o síndico, subsíndico ou gestores podem disparar boletos."},
                 status=status.HTTP_403_FORBIDDEN,
@@ -528,8 +517,8 @@ class EmitirNadaConstaView(APIView):
         user = request.user
 
         # Se for morador, só pode emitir para a sua unidade
-        is_admin_ou_sindico = usuario_tem_permissao_gestao(user, request=request, condominio_id=unidade.condominio_id)
-        if not is_admin_ou_sindico:
+        condominio = unidade.condominio
+        if not is_condominio_manager(user, request=request, condominio_id=condominio.id):
             vinculos_usuario = VinculoPessoaUnidade.objects.filter(
                 pessoa=user.pessoa,
                 unidade=unidade,
@@ -611,15 +600,10 @@ class EmitirNadaConstaConsolidadoMoradorView(APIView):
         ).values_list("unidade_id", flat=True)
 
         unidades = list(Unidade.objects.filter(id__in=unidades_ids).order_by("identificador"))
-        if not unidades:
-            return Response({"detail": "Nenhuma unidade vinculada encontrada."}, status=status.HTTP_404_NOT_FOUND)
-
-        # Filtra quais unidades estão adimplentes
-        unidades_adimplentes = []
-        for u in unidades:
-            ext = obter_extrato_inadimplencia_unidade(u)
-            if ext["esta_em_dia"]:
-                unidades_adimplentes.append(u)
+        condominios = get_request_condominios(request)
+        if condominios is not None:
+            unidades = [u for u in unidades if u.condominio_id in condominios]
+        unidades_adimplentes = [u for u in unidades if obter_extrato_inadimplencia_unidade(u)["esta_em_dia"]]
 
         if not unidades_adimplentes:
             return Response(
@@ -690,16 +674,20 @@ class DownloadCertidaoNadaConstaConsolidadoPdfView(APIView):
             certidoes = list(CertidaoNadaConsta.objects.filter(id__in=ids).select_related("condominio", "unidade"))
         else:
             if not hasattr(user, "pessoa") or not user.pessoa:
-                return Response({"detail": "Usuário não possui pessoa associada."}, status=status.HTTP_400_BAD_REQUEST)
+                return Response({"detail": "Usu\u00e1rio n\u00e3o possui pessoa associada."}, status=status.HTTP_400_BAD_REQUEST)
             unidades_ids = VinculoPessoaUnidade.objects.filter(
                 pessoa=user.pessoa,
-                data_fim__isnull=True
+                data_fim__isnull=True,
             ).values_list("unidade_id", flat=True)
-            certidoes_map = {}
-            for c in CertidaoNadaConsta.objects.filter(
+            condominios = get_request_condominios(request)
+            base_qs = CertidaoNadaConsta.objects.filter(
                 unidade_id__in=unidades_ids,
-                data_validade__gte=date.today()
-            ).order_by("-created_at").select_related("condominio", "unidade"):
+                data_validade__gte=date.today(),
+            )
+            if condominios is not None:
+                base_qs = base_qs.filter(condominio_id__in=condominios)
+            certidoes_map = {}
+            for c in base_qs.order_by("-created_at").select_related("condominio", "unidade"):
                 if c.unidade_id not in certidoes_map:
                     certidoes_map[c.unidade_id] = c
             certidoes = sorted(certidoes_map.values(), key=lambda x: x.unidade.identificador)
@@ -708,8 +696,7 @@ class DownloadCertidaoNadaConstaConsolidadoPdfView(APIView):
             return Response({"detail": "Nenhuma certidão encontrada para download consolidado."}, status=status.HTTP_404_NOT_FOUND)
 
         for c in certidoes:
-            is_admin_ou_sindico = usuario_tem_permissao_gestao(user, request=request, condominio_id=c.condominio_id)
-            if not is_admin_ou_sindico:
+            if not can_read_financeiro_gestao(user, request=request, condominio_id=c.condominio_id):
                 tem_vinculo = VinculoPessoaUnidade.objects.filter(
                     pessoa=user.pessoa,
                     unidade=c.unidade,
@@ -736,8 +723,8 @@ class DownloadCertidaoNadaConstaPdfView(APIView):
         certidao = get_object_or_404(CertidaoNadaConsta, id=certidao_id)
         
         user = request.user
-        is_admin_ou_sindico = usuario_tem_permissao_gestao(user, request=request, condominio_id=certidao.condominio_id)
-        if not is_admin_ou_sindico:
+        condominio = certidao.condominio
+        if not can_read_financeiro_gestao(user, request=request, condominio_id=condominio.id):
             vinculos_usuario = VinculoPessoaUnidade.objects.filter(
                 pessoa=user.pessoa,
                 unidade=certidao.unidade,
@@ -760,20 +747,20 @@ class ParametroCobrancaViewSet(viewsets.ModelViewSet):
     """
     queryset = ParametroCobranca.objects.all().order_by("-data_inicio")
     serializer_class = ParametroCobrancaSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [CobrancaModulePermission]
 
     def get_queryset(self):
-        condominio_id = self.request.headers.get("x-condominio-id") or self.request.query_params.get("condominio")
-        if condominio_id:
-            return self.queryset.filter(condominio_id=condominio_id)
-        return self.queryset
+        condominios = get_request_condominios(self.request)
+        if condominios is None:
+            return self.queryset
+        return self.queryset.filter(condominio_id__in=condominios)
 
     def perform_create(self, serializer):
-        condominio_id = self.request.headers.get("x-condominio-id") or self.request.data.get("condominio")
-        if not condominio_id:
-            condominio = Condominio.objects.first()
-        else:
-            condominio = get_object_or_404(Condominio, id=condominio_id)
+        condominio = resolve_request_condominio(self.request, allow_body=True)
+        if not condominio:
+            raise PermissionDenied("Condomínio não informado ou sem permissão.")
+        if not is_condominio_manager(self.request.user, request=self.request, condominio_id=condominio.id):
+            raise PermissionDenied("Somente gestores podem criar parâmetros de cobrança.")
 
         data_inicio = serializer.validated_data.get("data_inicio")
 
@@ -792,13 +779,27 @@ class ParametroCobrancaViewSet(viewsets.ModelViewSet):
 
         serializer.save(condominio=condominio)
 
+    def perform_update(self, serializer):
+        instance = serializer.instance
+        novo_cond = serializer.validated_data.get("condominio", instance.condominio)
+        condominios = get_request_condominios(self.request)
+        if condominios is not None and novo_cond.id not in condominios:
+            raise PermissionDenied("Sem permissao para alterar parametros neste condominio.")
+        if not is_condominio_manager(self.request.user, condominio_id=novo_cond.id, request=self.request):
+            raise PermissionDenied("Sem permissao para alterar parametros neste condominio.")
+        serializer.save(condominio=novo_cond)
+
     @action(detail=False, methods=["get", "post"])
     def atual(self, request):
-        condominio_id = request.headers.get("x-condominio-id") or request.query_params.get("condominio")
-        if not condominio_id:
-            condominio = Condominio.objects.first()
-        else:
-            condominio = get_object_or_404(Condominio, id=condominio_id)
+        condominio = resolve_request_condominio(request, allow_body=True)
+        if not condominio:
+            return Response({"detail": "Condomínio não informado ou sem permissão."}, status=status.HTTP_403_FORBIDDEN)
+
+        if request.method == "GET":
+            if not can_read_financeiro_gestao(request.user, request=request, condominio_id=condominio.id):
+                return Response({"detail": "Não autorizado."}, status=status.HTTP_403_FORBIDDEN)
+        elif not is_condominio_manager(request.user, request=request, condominio_id=condominio.id):
+            return Response({"detail": "Somente gestores podem atualizar parâmetros de cobrança."}, status=status.HTTP_403_FORBIDDEN)
 
         hoje = date.today()
         # Busca vigência ativa hoje
@@ -815,6 +816,15 @@ class ParametroCobrancaViewSet(viewsets.ModelViewSet):
             ).order_by("-data_inicio").first()
 
         if not param:
+            if request.method == "GET":
+                param = ParametroCobranca(
+                    condominio=condominio,
+                    data_inicio=date(2024, 1, 1),
+                    tipo_multa=ParametroCobranca.TipoMulta.FIXO,
+                    valor_multa=Decimal("10.00"),
+                    percentual_juros_dia=Decimal("0.0024"),
+                )
+                return Response(self.get_serializer(param).data)
             param = ParametroCobranca.objects.create(
                 condominio=condominio,
                 data_inicio=date(2024, 1, 1),
@@ -863,7 +873,6 @@ class ParametroCobrancaViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=["get"])
     def historico(self, request):
-        condominio_id = request.headers.get("x-condominio-id") or request.query_params.get("condominio")
         qs = self.get_queryset()
         serializer = self.get_serializer(qs, many=True)
         return Response(serializer.data)
@@ -875,10 +884,29 @@ class AcordoDescontoCotaViewSet(viewsets.ModelViewSet):
     """
     queryset = AcordoDescontoCota.objects.all()
     serializer_class = AcordoDescontoCotaSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [CobrancaModulePermission]
+
+    def get_queryset(self):
+        condominios = get_request_condominios(self.request)
+        if condominios is None:
+            return self.queryset
+        return self.queryset.filter(cota__unidade__condominio_id__in=condominios)
+
+    def _validate_write(self, cota):
+        cid = cota.unidade.condominio_id
+        condominios = get_request_condominios(self.request)
+        if condominios is not None and cid not in condominios:
+            raise PermissionDenied("Sem permissão para este condomínio.")
+        if not is_condominio_manager(self.request.user, request=self.request, condominio_id=cid):
+            raise PermissionDenied("Somente gestores podem criar ou alterar acordos.")
 
     def perform_create(self, serializer):
+        self._validate_write(serializer.validated_data["cota"])
         serializer.save(sindico_autorizador=self.request.user)
+
+    def perform_update(self, serializer):
+        self._validate_write(serializer.validated_data.get("cota", serializer.instance.cota))
+        serializer.save()
 
 
 class HistoricoNotificacaoCobrancaViewSet(viewsets.ReadOnlyModelViewSet):
@@ -887,13 +915,13 @@ class HistoricoNotificacaoCobrancaViewSet(viewsets.ReadOnlyModelViewSet):
     """
     queryset = HistoricoNotificacaoCobranca.objects.all()
     serializer_class = HistoricoNotificacaoCobrancaSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [CobrancaModulePermission]
 
     def get_queryset(self):
         qs = self.queryset
-        condominio_id = self.request.headers.get("x-condominio-id") or self.request.query_params.get("condominio")
-        if condominio_id:
-            qs = qs.filter(condominio_id=condominio_id)
+        condominios = get_request_condominios(self.request)
+        if condominios is not None:
+            qs = qs.filter(condominio_id__in=condominios)
         unidade_id = self.request.query_params.get("unidade")
         if unidade_id:
             qs = qs.filter(unidade_id=unidade_id)
@@ -905,13 +933,13 @@ class BaixaCotaAtrasadaView(APIView):
     Dá baixa em uma cota individual em atraso (Abordagem A).
     POST /api/financeiro/cotas/<int:cota_id>/dar-baixa-atrasada/
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CobrancaModulePermission]
 
     def post(self, request, cota_id):
         cota = get_object_or_404(ReceitaCota.objects.select_related("periodo", "unidade"), id=cota_id)
 
         condominio_id_cota = cota.periodo.condominio_id if cota.periodo_id else cota.unidade.condominio_id
-        if not usuario_tem_permissao_gestao(request.user, request=request, condominio_id=condominio_id_cota):
+        if not is_condominio_manager(request.user, request=request, condominio_id=condominio_id_cota):
             return Response(
                 {"error": "Acesso não autorizado para dar baixa em cotas."},
                 status=status.HTTP_403_FORBIDDEN
@@ -958,6 +986,8 @@ class BaixaCotaAtrasadaView(APIView):
                 comprovante_file=comprovante,
                 usuario=request.user
             )
+        except ConflitoEstadoFinanceiroError as e:
+            return Response({"error": str(e), "code": "conflict"}, status=status.HTTP_409_CONFLICT)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -975,7 +1005,7 @@ class BaixaCotasAtrasadasLoteView(APIView):
     Dá baixa em múltiplas cotas em atraso em lote (Abordagem A).
     POST /api/financeiro/cotas/dar-baixa-atrasadas-lote/
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CobrancaModulePermission]
 
     def post(self, request):
         itens_data = request.data.get("itens")
@@ -1000,45 +1030,57 @@ class BaixaCotasAtrasadasLoteView(APIView):
         else:
             itens_map = {}
 
+        # Validar que todas as cotas pertencem a condomínios consistentes
         cotas = ReceitaCota.objects.filter(id__in=cota_ids).select_related("periodo", "unidade")
-        if not cotas.exists():
-            return Response({"error": "Nenhuma cota válida encontrada."}, status=status.HTTP_404_NOT_FOUND)
+        if len(cotas) != len(set(cota_ids)):
+            return Response({"error": "Uma ou mais cotas não existem ou não pertencem ao escopo autorizado."}, status=status.HTTP_404_NOT_FOUND)
 
-        primeira_cota = cotas.first()
-        condominio_id = primeira_cota.periodo.condominio_id if primeira_cota.periodo_id else primeira_cota.unidade.condominio_id
-        if not usuario_tem_permissao_gestao(request.user, request=request, condominio_id=condominio_id):
-            return Response({"error": "Acesso não autorizado para dar baixa em cotas."}, status=status.HTTP_403_FORBIDDEN)
+        # Verificar condomínios distintos e validar permissão para cada um
+        condominios_distintos = set()
+        for c in cotas:
+            cond_id = c.periodo.condominio_id if c.periodo_id else c.unidade.condominio_id
+            condominios_distintos.add(cond_id)
+
+        for cond_id in condominios_distintos:
+            if not is_condominio_manager(request.user, request=request, condominio_id=cond_id):
+                return Response({"error": "Acesso não autorizado para dar baixa em cotas."}, status=status.HTTP_403_FORBIDDEN)
 
         atualizadas = 0
         cotas_processadas = []
 
-        for cota in cotas:
-            if cota.isento:
-                continue
+        try:
+            with transaction.atomic():
+                for cota in cotas:
+                    if cota.isento:
+                        continue
 
-            item_info = itens_map.get(cota.id, {})
-            cota_val = item_info.get("cota", cota.valor_titulo)
-            valor_pago = item_info.get("valor_pago")
-            juros_multa = item_info.get("juros_multa")
-            obs_item = item_info.get("observacao", obs_geral)
+                    item_info = itens_map.get(cota.id, {})
+                    cota_val = item_info.get("cota", cota.valor_titulo)
+                    valor_pago = item_info.get("valor_pago")
+                    juros_multa = item_info.get("juros_multa")
+                    obs_item = item_info.get("observacao", obs_geral)
 
-            if valor_pago is None:
-                detalhes = calcular_encargos_cota(cota, data_corte=data_pgto)
-                valor_pago = detalhes["total"]
-                cota_val = detalhes["taxa"]
-                juros_multa = detalhes["multa"] + detalhes["juros"]
+                    if valor_pago is None:
+                        detalhes = calcular_encargos_cota(cota, data_corte=data_pgto)
+                        valor_pago = detalhes["total"]
+                        cota_val = detalhes["taxa"]
+                        juros_multa = detalhes["multa"] + detalhes["juros"]
 
-            executar_baixa_cota_atrasada(
-                cota=cota,
-                data_pagamento=data_pgto,
-                valor_pago=valor_pago,
-                cota_val=cota_val,
-                juros_multa_val=juros_multa,
-                observacao=obs_item,
-                usuario=request.user
-            )
-            atualizadas += 1
-            cotas_processadas.append(cota.id)
+                    executar_baixa_cota_atrasada(
+                        cota=cota,
+                        data_pagamento=data_pgto,
+                        valor_pago=valor_pago,
+                        cota_val=cota_val,
+                        juros_multa_val=juros_multa,
+                        observacao=obs_item,
+                        usuario=request.user
+                    )
+
+                    atualizadas += 1
+                    cotas_processadas.append(cota.id)
+
+        except ConflitoEstadoFinanceiroError:
+            return Response({"error": "Uma ou mais cotas já foram baixadas ou não estão mais elegíveis."}, status=status.HTTP_409_CONFLICT)
 
         return Response({
             "message": f"{atualizadas} cotas baixadas com sucesso.",
@@ -1053,7 +1095,7 @@ class PrepararLinksWhatsAppBoletosView(APIView):
     além dos links públicos assinados de Aviso de Débito para as unidades inadimplentes.
     POST /api/financeiro/boletos/preparar-links-whatsapp/
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, CobrancaModulePermission]
 
     def post(self, request):
         limpar_boletos_publicos_expirados()
@@ -1069,20 +1111,11 @@ class PrepararLinksWhatsAppBoletosView(APIView):
         else:
             dados = request.data
 
-        condominio_id = (
-            dados.get("condominio")
-            or request.headers.get("x-condominio-id")
-            or request.query_params.get("condominio")
-        )
-        if not condominio_id:
-            condominio = Condominio.objects.first()
-        else:
-            condominio = get_object_or_404(Condominio, id=condominio_id)
-
+        condominio = resolve_request_condominio(request, condominio_id=dados.get("condominio") or dados.get("condominio_id"), allow_body=True)
         if not condominio:
-            return Response({"detail": "Condomínio não encontrado."}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"detail": "Condomínio não informado ou sem permissão."}, status=status.HTTP_403_FORBIDDEN)
 
-        if not usuario_tem_permissao_gestao(request.user, request=request, condominio_id=condominio.id):
+        if not is_condominio_manager(request.user, request=request, condominio_id=condominio.id):
             return Response(
                 {"detail": "Apenas o síndico, subsíndico ou gestores podem gerar links públicos de boletos."},
                 status=status.HTTP_403_FORBIDDEN,

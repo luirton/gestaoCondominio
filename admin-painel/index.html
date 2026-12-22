@@ -73,7 +73,7 @@
         <form @submit.prevent="handleLogin" class="space-y-4 text-xs">
           <div>
             <label class="block font-medium text-slate-300 mb-1">Superusuário / Login *</label>
-            <input v-model="loginForm.username" required type="text" placeholder="admin" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white focus:outline-none focus:border-emerald-500 text-sm font-medium" />
+            <input v-model="loginForm.username" required type="text" placeholder="Usuário superadmin" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white focus:outline-none focus:border-emerald-500 text-sm font-medium" />
           </div>
           <div>
             <label class="block font-medium text-slate-300 mb-1">Senha *</label>
@@ -84,11 +84,6 @@
           </button>
         </form>
 
-        <div class="mt-6 pt-5 border-t border-slate-800 text-center">
-          <button @click="fillAdmin" type="button" class="text-xs text-emerald-400 hover:underline">
-            Preencher credenciais padrão (admin / admin123)
-          </button>
-        </div>
       </div>
     </div>
 
@@ -1107,7 +1102,7 @@
           make_global_default: false,
         })
 
-        const loginForm = ref({ username: "admin", password: "admin123" })
+        const loginForm = ref({ username: "", password: "" })
         const loginError = ref("")
 
         const activeTab = ref("condominios")
@@ -1572,10 +1567,7 @@
           }
         }
 
-        const fillAdmin = () => {
-          loginForm.value.username = "admin"
-          loginForm.value.password = "admin123"
-        }
+        
 
         const logout = () => {
           token.value = ""
@@ -1773,7 +1765,7 @@
           unidadesFiltradasPessoa, unidadesFiltradasVinculo, onPessoaCondominioChange, onVinculoCondominioChange,
           showModal, isEditing, form,
           smtpTestEmail, testingSmtp, smtpTestMsg, smtpTestOk, setSmtpSecurity, applySmtpPreset, testarSmtpModal,
-          handleLogin, fillAdmin, logout, onFilterChange, loadData, openModal, saveForm, deleteItem
+          handleLogin, logout, onFilterChange, loadData, openModal, saveForm, deleteItem
         }
       }
     }).mount('#app')

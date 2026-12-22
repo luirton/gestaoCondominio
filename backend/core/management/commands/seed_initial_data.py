@@ -1,6 +1,8 @@
+import os
 from datetime import date
 from decimal import Decimal
-from django.core.management.base import BaseCommand
+from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
 from django.contrib.auth import get_user_model
 from core.models import (
     Perfil,
@@ -20,6 +22,9 @@ class Command(BaseCommand):
     help = "Popula o banco com os perfis padrão e dados iniciais de demonstração"
 
     def handle(self, *args, **options):
+        if getattr(settings, "IS_PRODUCTION", False):
+            raise CommandError("seed_initial_data não pode ser executado em produção.")
+
         self.stdout.write("Inicializando perfis de acesso...")
 
         perfis_data = [
@@ -106,9 +111,12 @@ class Command(BaseCommand):
             },
         )
         if created:
-            user_admin.set_password("admin123")
+            admin_password = os.getenv("SEED_ADMIN_PASSWORD", "").strip()
+            if not admin_password:
+                raise CommandError("Defina SEED_ADMIN_PASSWORD no ambiente para executar seed_initial_data.")
+            user_admin.set_password(admin_password)
             user_admin.save()
-            self.stdout.write("- Superusuário admin criado (senha: admin123)")
+            self.stdout.write("- Superusuário admin criado (senha definida via SEED_ADMIN_PASSWORD)")
 
         UsuarioCondominio.objects.get_or_create(
             usuario=user_admin,

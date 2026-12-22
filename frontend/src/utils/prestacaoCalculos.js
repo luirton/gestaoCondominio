@@ -1,6 +1,6 @@
 /**
  * Utilitários de regras de negócio e cálculos do módulo de prestação de contas.
- * Garante fidelidade matemática 100% à planilha original do Condomínio Hortênias III.
+ * Utilitários de regras de negócio e cálculos do módulo de prestação de contas.
  */
 
 export function calcularJurosMulta(valorPago, cotaBase) {
@@ -25,9 +25,9 @@ export function calcularTotaisPrestacao({
   saldoAnteriorAplicacao = 0,
   saldoAnteriorPorquinho = 0,
   totalSaldoBancario = 0,
-  valorCotaPadrao = 380,
-  mesProx = "OUTUBRO",
-  dataProx = "05/11/2026",
+  valorCotaPadrao = 0,
+  mesProx = "",
+  dataProx = "",
 }) {
   // 1. Cotas Regulares
   const totalCotasRegulares = cotas.reduce((acc, c) => {

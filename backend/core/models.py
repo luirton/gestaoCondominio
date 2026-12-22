@@ -1,4 +1,5 @@
 from django.db import models
+from .crypto import encrypt_secret, is_encrypted_secret, decrypt_secret
 from django.contrib.auth.models import AbstractUser
 from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
@@ -452,7 +453,7 @@ class ConfiguracaoSMTP(TimeStampedModel):
         max_length=150,
         blank=True,
         verbose_name="Nome de Exibição do Remetente",
-        help_text="Ex: Administração Condomínio Hortências III",
+        help_text="Ex: Administra\u00e7\u00e3o do Condom\u00ednio",
     )
     email_remetente = models.EmailField(
         blank=True,
@@ -476,10 +477,10 @@ class ConfiguracaoSMTP(TimeStampedModel):
         max_length=255,
         verbose_name="Usuário / Login SMTP",
     )
-    senha_smtp = models.CharField(
-        max_length=255,
+    senha_smtp = models.TextField(
         blank=True,
         verbose_name="Senha / App Password SMTP",
+        help_text="Senha ou App Password da conta SMTP (armazenada criptografada).",
     )
     usar_tls = models.BooleanField(
         default=True,
@@ -505,6 +506,17 @@ class ConfiguracaoSMTP(TimeStampedModel):
 
     def __str__(self):
         return f"SMTP {self.condominio.nome} ({self.host}:{self.porta})"
+
+    def set_senha_smtp(self, raw_password: str) -> None:
+        self.senha_smtp = encrypt_secret(raw_password)
+
+    def get_senha_smtp_plain(self) -> str:
+        return decrypt_secret(self.senha_smtp)
+
+    def save(self, *args, **kwargs):
+        if self.senha_smtp and not is_encrypted_secret(self.senha_smtp):
+            self.senha_smtp = encrypt_secret(self.senha_smtp)
+        return super().save(*args, **kwargs)
 
     def clean(self):
         if self.usar_tls and self.usar_ssl:

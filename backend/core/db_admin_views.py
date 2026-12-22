@@ -31,18 +31,19 @@ from config.db_switcher import (
     save_local_db_config,
     set_active_db_alias,
     sync_turso_connection_settings,
+    _DB_SWITCH_LOCK,
 )
 
 Usuario = get_user_model()
 
 
 def _is_local_request(request) -> bool:
-    if os.getenv("VERCEL"):
+    if os.getenv("VERCEL") or not getattr(settings, "ENABLE_LOCAL_DB_SWITCHER", False):
         return False
-    if getattr(settings, "DEBUG", False):
-        return True
     remote = (request.META.get("REMOTE_ADDR") or "").strip()
-    return remote in ("127.0.0.1", "::1", "localhost")
+    forwarded = (request.META.get("HTTP_X_FORWARDED_FOR") or "").split(",", 1)[0].strip()
+    loopback = {"127.0.0.1", "::1"}
+    return remote in loopback and (not forwarded or forwarded in loopback)
 
 
 def _authenticate_against_any_db(request):
@@ -171,13 +172,7 @@ class DatabaseConnectionStatusView(APIView):
 
     def get(self, request):
         if not _is_local_request(request):
-            return Response(
-                {
-                    "switching_enabled": False,
-                    "active_target": get_active_target_name(),
-                    "turso_configured": is_turso_configured(),
-                }
-            )
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
 
         sync_turso_connection_settings()
         url, token, source = get_effective_turso_credentials()
@@ -328,22 +323,23 @@ class DatabaseTestConnectionView(APIView):
             "TEST": {},
         }
 
-        try:
-            settings.DATABASES[test_alias] = test_cfg
-            configured = connections.configure_settings(
-                {"default": settings.DATABASES["default"], test_alias: test_cfg}
-            )
-            connections.settings[test_alias] = configured[test_alias]
-            result = _probe_database(test_alias)
-        finally:
+        with _DB_SWITCH_LOCK:
             try:
-                if hasattr(connections._connections, test_alias):
-                    connections[test_alias].close()
-                    del connections[test_alias]
-            except Exception:
-                pass
-            settings.DATABASES.pop(test_alias, None)
-            connections.settings.pop(test_alias, None)
+                settings.DATABASES[test_alias] = test_cfg
+                configured = connections.configure_settings(
+                    {"default": settings.DATABASES["default"], test_alias: test_cfg}
+                )
+                connections.settings[test_alias] = configured[test_alias]
+                result = _probe_database(test_alias)
+            finally:
+                try:
+                    if hasattr(connections._connections, test_alias):
+                        connections[test_alias].close()
+                        del connections[test_alias]
+                except Exception:
+                    pass
+                settings.DATABASES.pop(test_alias, None)
+                connections.settings.pop(test_alias, None)
 
         if not result.get("connected"):
             return Response(

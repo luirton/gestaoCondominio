@@ -4,6 +4,13 @@ from rest_framework.test import APIClient
 from rest_framework import status
 from decimal import Decimal
 from datetime import date, timedelta
+import tempfile
+from pathlib import Path
+from unittest.mock import patch, Mock
+import socket
+
+from django.conf import settings
+from config import db_switcher
 
 from .models import (
     Perfil,
@@ -20,6 +27,102 @@ from .models import (
 )
 
 Usuario = get_user_model()
+
+
+class Onda0SecurityHardeningTests(TestCase):
+    """Regressões de segurança para SMTP, seleção de condomínio e RBAC."""
+
+    def test_smtp_rejeita_destinos_privados_metadata_e_portas_nao_permitidas(self):
+        from core.email_utils import validate_smtp_target
+
+        for host, address in (
+            ("smtp.example.test", "127.0.0.1"),
+            ("smtp.example.test", "169.254.169.254"),
+            ("smtp.example.test", "10.0.0.1"),
+        ):
+            with self.subTest(address=address), patch(
+                "core.email_utils.socket.getaddrinfo",
+                return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 587))],
+            ), self.assertRaises(ValueError):
+                validate_smtp_target(host, 587)
+        for port in (22, 6379):
+            with self.subTest(port=port), self.assertRaises(ValueError):
+                validate_smtp_target("smtp.example.test", port)
+
+    def test_criptografia_smtp_roundtrip_e_normaliza_app_password(self):
+        from core.crypto import encrypt_secret, decrypt_secret, is_encrypted_secret
+        from core.email_utils import enviar_email_teste_smtp
+
+        encrypted = encrypt_secret("abcd efgh ijkl mnop")
+        self.assertTrue(is_encrypted_secret(encrypted))
+        self.assertEqual(decrypt_secret(encrypted), "abcd efgh ijkl mnop")
+        condo = Condominio.objects.create(nome="SMTP Test", endereco="Rua A")
+        cfg = ConfiguracaoSMTP(condominio=condo, host="smtp.gmail.com", porta=587)
+        cfg.set_senha_smtp("abcd efgh ijkl mnop")
+        self.assertTrue(is_encrypted_secret(cfg.senha_smtp))
+        self.assertEqual(cfg.get_senha_smtp_plain(), "abcd efgh ijkl mnop")
+        cfg.save()
+        cfg.refresh_from_db()
+        self.assertEqual(cfg.get_senha_smtp_plain(), "abcd efgh ijkl mnop")
+
+        connection = Mock()
+        connection.send_messages.return_value = 1
+        with patch("core.email_utils.socket.getaddrinfo", return_value=[
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 587))
+        ]), patch("core.email_utils.get_connection", return_value=connection) as get_connection:
+            enviar_email_teste_smtp(
+                host="smtp.gmail.com", porta=587, usuario_smtp="user@gmail.com",
+                senha_smtp=encrypted, destinatario_teste="dest@example.com",
+            )
+        self.assertEqual(get_connection.call_args.kwargs["password"], "abcdefghijklmnop")
+
+    def test_superuser_sem_header_de_condominio_recebe_400(self):
+        admin = Usuario.objects.create_superuser("onda0-admin", "admin@example.com", "pw")
+        client = APIClient()
+        client.force_authenticate(admin)
+        for headers in ({}, {"HTTP_X_CONDOMINIO_ID": "not-an-id"}):
+            response = client.post("/api/configuracoes-smtp/atual/", {}, format="json", **headers)
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_active_role_forjado_nao_expoe_prestacao_nao_publicada(self):
+        from financeiro.models import PeriodoPrestacao
+        condo = Condominio.objects.create(nome="RBAC", endereco="Rua B")
+        profile, _ = Perfil.objects.get_or_create(codigo="CONDOMINO", defaults={"nome": "Condômino"})
+        user = Usuario.objects.create_user("onda0-morador", password="pw")
+        UsuarioCondominio.objects.create(usuario=user, condominio=condo, perfil=profile)
+        PeriodoPrestacao.objects.create(
+            condominio=condo, mes_referencia=date(2026, 10, 1), mes_referencia_rotulo="OUT/2026",
+            data_vencimento=date(2026, 10, 5), data_inicio_prestacao=date(2026, 10, 1),
+            data_fim_prestacao=date(2026, 10, 31), status=PeriodoPrestacao.StatusPeriodo.ABERTO,
+        )
+        client = APIClient()
+        client.force_authenticate(user)
+        for forged in ("SUBSINDICO", "SINDICO"):
+            response = client.get("/api/dashboard/stats/", HTTP_X_CONDOMINIO_ID=str(condo.id), HTTP_X_ACTIVE_ROLE=forged)
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            self.assertIsNone(response.data.get("ultima_prestacao"))
+
+        sindico_profile, _ = Perfil.objects.get_or_create(codigo="SINDICO", defaults={"nome": "Síndico"})
+        sindico = Usuario.objects.create_user("onda0-dashboard-sindico", password="pw")
+        UsuarioCondominio.objects.create(usuario=sindico, condominio=condo, perfil=sindico_profile)
+        client.force_authenticate(sindico)
+        response = client.get("/api/dashboard/stats/", HTTP_X_CONDOMINIO_ID=str(condo.id))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIsNotNone(response.data["ultima_prestacao"])
+
+    def test_subsindico_sem_acesso_total_nao_gerencia_usuarios_ou_promove_cargo(self):
+        condo = Condominio.objects.create(nome="RBAC Subs", endereco="Rua C")
+        perfil_sub, _ = Perfil.objects.get_or_create(codigo="SUBSINDICO", defaults={"nome": "Subsindico"})
+        pessoa = Pessoa.objects.create(nome="Sub", cpf="12345678901")
+        sub = Usuario.objects.create_user("onda0-sub", password="pw", pessoa=pessoa)
+        UsuarioCondominio.objects.create(usuario=sub, condominio=condo, perfil=perfil_sub, acesso_total_sindico=False)
+        target = Usuario.objects.create_user("onda0-alvo", password="pw")
+        client = APIClient()
+        client.force_authenticate(sub)
+        headers = {"HTTP_X_CONDOMINIO_ID": str(condo.id)}
+        self.assertEqual(client.post("/api/usuarios/", {"username": "novo", "password": "pw", "condominio_id": condo.id}, format="json", **headers).status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(client.patch(f"/api/usuarios/{target.id}/", {"first_name": "Tentativa"}, format="json", **headers).status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(client.post("/api/usuarios-condominios/", {"usuario": target.id, "condominio": condo.id, "perfil": "SUBSINDICO", "acesso_total_sindico": True}, format="json", **headers).status_code, status.HTTP_403_FORBIDDEN)
 
 
 class CondominioAPITestCase(TestCase):
@@ -313,7 +416,10 @@ class CondominioAPITestCase(TestCase):
         self.assertEqual(resp_conta.status_code, status.HTTP_403_FORBIDDEN)
 
     def test_configuracao_smtp_sindico_subsindico_e_envio(self):
+        import socket
+        from unittest.mock import patch
         from django.core import mail
+        from core.crypto import is_encrypted_secret
 
         perfil_sub, _ = Perfil.objects.get_or_create(
             codigo=Perfil.CodigoPerfil.SUBSINDICO,
@@ -350,41 +456,50 @@ class CondominioAPITestCase(TestCase):
 
         # 2. Subsíndico PODE criar e editar a configuração SMTP do seu condomínio
         self.client.force_authenticate(user=user_sub)
-        resp_save = self.client.post("/api/configuracoes-smtp/atual/", {
-            "nome_exibicao_remetente": "Gestão Condomínio Teste",
-            "email_remetente": "contato@condominioteste.com.br",
-            "email_resposta": "sindico@condominioteste.com.br",
-            "host": "smtp.provedor.com.br",
-            "porta": 587,
-            "usuario_smtp": "contato@condominioteste.com.br",
-            "senha_smtp": "minha_senha_secreta_123",
-            "usar_tls": True,
-            "usar_ssl": False,
-            "timeout": 20,
-            "ativo": True,
-        })
-        self.assertEqual(resp_save.status_code, status.HTTP_201_CREATED)
-        self.assertTrue(resp_save.data["configurado"])
-        self.assertTrue(resp_save.data["dados"]["possui_senha"])
-        self.assertNotIn("senha_smtp", resp_save.data["dados"])
+        with patch(
+            "core.email_utils.socket.getaddrinfo",
+            return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 587))],
+        ):
+            resp_save = self.client.post("/api/configuracoes-smtp/atual/", {
+                "nome_exibicao_remetente": "Gestão Condomínio Teste",
+                "email_remetente": "contato@condominioteste.com.br",
+                "email_resposta": "sindico@condominioteste.com.br",
+                "host": "smtp.provedor.com.br",
+                "porta": 587,
+                "usuario_smtp": "contato@condominioteste.com.br",
+                "senha_smtp": "minha_senha_secreta_123",
+                "usar_tls": True,
+                "usar_ssl": False,
+                "timeout": 20,
+                "ativo": True,
+            })
+            self.assertEqual(resp_save.status_code, status.HTTP_201_CREATED)
+            self.assertTrue(resp_save.data["configurado"])
+            self.assertTrue(resp_save.data["dados"]["possui_senha"])
+            self.assertNotIn("senha_smtp", resp_save.data["dados"])
 
-        # 3. Atualização sem enviar senha preserva a senha salva anteriormente
-        resp_update = self.client.post("/api/configuracoes-smtp/atual/", {
-            "nome_exibicao_remetente": "Gestão Atualizada",
-            "host": "smtp.provedor.com.br",
-            "porta": 587,
-            "usuario_smtp": "contato@condominioteste.com.br",
-        })
-        self.assertEqual(resp_update.status_code, status.HTTP_200_OK)
-        cfg = ConfiguracaoSMTP.objects.get(condominio=self.condominio)
-        self.assertEqual(cfg.senha_smtp, "minha_senha_secreta_123")
-        self.assertEqual(cfg.nome_exibicao_remetente, "Gestão Atualizada")
+            # 3. Atualização sem enviar senha preserva a senha salva anteriormente
+            resp_update = self.client.post("/api/configuracoes-smtp/atual/", {
+                "nome_exibicao_remetente": "Gestão Atualizada",
+                "host": "smtp.provedor.com.br",
+                "porta": 587,
+                "usuario_smtp": "contato@condominioteste.com.br",
+            })
+            self.assertEqual(resp_update.status_code, status.HTTP_200_OK)
+            cfg = ConfiguracaoSMTP.objects.get(condominio=self.condominio)
+            self.assertTrue(is_encrypted_secret(cfg.senha_smtp))
+            self.assertEqual(cfg.get_senha_smtp_plain(), "minha_senha_secreta_123")
+            self.assertEqual(cfg.nome_exibicao_remetente, "Gestão Atualizada")
 
         # 4. Disparo de teste usa os dados configurados
         mail.outbox.clear()
-        resp_test = self.client.post("/api/configuracoes-smtp/testar/", {
-            "destinatario_teste": "verificacao@teste.com"
-        })
+        with patch(
+            "core.email_utils.socket.getaddrinfo",
+            return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 587))],
+        ):
+            resp_test = self.client.post("/api/configuracoes-smtp/testar/", {
+                "destinatario_teste": "verificacao@teste.com"
+            })
         self.assertEqual(resp_test.status_code, status.HTTP_200_OK)
         self.assertEqual(len(mail.outbox), 1)
         self.assertIn("Gestão Atualizada <contato@condominioteste.com.br>", mail.outbox[0].from_email)
@@ -914,5 +1029,63 @@ class CondominioAPITestCase(TestCase):
         )
         self.assertEqual(resp_cria_reserva.status_code, status.HTTP_201_CREATED)
         self.assertEqual(resp_cria_reserva.data["status"], "CONFIRMADA")
+
+
+class TestIsolationAntiTursoTests(TestCase):
+    """Garante a trava P0-01: os testes nunca tocam o Turso remoto, o db.sqlite3 nem backend/media."""
+
+    def test_is_testing_flag_ativo(self):
+        self.assertTrue(settings.IS_TESTING)
+
+    def test_nenhum_alias_usa_libsql_turso_ou_banco_em_disco(self):
+        db_em_disco = (Path(settings.BASE_DIR) / "db.sqlite3").resolve()
+        for alias, config in settings.DATABASES.items():
+            with self.subTest(alias=alias):
+                engine = str(config.get("ENGINE", ""))
+                nome = str(config.get("NAME", ""))
+                self.assertNotIn("libsql", engine.lower())
+                self.assertNotEqual(alias.strip().lower(), "turso")
+                self.assertNotIn("turso", nome.lower())
+                self.assertFalse(nome.lower().startswith(("libsql://", "https://", "http://")))
+                if nome not in ("", ":memory:") and "mode=memory" not in nome:
+                    self.assertNotEqual(Path(nome).resolve(), db_em_disco)
+                # Reforco: durante os testes todo alias precisa usar banco em memoria.
+                self.assertTrue(
+                    nome == ":memory:" or "memorydb" in nome or "mode=memory" in nome,
+                    f"Alias {alias} deveria usar banco em memoria, mas usa {nome!r}",
+                )
+
+    def test_media_root_aponta_para_diretorio_temporario(self):
+        media_root = Path(settings.MEDIA_ROOT).resolve()
+        temp_root = Path(tempfile.gettempdir()).resolve()
+        media_projeto = (Path(settings.BASE_DIR) / "media").resolve()
+        self.assertNotEqual(media_root, media_projeto)
+        self.assertFalse(media_root.is_relative_to(Path(settings.BASE_DIR).resolve()))
+        self.assertTrue(
+            media_root.is_relative_to(temp_root),
+            f"MEDIA_ROOT deveria estar no diretorio temporario, mas aponta para {media_root}",
+        )
+
+    def test_acesso_ao_turso_bloqueado_durante_testes(self):
+        with self.assertRaises(RuntimeError):
+            db_switcher.get_effective_turso_credentials()
+        with self.assertRaises(RuntimeError):
+            db_switcher.sync_turso_connection_settings()
+        with self.assertRaises(RuntimeError):
+            db_switcher.resolve_alias_for_target("turso")
+
+    def test_bloqueio_nao_registra_alias_turso_nas_configuracoes(self):
+        antes = {alias: dict(config) for alias, config in settings.DATABASES.items()}
+        with self.assertRaises(RuntimeError):
+            db_switcher.sync_turso_connection_settings()
+        self.assertEqual(set(settings.DATABASES.keys()), set(antes.keys()))
+        self.assertNotIn("turso", settings.DATABASES)
+        for alias, config in antes.items():
+            self.assertEqual(settings.DATABASES[alias].get("ENGINE"), config.get("ENGINE"))
+            self.assertEqual(settings.DATABASES[alias].get("NAME"), config.get("NAME"))
+
+    def test_roteamento_local_continua_apontando_para_default(self):
+        self.assertEqual(db_switcher.resolve_alias_for_target("local"), "default")
+        self.assertEqual(db_switcher.get_active_db_alias(), "default")
 
 

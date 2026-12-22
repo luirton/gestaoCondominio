@@ -4,6 +4,7 @@ from django.utils import timezone
 from django.db import transaction
 from django.core.exceptions import ValidationError
 from openpyxl import Workbook
+from .exceptions import ConflitoEstadoFinanceiroError
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import cm, mm
@@ -104,16 +105,24 @@ def fechar_periodo_prestacao(periodo: PeriodoPrestacao, usuario=None):
     Fecha o período de prestação, gerando o snapshot imutável.
     """
     if periodo.status in [PeriodoPrestacao.StatusPeriodo.FECHADO, PeriodoPrestacao.StatusPeriodo.PUBLICADO]:
-        raise ValidationError("Este período já se encontra fechado ou publicado.")
+        raise ConflitoEstadoFinanceiroError("Este período já se encontra fechado ou publicado.")
 
     totais = calcular_totais_periodo(periodo)
     agora = timezone.now()
 
-    periodo.observacao_diferenca = totais["observacao_diferenca"]
-    periodo.status = PeriodoPrestacao.StatusPeriodo.FECHADO
-    periodo.fechado_em = agora
-    periodo.fechado_por = usuario
-    periodo.save()
+    updated = PeriodoPrestacao.objects.filter(
+        pk=periodo.pk,
+        status=PeriodoPrestacao.StatusPeriodo.ABERTO,
+    ).update(
+        status=PeriodoPrestacao.StatusPeriodo.FECHADO,
+        fechado_em=agora,
+        fechado_por=usuario if (usuario and usuario.is_authenticated) else None,
+        observacao_diferenca=totais["observacao_diferenca"],
+        updated_at=agora,
+    )
+    if updated != 1:
+        raise ConflitoEstadoFinanceiroError("Este período já foi fechado ou publicado por outra requisição.")
+    periodo.refresh_from_db()
 
     # Cria ou atualiza snapshot congelado
     SaldoPeriodo.objects.update_or_create(

@@ -26,7 +26,7 @@ class SwitchableDBJWTAuthentication(JWTAuthentication):
         try:
             return super().get_user(validated_token)
         except AuthenticationFailed:
-            if os.getenv("VERCEL") or not getattr(settings, "DEBUG", False):
+            if not getattr(settings, "ENABLE_LOCAL_DB_SWITCHER", False):
                 raise
 
             username = validated_token.get("username")

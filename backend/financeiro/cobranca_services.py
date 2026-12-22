@@ -6,6 +6,7 @@ e consolidação de débitos por unidade condominial.
 from decimal import Decimal, ROUND_HALF_UP
 from datetime import date
 from django.db import transaction
+from django.utils import timezone
 from django.db.models import Q
 from django.core.exceptions import ValidationError
 from financeiro.models import (
@@ -16,6 +17,7 @@ from financeiro.models import (
     AuditLog
 )
 from core.models import Unidade, Condominio, VinculoPessoaUnidade, CargoCondominial
+from .exceptions import ConflitoEstadoFinanceiroError
 
 
 def obter_parametro_para_vencimento(condominio, data_vencimento):
@@ -284,7 +286,7 @@ def obter_extrato_inadimplencia_unidade(unidade, data_corte=None):
             "prazo_negociacao_info": (parametro_atual.prazo_negociacao_info if parametro_atual and parametro_atual.prazo_negociacao_info else DEFAULT_OBS_PRAZO),
             "aviso_protesto_info": (parametro_atual.aviso_protesto_info if parametro_atual and parametro_atual.aviso_protesto_info else DEFAULT_OBS_PROTESTO),
             "aviso_ajuizamento_info": (parametro_atual.aviso_ajuizamento_info if parametro_atual and parametro_atual.aviso_ajuizamento_info else DEFAULT_OBS_AJUIZAMENTO),
-            "email_cobranca": parametro_atual.email_cobranca if parametro_atual else "condominiohortenciasiii@gmail.com",
+            "email_cobranca": (parametro_atual.email_cobranca if parametro_atual else "") or getattr(getattr(unidade.condominio, "configuracao_smtp", None), "email_remetente", "") or "",
             "telefone_cobranca": parametro_atual.telefone_cobranca if parametro_atual else "",
             "mensagem_email_padrao": parametro_atual.mensagem_email_padrao if parametro_atual else "",
         }
@@ -393,7 +395,7 @@ def obter_extrato_consolidado_unidades(unidades, data_corte=None):
             "prazo_negociacao_info": (parametro_atual.prazo_negociacao_info if parametro_atual and parametro_atual.prazo_negociacao_info else DEFAULT_OBS_PRAZO),
             "aviso_protesto_info": (parametro_atual.aviso_protesto_info if parametro_atual and parametro_atual.aviso_protesto_info else DEFAULT_OBS_PROTESTO),
             "aviso_ajuizamento_info": (parametro_atual.aviso_ajuizamento_info if parametro_atual and parametro_atual.aviso_ajuizamento_info else DEFAULT_OBS_AJUIZAMENTO),
-            "email_cobranca": parametro_atual.email_cobranca if parametro_atual else "condominiohortenciasiii@gmail.com",
+            "email_cobranca": (parametro_atual.email_cobranca if parametro_atual else "") or getattr(getattr(condominio, "configuracao_smtp", None), "email_remetente", "") or "",
             "telefone_cobranca": parametro_atual.telefone_cobranca if parametro_atual else "",
             "mensagem_email_padrao": parametro_atual.mensagem_email_padrao if parametro_atual else "",
         }
@@ -581,107 +583,136 @@ def executar_baixa_cota_atrasada(
     else:
         juros_multa_val = Decimal(str(juros_multa_val))
 
-    receitas_extras_criadas = []
+    # Calcula observacao antes do claim otimista
+    nova_obs = observacao.strip() if observacao else ""
 
     # Localiza o período da prestação de contas correspondente ao mês da DATA DE PAGAMENTO
     condominio_cota = cota.periodo.condominio if cota.periodo_id else cota.unidade.condominio
     rotulo_origem = cota.rotulo_referencia
     periodo_destino = obter_periodo_para_data(condominio_cota, data_pagamento)
 
-    if periodo_destino:
-        obs_extra = f"Baixa débito atrasado #{cota.id} ({cota.get_tipo_lancamento_display()}). {observacao}".strip()
-
-        # Caso 1: Cota/Débito é avulso (periodo=None) ou de um período diferente daquele em que o pagamento foi realizado
-        if cota.periodo_id != periodo_destino.id:
-            if cota.tipo_lancamento == ReceitaCota.TipoLancamento.MULTA:
-                tipo_receita_principal = ReceitaExtra.TipoReceitaExtra.JUROS_MULTA
-                descricao_principal = f"Recebimento Multa Aplicada - {cota.unidade.identificador} - {rotulo_origem}"
-            else:
-                tipo_receita_principal = ReceitaExtra.TipoReceitaExtra.COTA_ATRASADA
-                descricao_principal = f"Recuperação {cota.get_tipo_lancamento_display()} - {cota.unidade.identificador} - Ref. {rotulo_origem}"
-
-            re_cota = ReceitaExtra.objects.create(
-                periodo=periodo_destino,
-                tipo=tipo_receita_principal,
-                descricao=descricao_principal,
-                unidade=cota.unidade,
-                valor=cota_val,
-                data=data_pagamento,
-                observacao=obs_extra
-            )
-            receitas_extras_criadas.append(re_cota)
-
-            # 1.2 Encargos (Multa/Juros) em ReceitaExtra JUROS_MULTA
-            if juros_multa_val > Decimal("0.00"):
-                descricao_encargos = f"Encargos/Juros/Multa - {cota.unidade.identificador} - Ref. {rotulo_origem}"
-                re_encargos = ReceitaExtra.objects.create(
-                    periodo=periodo_destino,
-                    tipo=ReceitaExtra.TipoReceitaExtra.JUROS_MULTA,
-                    descricao=descricao_encargos,
-                    unidade=cota.unidade,
-                    valor=juros_multa_val,
-                    data=data_pagamento,
-                    observacao=obs_extra
-                )
-                receitas_extras_criadas.append(re_encargos)
-        else:
-            # Caso 2: Cota é do PRÓPRIO período da data de pagamento, mas foi paga com juros/multa de atraso
-            if juros_multa_val > Decimal("0.00"):
-                descricao_encargos = f"Multa/Juros Cota - {cota.unidade.identificador} - Ref. {rotulo_origem}"
-                re_encargos = ReceitaExtra.objects.create(
-                    periodo=periodo_destino,
-                    tipo=ReceitaExtra.TipoReceitaExtra.JUROS_MULTA,
-                    descricao=descricao_encargos,
-                    unidade=cota.unidade,
-                    valor=juros_multa_val,
-                    data=data_pagamento,
-                    observacao=obs_extra
-                )
-                receitas_extras_criadas.append(re_encargos)
-
-    # Atualiza a cota original
-    cota.data_pagamento = data_pagamento
-    cota.cota = cota_val
-    cota.juros_multa = juros_multa_val
-    cota.valor_pago = valor_pago
-    cota.status = ReceitaCota.StatusCota.PAGO
-
-    if observacao:
-        if cota.observacao and cota.observacao != observacao:
-            cota.observacao = f"{cota.observacao} | {observacao}"
-        else:
-            cota.observacao = observacao
-
-    if comprovante_file:
-        cota.comprovante = comprovante_file
-
-    cota.save()
-
-    # Log de Auditoria
-    if usuario and usuario.is_authenticated:
-        AuditLog.objects.create(
-            usuario=usuario,
-            condominio=condominio_cota,
-            entidade="ReceitaCota",
-            registro_id=str(cota.id),
-            acao=AuditLog.AcaoAudit.UPDATE,
-            dados_novos={
-                "acao": "BAIXA_COTA_ATRASADA",
-                "cota_id": cota.id,
-                "unidade": cota.unidade.identificador,
-                "valor_pago": str(valor_pago),
-                "principal": str(cota_val),
-                "juros_multa": str(juros_multa_val),
-                "data_pagamento": str(data_pagamento),
-                "periodo_origem_id": cota.periodo_id,
-                "periodo_destino_id": periodo_destino.id if periodo_destino else None,
-                "observacao": observacao,
-            }
+    @transaction.atomic
+    def _inner():
+        # Executa claim otimista atômico ANTES de criar ReceitaExtra/AuditLog
+        updated = ReceitaCota.objects.filter(
+            pk=cota.pk,
+            isento=False,
+        ).exclude(
+            status=ReceitaCota.StatusCota.PAGO,
+        ).update(
+            data_pagamento=data_pagamento,
+            cota=cota_val,
+            juros_multa=juros_multa_val,
+            valor_pago=valor_pago,
+            status=ReceitaCota.StatusCota.PAGO,
+            observacao=nova_obs,
+            updated_at=timezone.now(),
         )
+        if updated != 1:
+            raise ConflitoEstadoFinanceiroError(
+                f"A cota #{cota.id} ({cota.unidade.identificador}) já foi baixada ou não está mais elegível."
+            )
+        cota.refresh_from_db()
 
-    return {
-        "cota": cota,
-        "receitas_extras": receitas_extras_criadas,
-        "periodo_destino_id": periodo_destino.id if periodo_destino else None
-    }
+        # Apenas após updated == 1: cria ReceitaExtra e AuditLog
+        receitas_extras_criadas = []
+
+        if periodo_destino:
+            obs_extra = f"Baixa débito atrasado #{cota.id} ({cota.get_tipo_lancamento_display()}). {nova_obs}".strip()
+
+            # Caso 1: Cota/Débito é avulso (periodo=None) ou de um período diferente daquele em que o pagamento foi realizado
+            if cota.periodo_id != periodo_destino.id:
+                if cota.tipo_lancamento == ReceitaCota.TipoLancamento.MULTA:
+                    tipo_receita_principal = ReceitaExtra.TipoReceitaExtra.JUROS_MULTA
+                    descricao_principal = f"Recebimento Multa Aplicada - {cota.unidade.identificador} - {rotulo_origem}"
+                else:
+                    tipo_receita_principal = ReceitaExtra.TipoReceitaExtra.COTA_ATRASADA
+                    descricao_principal = f"Recuperação {cota.get_tipo_lancamento_display()} - {cota.unidade.identificador} - Ref. {rotulo_origem}"
+
+                re_cota = ReceitaExtra.objects.create(
+                    periodo=periodo_destino,
+                    tipo=tipo_receita_principal,
+                    descricao=descricao_principal,
+                    unidade=cota.unidade,
+                    valor=cota_val,
+                    data=data_pagamento,
+                    observacao=obs_extra
+                )
+                receitas_extras_criadas.append(re_cota)
+
+                # 1.2 Encargos (Multa/Juros) em ReceitaExtra JUROS_MULTA
+                if juros_multa_val > Decimal("0.00"):
+                    descricao_encargos = f"Encargos/Juros/Multa - {cota.unidade.identificador} - Ref. {rotulo_origem}"
+                    re_encargos = ReceitaExtra.objects.create(
+                        periodo=periodo_destino,
+                        tipo=ReceitaExtra.TipoReceitaExtra.JUROS_MULTA,
+                        descricao=descricao_encargos,
+                        unidade=cota.unidade,
+                        valor=juros_multa_val,
+                        data=data_pagamento,
+                        observacao=obs_extra
+                    )
+                    receitas_extras_criadas.append(re_encargos)
+            else:
+                # Caso 2: Cota é do PRÓPRIO período da data de pagamento, mas foi paga com juros/multa de atraso
+                if juros_multa_val > Decimal("0.00"):
+                    descricao_encargos = f"Multa/Juros Cota - {cota.unidade.identificador} - Ref. {rotulo_origem}"
+                    re_encargos = ReceitaExtra.objects.create(
+                        periodo=periodo_destino,
+                        tipo=ReceitaExtra.TipoReceitaExtra.JUROS_MULTA,
+                        descricao=descricao_encargos,
+                        unidade=cota.unidade,
+                        valor=juros_multa_val,
+                        data=data_pagamento,
+                        observacao=obs_extra
+                    )
+                    receitas_extras_criadas.append(re_encargos)
+
+        # Atualiza a cota original apos o claim bem-sucedido
+        cota.data_pagamento = data_pagamento
+        cota.cota = cota_val
+        cota.juros_multa = juros_multa_val
+        cota.valor_pago = valor_pago
+        cota.status = ReceitaCota.StatusCota.PAGO
+
+        if observacao:
+            if cota.observacao and cota.observacao != observacao:
+                cota.observacao = f"{cota.observacao} | {observacao}"
+            else:
+                cota.observacao = observacao
+
+        if comprovante_file:
+            cota.comprovante = comprovante_file
+
+        cota.save()
+
+        # Log de Auditoria APENAS após claim bem-sucedido
+        if usuario and usuario.is_authenticated:
+            AuditLog.objects.create(
+                usuario=usuario,
+                condominio=condominio_cota,
+                entidade="ReceitaCota",
+                registro_id=str(cota.id),
+                acao=AuditLog.AcaoAudit.UPDATE,
+                dados_novos={
+                    "acao": "BAIXA_COTA_ATRASADA",
+                    "cota_id": cota.id,
+                    "unidade": cota.unidade.identificador,
+                    "valor_pago": str(valor_pago),
+                    "principal": str(cota_val),
+                    "juros_multa": str(juros_multa_val),
+                    "data_pagamento": str(data_pagamento),
+                    "periodo_origem_id": cota.periodo_id,
+                    "periodo_destino_id": periodo_destino.id if periodo_destino else None,
+                    "observacao": observacao,
+                }
+            )
+
+        return {
+            "cota": cota,
+            "receitas_extras": receitas_extras_criadas,
+            "periodo_destino_id": periodo_destino.id if periodo_destino else None
+        }
+
+    return _inner()
 
