@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <div class="space-y-6">
     <EmptyErrorState v-if="loading" type="loading" title="Carregando painel e última prestação…"/>
     <EmptyErrorState v-else-if="error" type="error" :description="error" action-label="Tentar novamente" @action="fetchStats"/>

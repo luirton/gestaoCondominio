@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <span :class="['inline-flex items-center gap-1.5 rounded-full border font-semibold', size === 'md' ? 'px-3 py-1 text-sm' : 'px-2.5 py-0.5 text-xs', variantClasses]">
     <span v-if="showDot" :class="['h-1.5 w-1.5 rounded-full', dotClass]" aria-hidden="true"></span>
     {{ label }}

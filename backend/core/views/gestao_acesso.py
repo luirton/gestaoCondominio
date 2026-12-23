@@ -17,7 +17,6 @@ from ..permissions import (
     UserManagementPermission,
     clear_request_perm_cache,
     get_request_condominios,
-    get_user_profiles,
     has_sindico_full_access,
     resolve_request_condominio,
 )

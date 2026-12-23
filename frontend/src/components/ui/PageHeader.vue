@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <section :class="variant === 'banner' ? 'rounded-2xl bg-gradient-to-r from-shell-900 via-brand-800 to-brand-600 text-white p-5 sm:p-6 shadow-card relative overflow-hidden' : 'flex flex-col md:flex-row md:items-center md:justify-between gap-4'">
     <div class="min-w-0">
       <p v-if="eyebrow" class="mb-1 text-xs font-bold uppercase tracking-wider opacity-80">{{ eyebrow }}</p>
