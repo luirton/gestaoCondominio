@@ -3,7 +3,6 @@
 import json
 import logging
 import re
-import uuid
 
 from django.core import signing
 from django.core.exceptions import ValidationError as DjangoValidationError

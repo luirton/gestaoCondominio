@@ -234,7 +234,7 @@ function triggerBlobDownload(blob, filename) {
     link.click()
   } finally {
     link.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    setTimeout(() => URL.revokeObjectURL(url), 10000)
   }
 }
 

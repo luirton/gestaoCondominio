@@ -132,7 +132,7 @@ async function downloadPdf(prestacao) {
       link.click()
     } finally {
       link.remove()
-      setTimeout(() => URL.revokeObjectURL(url), 1000)
+      setTimeout(() => URL.revokeObjectURL(url), 10000)
     }
   } catch (err) {
     console.error("Erro ao baixar PDF da prestação:", err)
