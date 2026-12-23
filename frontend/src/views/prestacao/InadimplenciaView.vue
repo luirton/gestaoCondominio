@@ -264,7 +264,7 @@
       :cotas-selecionadas-ids="cotasSelecionadasIds"
       :baixando-pdf="baixandoPdfId === unidadeSelecionada?.unidade?.id"
       :can-edit="Boolean(authStore.canEdit)"
-      :pode-whatsapp="devedorPossuiWhatsAppValido(unidadeSelecionada)"
+      :pode-whats-app="devedorPossuiWhatsAppValido(unidadeSelecionada)"
       @update:cotas-selecionadas-ids="cotasSelecionadasIds = $event"
       @enviar-whatsapp="enviarWhatsAppInadimplencia"
       @baixar-pdf="baixarPdf"
@@ -785,7 +785,7 @@ const baixarPdfLote = async (idsCustom = null) => {
     link.href = url
     link.download = `avisos_debito_lote_${ids.length}_unidades.pdf`
     link.click()
-    URL.revokeObjectURL(url)
+    setTimeout(() => URL.revokeObjectURL(url), 10000)
   } catch (err) {
     console.error("Erro ao baixar PDFs em lote:", err)
     toast.error("Erro ao gerar o PDF consolidado com todos os avisos de débito.")
@@ -805,7 +805,7 @@ const baixarPdf = async (dev) => {
     link.href = url
     link.download = `aviso_debito_${dev.unidade.identificador.replace(/\s+/g, '_').toLowerCase()}.pdf`
     link.click()
-    URL.revokeObjectURL(url)
+    setTimeout(() => URL.revokeObjectURL(url), 10000)
   } catch (err) {
     console.error("Erro ao baixar PDF:", err)
     toast.error("Erro ao gerar o PDF de aviso de débito.")

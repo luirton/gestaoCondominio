@@ -1,10 +1,10 @@
 # CondoGestão - Sistema Integrado de Gestão Condominial
 
-[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
-[![Django 5.0](https://img.shields.io/badge/Django-5.0-success.svg)](https://www.djangoproject.com/)
-[![Django REST Framework](https://img.shields.io/badge/DRF-3.15-red.svg)](https://www.django-rest-framework.org/)
-[![Vue.js 3](https://img.shields.io/badge/Vue.js-3.4-brightgreen.svg)](https://vuejs.org/)
-[![Vite](https://img.shields.io/badge/Vite-6.0-purple.svg)](https://vitejs.dev/)
+[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-blue.svg)](https://www.python.org/)
+[![Django 5.2](https://img.shields.io/badge/Django-5.2-success.svg)](https://www.djangoproject.com/)
+[![Django REST Framework](https://img.shields.io/badge/DRF-3.18-red.svg)](https://www.django-rest-framework.org/)
+[![Vue.js 3](https://img.shields.io/badge/Vue.js-3.5-brightgreen.svg)](https://vuejs.org/)
+[![Vite](https://img.shields.io/badge/Vite-6.2-purple.svg)](https://vitejs.dev/)
 [![Tailwind CSS](https://img.shields.io/badge/TailwindCSS-3.4-38bdf8.svg)](https://tailwindcss.com/)
 [![JWT Auth](https://img.shields.io/badge/JWT-SimpleJWT-orange.svg)](https://django-rest-framework-simplejwt.readthedocs.io/)
 
@@ -55,15 +55,18 @@ python manage.py migrar_prestacao_hortencias
 ```
 
 ### 🧪 Execução de Testes Automatizados:
-- **Backend (Regras de Negócio e Cálculos - Django Test):**
+- **Backend (Django Test, 101 testes na última verificação local):**
   ```bash
-  python manage.py test financeiro
+  cd backend
+  python manage.py test core financeiro
   ```
-- **Frontend (Regras de Cálculo e Utilitários - Vitest):**
+- **Frontend (Vitest, 18 arquivos e 210 testes na última verificação local):**
   ```bash
   cd frontend
   npm test
   ```
+
+Para reproduzir o CI completo, incluindo `DJANGO_TESTING=1`, checagem de deploy, OpenAPI, build e drift do `admin.css`, consulte [docs/RUNBOOK_CI_TESTES.md](docs/RUNBOOK_CI_TESTES.md).
 
 ---
 
@@ -71,6 +74,7 @@ python manage.py migrar_prestacao_hortencias
 
 - [Destaques e Funcionalidades](#-destaques-e-funcionalidades)
 - [Estrutura do Repositório](#-estrutura-do-repositório)
+- [Documentação Técnica](#-documentação-técnica)
 - [Perfis de Acesso e Permissões](#-perfis-de-acesso-e-permissões)
 - [Contas de Teste Pré-Configuradas](#-contas-de-teste-pré-configuradas)
 - [Como Rodar Localmente (Desenvolvimento)](#-como-rodar-localmente-desenvolvimento)
@@ -106,51 +110,132 @@ python manage.py migrar_prestacao_hortencias
 ```text
 gestaoCondominio/
 │
-├── backend/                              # API REST em Django + Django REST Framework
-│   ├── config/                           # Configurações globais (settings, urls, wsgi, asgi)
-│   │   ├── settings.py                   # Configurações com suporte a SQLite, PostgreSQL, JWT e CORS
-│   │   ├── urls.py                       # Rotas principais e SimpleJWT
-│   │   └── wsgi.py
-│   ├── core/                             # Aplicação principal de domínio condominial
-│   │   ├── management/commands/          # Comandos CLI (seed_initial_data para carga de teste)
-│   │   ├── migrations/                   # Histórico de migrações do banco de dados
+├── .github/
+│   └── workflows/ci.yml                  # CI: check --deploy, migrações, OpenAPI, testes e drift do admin.css
+│
+├── backend/                              # API REST em Django 5.2 + DRF 3.18
+│   ├── config/                           # Configurações globais
+│   │   ├── settings.py                   # SQLite, Turso/libSQL, PostgreSQL, JWT, CORS, e-mail e segurança
+│   │   ├── urls.py                       # Rotas raiz, health check, docs e downloads públicos
+│   │   ├── db_switcher.py                # Alternância SQLite/Turso no painel local (nunca em produção)
+│   │   ├── logging_utils.py              # Logging estruturado com redação de dados sensíveis
+│   │   ├── wsgi.py
+│   │   └── asgi.py
+│   ├── core/                             # Domínio condominial, autenticação, cadastros, reservas e SMTP
+│   │   ├── management/commands/          # seed_initial_data (carga de demonstração)
+│   │   ├── migrations/                   # Migrações do core (inclui 0008_encrypt_smtp_passwords e 0009 de índices)
+│   │   ├── views/                        # Pacote de views (substitui o antigo views.py)
+│   │   │   ├── __init__.py               # Reexports e __all__ do pacote
+│   │   │   ├── auth.py                   # Login, refresh, logout, auto-cadastro, recuperação de senha e /auth/me
+│   │   │   ├── cadastros.py              # Condomínios, unidades, pessoas, vínculos e funcionários
+│   │   │   ├── dashboard.py              # DashboardStatsView
+│   │   │   ├── gestao_acesso.py          # Cargos, perfis, usuários e vínculos de usuário
+│   │   │   ├── reservas.py               # Espaços comuns, bloqueios e reservas
+│   │   │   └── smtp.py                   # ConfiguracaoSMTPViewSet (atual e testar)
+│   │   ├── audit.py                      # Registro de auditoria desacoplado
+│   │   ├── crypto.py                     # Criptografia Fernet das senhas SMTP (enc:v1:)
+│   │   ├── db_admin_views.py             # Endpoints locais de troca SQLite/Turso (somente desenvolvimento)
+│   │   ├── email_utils.py                # Conexão SMTP por condomínio, fallback global e anti-SSRF
+│   │   ├── health_views.py               # GET /api/health/ com teste de banco
+│   │   ├── integrations.py               # Hooks usados pelo core para acessar dados do financeiro
 │   │   ├── models.py                     # Modelagem relacional do domínio condominial
-│   │   ├── permissions.py                # Regras de acesso e autorização por perfil (RBAC)
-│   │   ├── serializers.py                # Serializadores DRF com validações de negócio
-│   │   ├── tests.py                      # Testes automatizados de API e segurança
-│   │   ├── urls.py                       # Endpoints da API REST
-│   │   └── views.py                      # ViewSets e endpoints de autenticação/dashboard
+│   │   ├── permissions.py                # Regras RBAC e resolução de condomínio
+│   │   ├── serializers.py                # Serializadores DRF
+│   │   ├── tests.py                      # 49 testes de API, segurança, auditoria e performance
+│   │   └── urls.py                       # Endpoints REST do core
+│   ├── financeiro/                       # Prestação de contas, inadimplência, cobrança, boletos e nada consta
+│   │   ├── management/commands/          # limpar_boletos_expirados e migrar_prestacao_hortencias
+│   │   ├── migrations/                   # Migrações do financeiro (0001 a 0016)
+│   │   ├── services/                     # Serviços de prestação de contas
+│   │   │   ├── __init__.py               # Reexports dos serviços
+│   │   │   ├── calculos.py               # Totais de período e formatação de endereço
+│   │   │   ├── periodo_lifecycle.py      # Fechamento de período e geração de cotas
+│   │   │   ├── exportacao_excel.py       # Exportação Excel multi-aba
+│   │   │   ├── exportacao_pdf.py         # Exportação PDF do balancete
+│   │   │   └── email_prestacao.py        # Envio da prestação por e-mail aos condôminos
+│   │   ├── cobranca/                     # Pacote de views de cobrança
+│   │   │   ├── __init__.py               # Reexports do pacote
+│   │   │   ├── inadimplencia_views.py    # Relatórios de inadimplência, PDFs e e-mails de cobrança
+│   │   │   ├── boletos_views.py          # Destinatários, envio em lote, links WhatsApp e downloads públicos
+│   │   │   ├── nada_consta_views.py      # Emissão e PDFs de Nada Consta
+│   │   │   ├── baixa_views.py            # Baixa de cotas atrasadas (individual e em lote)
+│   │   │   ├── config_views.py           # Parâmetros, acordos e histórico de cobranças
+│   │   │   └── _shared.py                # Helpers comuns e snapshots de auditoria
+│   │   ├── apps.py                       # FinanceiroConfig.ready() registra os hooks no core
+│   │   ├── hooks.py                      # Adaptadores do financeiro para core.integrations
+│   │   ├── boleto_services.py            # Regras de boletos e envio em lote
+│   │   ├── cobranca_services.py          # Cálculo de encargos, extrato de inadimplência e baixas
+│   │   ├── cobranca_views.py             # Fachada de compatibilidade de financeiro.cobranca
+│   │   ├── email_services.py             # E-mails de cobrança com PDF
+│   │   ├── exceptions.py                 # ConflitoEstadoFinanceiroError
+│   │   ├── models.py                     # Modelos do financeiro
+│   │   ├── pdf_services.py               # Geração dos PDFs de aviso de débito e nada consta
+│   │   ├── serializers.py                # Serializadores do financeiro
+│   │   ├── tests.py                      # 52 testes de cálculos, RBAC, cobrança e prestação
+│   │   ├── urls.py                       # Rotas /api/financeiro/
+│   │   ├── views.py                      # ViewSets de prestação de contas e dashboard financeiro
+│   │   └── whatsapp_services.py          # Tokens públicos, armazenamento temporário de PDFs e limpeza
 │   ├── .env.example                      # Exemplo de variáveis de ambiente do backend
 │   ├── manage.py
-│   ├── requirements.txt                  # Dependências Python (Django, DRF, Gunicorn, Psycopg2)
+│   ├── requirements.txt                  # Dependências Python fixadas
 │   └── run_backend.bat                   # Atalho de execução local do backend no Windows
 │
-├── frontend/                             # Aplicação SPA moderna em Vue.js 3 + Vite
+├── frontend/                             # Aplicação SPA em Vue.js 3.5 + Vite 6.2
 │   ├── src/
-│   │   ├── api/client.js                 # Cliente Axios com interceptors JWT e auto-refresh
+│   │   ├── api/                          # Cliente Axios com interceptors JWT e módulos de API
+│   │   ├── components/                   # Componentes reutilizáveis (boletos, reservas, UI)
+│   │   ├── composables/                  # Composables (ex.: useToast)
+│   │   ├── config/                       # Configurações do frontend
 │   │   ├── layouts/AppLayout.vue         # Layout principal responsivo com sidebar
 │   │   ├── router/index.js               # Vue Router com Navigation Guards por perfil
 │   │   ├── stores/auth.js                # Pinia Store com estado de autenticação e RBAC
-│   │   ├── utils/masks.js                # Utilitários de máscaras (CPF, CNPJ, telefone, CEP)
-│   │   ├── views/                        # Telas da aplicação (Dashboard, Pessoas, Unidades, etc.)
+│   │   ├── utils/                        # Máscaras, cálculos e sanitização
+│   │   ├── views/                        # Telas da aplicação, incluindo prestação de contas
+│   │   ├── admin-painel.spec.js          # Testes de integridade e WCAG do Super Painel
 │   │   ├── App.vue
 │   │   ├── main.js
 │   │   └── style.css                     # Tailwind CSS v3
 │   ├── .env.example                      # Configuração da URL da API
 │   ├── index.html
 │   ├── package.json
+│   ├── package-lock.json
 │   ├── vite.config.js
 │   └── run_frontend.bat                  # Atalho de execução local do frontend no Windows
 │
-├── admin-painel/                         # Super Painel Global (SPA autônomo sem dependências)
-│   ├── index.html                        # Aplicação Vue 3 CDN + Tailwind (acesso global de condomínios)
+├── admin-painel/                         # Super Painel Global (SPA estático autônomo)
+│   ├── index.html                        # Aplicação Vue 3 + Tailwind (acesso global de condomínios)
+│   ├── input.css                         # Entrada do Tailwind com foco visível
+│   ├── admin.css                         # CSS gerado por npm run build:admin-css (versionado)
+│   ├── tailwind.config.cjs               # Configuração do Tailwind do painel
+│   ├── config.example.js                 # Modelo de config.js (API_URL); config.js não é versionado
+│   ├── vendor/                           # Cópias locais de Vue e Axios
 │   └── run_admin.bat                     # Servidor local leve na porta 5174
 │
+├── docs/
+│   ├── ARQUITETURA_BACKEND.md            # Mapa de core/views, financeiro/services, cobranca e hooks
+│   ├── RUNBOOK_DEPLOY.md                 # Deploy Vercel + Turso, migrações, verificação e rollback
+│   ├── RUNBOOK_CI_TESTES.md              # Reprodução do CI, comandos e diagnóstico de falhas
+│   └── RUNBOOK_INCIDENTES.md             # Troubleshooting de SMTP, Turso, PDFs e admin-painel
+│
 ├── .gitignore                            # Arquivos ignorados pelo controle de versão
+├── .vercelignore                         # Arquivos fora do pacote de deploy da Vercel
+├── vercel.json                           # Services e rewrites da Vercel
 ├── start.bat                             # Inicia Backend + Frontend + Super Painel juntos
-├── start_dev.bat                         # Inicia Backend + Frontend juntos
-└── README.md                             # Documentação do projeto
+├── start_dev.bat                         # Inicia Backend + Frontend + Super Painel juntos
+├── PROJETO.md                            # Especificação do módulo de inadimplência e nada consta
+├── README.md                             # Documentação do projeto
 ```
+
+---
+
+## 📚 Documentação Técnica
+
+| Documento | Conteúdo |
+| :--- | :--- |
+| [`docs/ARQUITETURA_BACKEND.md`](docs/ARQUITETURA_BACKEND.md) | Mapa de `core/views`, `financeiro/services`, `financeiro/cobranca`, regra de hooks em `core/integrations.py` e onde adicionar novos endpoints, views e serviços. |
+| [`docs/RUNBOOK_DEPLOY.md`](docs/RUNBOOK_DEPLOY.md) | Pré-requisitos e ordem segura de deploy na Vercel com Turso, migrações, verificação pós-deploy e rollback. |
+| [`docs/RUNBOOK_CI_TESTES.md`](docs/RUNBOOK_CI_TESTES.md) | Reprodução local do CI, comandos de backend/frontend, drift do `admin.css` e diagnóstico de falhas. |
+| [`docs/RUNBOOK_INCIDENTES.md`](docs/RUNBOOK_INCIDENTES.md) | Troubleshooting de SMTP/chave de criptografia, conexão Turso, downloads de PDF/boletos e Super Painel fora de sincronia. |
 
 ---
 
@@ -182,8 +267,8 @@ Ao executar a carga inicial (`python manage.py seed_initial_data`), as seguintes
 ## 💻 Como Rodar Localmente (Desenvolvimento)
 
 ### Pré-requisitos
-- **Python 3.10+** instalado ([python.org](https://www.python.org/))
-- **Node.js 18+** instalado ([nodejs.org](https://nodejs.org/))
+- **Python 3.12+** instalado ([python.org](https://www.python.org/)); o CI usa Python 3.12 e `backend/.python-version` indica `3.12`.
+- **Node.js 20+** instalado ([nodejs.org](https://nodejs.org/)); o CI usa Node 22.
 - **Git** instalado ([git-scm.com](https://git-scm.com/))
 
 ### Método Rápido via Script (Windows)
@@ -222,6 +307,9 @@ pip install -r requirements.txt
 # Crie o arquivo de configuração baseado no exemplo
 copy .env.example .env    # Windows
 # cp .env.example .env    # Linux/Mac
+# Para desenvolvimento local, ajuste DJANGO_ENV=development e DEBUG=True no .env
+# (o template usa o padrão seguro de produção). Defina SMTP_ENCRYPTION_KEY ou
+# deixe a chave de desenvolvimento ser derivada de SECRET_KEY.
 
 # Execute as migrações do banco de dados
 python manage.py migrate
@@ -254,6 +342,14 @@ cd admin-painel
 python -m http.server 5174
 ```
 O Super Painel estará acessível em: `http://localhost:5174/`
+
+---
+
+## ☁️ Deploy na Vercel com Turso
+
+O arranjo de produção atual usa `vercel.json` (services `frontend` e `backend`) e o banco Turso (libSQL HTTP). O `vercel.json` não executa migrações: elas precisam ser aplicadas manualmente no Turso, e a `SMTP_ENCRYPTION_KEY` deve ser configurada antes de rodar `core.0008_encrypt_smtp_passwords`. O passo a passo completo, a ordem segura com migrações, os endpoints de verificação pós-deploy e o rollback estão em [`docs/RUNBOOK_DEPLOY.md`](docs/RUNBOOK_DEPLOY.md).
+
+O guia abaixo continua válido para instalações alternativas em servidor Linux/VPS com PostgreSQL, Gunicorn, Nginx, Certbot e Docker.
 
 ---
 
@@ -536,24 +632,41 @@ docker-compose up -d --build
 
 ## 🧪 Suíte de Testes Automatizados
 
-O sistema conta com testes automatizados cobrindo autenticação, autorização por perfil, isolamento por condomínio e auto-cadastro de moradores.
+O sistema conta com testes automatizados no backend (Django Test) e no frontend (Vitest), cobrindo regras financeiras, cobrança, autenticação, autorização por perfil, isolamento por condomínio, reservas, componentes e a integridade do Super Painel.
 
-Para rodar os testes:
+### Backend
+
 ```bash
 cd backend
-python manage.py test core
+python manage.py test core financeiro --verbosity=2
 ```
 
-Exemplo de saída esperada:
+Em CI e em reprodução local, use `DJANGO_TESTING=1`: força SQLite em memória e bloqueia qualquer acesso ao Turso. A suíte atual tem 101 testes (49 em `core/tests.py` e 52 em `financeiro/tests.py`). Exemplo de saída real da última execução local:
+
 ```text
-Creating test database for alias 'default'...
-......
-----------------------------------------------------------------------
-Ran 6 tests in 5.351s
+Ran 101 tests in 73.065s
 
 OK
-Destroying test database for alias 'default'...
 ```
+
+### Frontend
+
+```bash
+cd frontend
+npm test
+```
+
+O comando roda `vitest run`. Na última verificação local: 18 arquivos de teste aprovados e 210 testes aprovados, sem falhas esperadas. O arquivo `frontend/src/admin-painel.spec.js` valida também a compilação do template, a sintaxe do script inline e requisitos de acessibilidade do `admin-painel/index.html`.
+
+### CI (GitHub Actions)
+
+O workflow `.github/workflows/ci.yml` roda em push para `main` e `feature/**` e em pull requests para `main`:
+
+- **Backend:** Python 3.12, `check --deploy --fail-level WARNING` com ambiente de produção simulado, `makemigrations --check --dry-run`, `spectacular --validate --fail-on-warn` e `manage.py test --verbosity=2` com `DJANGO_TESTING=1` e variáveis Turso inválidas.
+- **Frontend:** Node 22, `npm ci`, `npm test`, `npm run build` e conferência de drift do `admin-painel/admin.css` gerando o CSS em `/tmp/admin.css` e comparando com `diff -u`.
+- Ações fixadas: `actions/checkout@v7.0.1`, `actions/setup-python@v7.1.0`, `actions/setup-node@v7.2.0`.
+
+Para reproduzir os comandos exatos, entender o drift do CSS e diagnosticar falhas (incluindo Turso em testes e WCAG do Super Painel), use [`docs/RUNBOOK_CI_TESTES.md`](docs/RUNBOOK_CI_TESTES.md).
 
 ---
 

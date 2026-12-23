@@ -808,7 +808,7 @@ const baixarAvisoDebitoMorador = async () => {
     link.href = url
     link.download = nomeArquivo
     link.click()
-    URL.revokeObjectURL(url)
+    setTimeout(() => URL.revokeObjectURL(url), 10000)
   } catch (err) {
     console.error("Erro ao baixar PDF:", err)
     toast.error("Erro ao gerar o PDF de aviso de débito.")
@@ -831,7 +831,7 @@ const solicitarNadaConstaConsolidado = async () => {
       const unidadesStr = (res.data.unidades_adimplentes || []).join("_").toLowerCase().replace(/\s+/g, "")
       link.download = `nada_consta_consolidado_${unidadesStr || "adimplentes"}.pdf`
       link.click()
-      URL.revokeObjectURL(url)
+      setTimeout(() => URL.revokeObjectURL(url), 10000)
     }
   } catch (err) {
     console.error("Erro ao emitir nada consta consolidado:", err)
@@ -859,7 +859,7 @@ const solicitarNadaConsta = async () => {
       link.href = url
       link.download = `nada_consta_${extratoMorador.value?.unidade?.identificador?.replace(/\s+/g, '_')?.toLowerCase() || 'certidao'}.pdf`
       link.click()
-      URL.revokeObjectURL(url)
+      setTimeout(() => URL.revokeObjectURL(url), 10000)
     }
   } catch (err) {
     console.error("Erro ao emitir nada consta:", err)

@@ -14,8 +14,8 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
           cache: pip
@@ -44,8 +44,8 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: "22"
           cache: npm
@@ -53,3 +53,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - name: Conferir admin.css sincronizado (somente leitura)
+        run: |
+          ./node_modules/.bin/tailwindcss -c ../admin-painel/tailwind.config.cjs -i ../admin-painel/input.css -o /tmp/admin.css --minify
+          diff -u ../admin-painel/admin.css /tmp/admin.css

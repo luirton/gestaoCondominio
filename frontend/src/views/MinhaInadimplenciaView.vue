@@ -97,7 +97,7 @@ const baixarAvisoDebito = async () => {
     link.href = url
     link.download = `aviso_debito_${extrato.value?.unidade?.identificador?.replace(/\s+/g, '_')?.toLowerCase() || 'unidade'}.pdf`
     link.click()
-    URL.revokeObjectURL(url)
+    setTimeout(() => URL.revokeObjectURL(url), 10000)
   } catch (err) {
     console.error("Erro ao baixar PDF:", err)
     toast.error("Erro ao gerar o PDF de aviso de débito.")
@@ -119,7 +119,7 @@ const emitirNadaConsta = async () => {
       link.href = url
       link.download = `nada_consta_${extrato.value?.unidade?.identificador?.replace(/\s+/g, '_')?.toLowerCase() || 'certidao'}.pdf`
       link.click()
-      URL.revokeObjectURL(url)
+      setTimeout(() => URL.revokeObjectURL(url), 10000)
     }
   } catch (err) {
     console.error("Erro ao emitir nada consta:", err)

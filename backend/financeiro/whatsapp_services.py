@@ -25,12 +25,33 @@ AVISO_DEBITO_SIGN_SALT = "condominio.publico.aviso_debito.v1"
 VALIDADE_PADRAO_DIAS = int(os.getenv("PUBLIC_PDF_LINK_EXPIRY_DAYS", "15"))
 
 
+def _em_modo_de_teste() -> bool:
+    """Detecta execução de testes para não confundir Turso remoto com banco de teste em memória."""
+    if os.getenv("DJANGO_TESTING") == "1" or os.getenv("PYTEST_CURRENT_TEST"):
+        return True
+    try:
+        if getattr(settings, "IS_TESTING", False):
+            return True
+        db_default = settings.DATABASES.get("default", {})
+        if (
+            db_default.get("ENGINE") == "django.db.backends.sqlite3"
+            and str(db_default.get("NAME", "")) == ":memory:"
+        ):
+            return True
+    except Exception:
+        logger.debug("Não foi possível identificar o modo de teste", exc_info=True)
+    return False
+
+
 def _usar_banco_serverless_para_pdf() -> bool:
     """
     Em ambientes serverless (como Vercel Functions) ou quando conectado ao Turso remoto,
     o sistema de arquivos local é efêmero/somente-leitura. Nesses casos, armazenamos os bytes
     temporários do PDF diretamente no banco (coluna BinaryField `conteudo_pdf`), que também é
     limpo automaticamente após a expiração de 15 dias.
+
+    Variáveis TURSO_DATABASE_URL/TURSO_DB_URL só ativam o modo banco fora de execução de testes,
+    onde o banco efetivo é SQLite em memória (e o Turso remoto é bloqueado).
     """
     try:
         from config.db_switcher import get_active_target_name
@@ -39,7 +60,9 @@ def _usar_banco_serverless_para_pdf() -> bool:
             return True
     except (ImportError, AttributeError):
         logger.debug("Não foi possível identificar target ativo", exc_info=True)
-    if os.getenv("VERCEL") or os.getenv("TURSO_DATABASE_URL") or os.getenv("TURSO_DB_URL"):
+    if os.getenv("VERCEL"):
+        return True
+    if not _em_modo_de_teste() and (os.getenv("TURSO_DATABASE_URL") or os.getenv("TURSO_DB_URL")):
         return True
     modo = os.getenv("PUBLIC_PDF_STORAGE_MODE", "").strip().lower()
     return modo in ("db", "database", "turso")

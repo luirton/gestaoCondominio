@@ -242,8 +242,24 @@ const jurosDiaTexto = computed(() => {
 })
 
 const multaTexto = computed(() => {
-  const valor = props.unidade?.parametro?.valor_multa
+  const parametro = props.unidade?.parametro
+  const parametroUtilizado = (props.unidade?.itens || []).find(
+    (it) => it?.parametro_utilizado
+  )?.parametro_utilizado
+  const fonte =
+    parametro?.valor_multa !== undefined && parametro?.valor_multa !== null
+      ? parametro
+      : parametroUtilizado
+  const valor = fonte?.valor_multa
   if (valor === undefined || valor === null) return "R$ 10,00"
+  if (fonte?.tipo_multa === "PERCENTUAL") {
+    const numero = typeof valor === "string" ? parseFloat(valor) : Number(valor)
+    if (!Number.isFinite(numero)) return "R$ 10,00"
+    return `${numero.toLocaleString("pt-BR", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}%`
+  }
   return formatMoeda(valor)
 })
 

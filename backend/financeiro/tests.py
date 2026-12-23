@@ -1034,6 +1034,57 @@ class BaixaCotasAtrasadasTestCase(TestCase):
         self.assertEqual(resp_expirado.status_code, 410)
         self.assertFalse(BoletoTemporarioPublico.objects.filter(token=token_boleto).exists())
 
+    def test_storage_pdf_ignora_turso_em_testes_e_respeita_vercel(self):
+        import os
+        from unittest.mock import patch
+        from financeiro.whatsapp_services import (
+            _usar_banco_serverless_para_pdf,
+            criar_ou_atualizar_boleto_temporario,
+        )
+
+        # Condição exata do CI: DJANGO_TESTING=1 + TURSO_DATABASE_URL definido, sem VERCEL.
+        # O banco efetivo é SQLite em memória, então o PDF deve ir para o disco local.
+        with patch.dict(
+            os.environ,
+            {
+                "VERCEL": "",
+                "TURSO_DATABASE_URL": "libsql://blocked-in-tests.invalid",
+                "TURSO_AUTH_TOKEN": "invalid-token-must-never-be-used",
+            },
+        ):
+            self.assertFalse(_usar_banco_serverless_para_pdf())
+            reg_disco = criar_ou_atualizar_boleto_temporario(
+                condominio=self.condominio,
+                unidade=self.unidade,
+                nome_arquivo="42_storage_disco.pdf",
+                conteudo_bytes=b"%PDF-1.4 storage-disco-local",
+                mes_referencia="OUTUBRO/2026",
+                data_vencimento="05/11/2026",
+            )
+            self.assertRegex(reg_disco.arquivo_pdf.name.rsplit("/", 1)[-1], r"^[0-9a-f]{32}\.pdf$")
+            self.assertFalse(bool(reg_disco.conteudo_pdf))
+
+        # Modo serverless explícito (VERCEL=1) continua salvando no banco e servindo o PDF.
+        with patch.dict(os.environ, {"VERCEL": "1"}):
+            self.assertTrue(_usar_banco_serverless_para_pdf())
+            reg_db = criar_ou_atualizar_boleto_temporario(
+                condominio=self.condominio,
+                unidade=self.unidade,
+                nome_arquivo="42_storage_serverless.pdf",
+                conteudo_bytes=b"%PDF-1.4 storage-serverless-db",
+                mes_referencia="OUTUBRO/2026",
+                data_vencimento="05/11/2026",
+            )
+            reg_db.refresh_from_db()
+            self.assertFalse(bool(reg_db.arquivo_pdf))
+            self.assertEqual(bytes(reg_db.conteudo_pdf), b"%PDF-1.4 storage-serverless-db")
+
+            anon_client = APIClient()
+            resp_download = anon_client.get(f"/api/publico/boleto/{reg_db.token}/")
+            self.assertEqual(resp_download.status_code, 200)
+            self.assertEqual(resp_download["Content-Type"], "application/pdf")
+            self.assertEqual(resp_download.content, b"%PDF-1.4 storage-serverless-db")
+
     def test_lancamento_avulso_cota_e_multa_na_inadimplencia(self):
         from rest_framework.test import APIClient
 
