@@ -1,4 +1,5 @@
 from django.db import models
+from .crypto import encrypt_secret, is_encrypted_secret, decrypt_secret
 from django.contrib.auth.models import AbstractUser
 from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
@@ -222,6 +223,10 @@ class VinculoPessoaUnidade(TimeStampedModel):
                 name="unique_vinculo_ativo_pessoa_unidade_tipo",
             ),
         ]
+        indexes = [
+            models.Index(fields=["unidade", "data_fim", "responsavel"], name="idx_vinc_unid_fim_resp"),
+            models.Index(fields=["pessoa", "data_fim"], name="idx_vinc_pess_fim"),
+        ]
 
     def __str__(self):
         status = "Ativo" if not self.data_fim else f"Até {self.data_fim}"
@@ -280,6 +285,9 @@ class Funcionario(TimeStampedModel):
                 name="unique_funcionario_ativo_por_cargo",
             ),
         ]
+        indexes = [
+            models.Index(fields=["condominio", "ativo"], name="idx_func_cond_at"),
+        ]
 
     def __str__(self):
         return f"{self.pessoa.nome} - {self.get_cargo_display()} ({self.condominio.nome})"
@@ -337,6 +345,10 @@ class CargoCondominial(TimeStampedModel):
                 condition=models.Q(ativo=True, data_fim__isnull=True),
                 name="unique_pessoa_cargo_ativo_por_condominio",
             ),
+        ]
+        indexes = [
+            models.Index(fields=["condominio", "ativo", "cargo"], name="idx_cargo_cond_at_cargo"),
+            models.Index(fields=["pessoa", "ativo"], name="idx_cargo_pess_at"),
         ]
 
     def __str__(self):
@@ -433,6 +445,9 @@ class UsuarioCondominio(TimeStampedModel):
             )
         ]
         ordering = ["usuario__username", "condominio__nome"]
+        indexes = [
+            models.Index(fields=["usuario", "ativo", "condominio"], name="idx_ucond_usr_at_cond"),
+        ]
 
     def __str__(self):
         return f"{self.usuario.username} - {self.condominio.nome} ({self.perfil.nome})"
@@ -452,7 +467,7 @@ class ConfiguracaoSMTP(TimeStampedModel):
         max_length=150,
         blank=True,
         verbose_name="Nome de Exibição do Remetente",
-        help_text="Ex: Administração Condomínio Hortências III",
+        help_text="Ex: Administra\u00e7\u00e3o do Condom\u00ednio",
     )
     email_remetente = models.EmailField(
         blank=True,
@@ -476,10 +491,10 @@ class ConfiguracaoSMTP(TimeStampedModel):
         max_length=255,
         verbose_name="Usuário / Login SMTP",
     )
-    senha_smtp = models.CharField(
-        max_length=255,
+    senha_smtp = models.TextField(
         blank=True,
         verbose_name="Senha / App Password SMTP",
+        help_text="Senha ou App Password da conta SMTP (armazenada criptografada).",
     )
     usar_tls = models.BooleanField(
         default=True,
@@ -505,6 +520,17 @@ class ConfiguracaoSMTP(TimeStampedModel):
 
     def __str__(self):
         return f"SMTP {self.condominio.nome} ({self.host}:{self.porta})"
+
+    def set_senha_smtp(self, raw_password: str) -> None:
+        self.senha_smtp = encrypt_secret(raw_password)
+
+    def get_senha_smtp_plain(self) -> str:
+        return decrypt_secret(self.senha_smtp)
+
+    def save(self, *args, **kwargs):
+        if self.senha_smtp and not is_encrypted_secret(self.senha_smtp):
+            self.senha_smtp = encrypt_secret(self.senha_smtp)
+        return super().save(*args, **kwargs)
 
     def clean(self):
         if self.usar_tls and self.usar_ssl:

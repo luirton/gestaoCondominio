@@ -5,6 +5,7 @@ para configurar, testar, alternar, aplicar migrações e clonar dados entre o Ba
 
 from __future__ import annotations
 
+import logging
 import os
 import time
 from io import StringIO
@@ -12,11 +13,13 @@ from io import StringIO
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
-from django.db import connections
-from rest_framework import permissions, status
+from django.db import DatabaseError, OperationalError, connections
+from rest_framework import permissions, serializers, status
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, extend_schema, inline_serializer
 
 from config.db_switcher import (
     get_active_target_name,
@@ -31,18 +34,20 @@ from config.db_switcher import (
     save_local_db_config,
     set_active_db_alias,
     sync_turso_connection_settings,
+    _DB_SWITCH_LOCK,
 )
 
 Usuario = get_user_model()
+logger = logging.getLogger(__name__)
 
 
 def _is_local_request(request) -> bool:
-    if os.getenv("VERCEL"):
+    if os.getenv("VERCEL") or not getattr(settings, "ENABLE_LOCAL_DB_SWITCHER", False):
         return False
-    if getattr(settings, "DEBUG", False):
-        return True
     remote = (request.META.get("REMOTE_ADDR") or "").strip()
-    return remote in ("127.0.0.1", "::1", "localhost")
+    forwarded = (request.META.get("HTTP_X_FORWARDED_FOR") or "").split(",", 1)[0].strip()
+    loopback = {"127.0.0.1", "::1"}
+    return remote in loopback and (not forwarded or forwarded in loopback)
 
 
 def _authenticate_against_any_db(request):
@@ -83,7 +88,12 @@ def _authenticate_against_any_db(request):
                     found = qs.filter(username=username).first()
                 if found:
                     return found
-            except Exception:
+            except (DatabaseError, OperationalError):
+                logger.warning(
+                    "Falha ao consultar superusuário no banco %s",
+                    alias,
+                    exc_info=True,
+                )
                 continue
     except Exception:
         return None
@@ -169,15 +179,28 @@ class DatabaseConnectionStatusView(APIView):
 
     permission_classes = [permissions.AllowAny]
 
+    @extend_schema(
+        summary="Status da conexão com os bancos Local e Turso",
+        parameters=[
+            OpenApiParameter(
+                name="probe",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Se '1', 'true' ou 'yes', inclui o diagnóstico de conexão (apenas superuser).",
+            ),
+        ],
+        responses={
+            200: OpenApiTypes.OBJECT,
+            404: inline_serializer(
+                name="DatabaseConnectionStatusNotFound",
+                fields={"detail": serializers.CharField()},
+            ),
+        },
+    )
     def get(self, request):
         if not _is_local_request(request):
-            return Response(
-                {
-                    "switching_enabled": False,
-                    "active_target": get_active_target_name(),
-                    "turso_configured": is_turso_configured(),
-                }
-            )
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
 
         sync_turso_connection_settings()
         url, token, source = get_effective_turso_credentials()
@@ -208,6 +231,33 @@ class DatabaseConnectionStatusView(APIView):
 
         return Response(payload)
 
+    @extend_schema(
+        summary="Salva credenciais do Turso e/ou define o banco padrão",
+        request=inline_serializer(
+            name="DatabaseConnectionStatusPayload",
+            fields={
+                "action": serializers.CharField(
+                    required=False,
+                    help_text="'save' (padrão) ou 'clear_turso'.",
+                ),
+                "turso_url": serializers.CharField(required=False),
+                "turso_auth_token": serializers.CharField(required=False),
+                "clear_token": serializers.BooleanField(required=False),
+                "default_target": serializers.CharField(
+                    required=False,
+                    help_text="'local' ou 'turso'.",
+                ),
+            },
+        ),
+        responses={
+            200: OpenApiTypes.OBJECT,
+            400: OpenApiTypes.OBJECT,
+            403: inline_serializer(
+                name="DatabaseConnectionStatusForbidden",
+                fields={"detail": serializers.CharField()},
+            ),
+        },
+    )
     def post(self, request):
         _ensure_local_superuser_or_status_read(request, require_superuser=True)
 
@@ -228,7 +278,7 @@ class DatabaseConnectionStatusView(APIView):
                         connections["turso"].close()
                         del connections["turso"]
                 except Exception:
-                    pass
+                    logger.debug("Erro ao fechar conexão turso", exc_info=True)
                 settings.DATABASES.pop("turso", None)
                 connections.settings.pop("turso", None)
 
@@ -298,6 +348,30 @@ class DatabaseTestConnectionView(APIView):
 
     permission_classes = [permissions.AllowAny]
 
+    @extend_schema(
+        summary="Testa uma conexão Turso",
+        request=inline_serializer(
+            name="DatabaseTestConnectionPayload",
+            fields={
+                "turso_url": serializers.CharField(
+                    required=False,
+                    help_text="URL do Turso; se omitida, usa a credencial salva.",
+                ),
+                "turso_auth_token": serializers.CharField(
+                    required=False,
+                    help_text="Auth token; se omitido, usa a credencial salva.",
+                ),
+            },
+        ),
+        responses={
+            200: OpenApiTypes.OBJECT,
+            400: OpenApiTypes.OBJECT,
+            403: inline_serializer(
+                name="DatabaseTestConnectionForbidden",
+                fields={"detail": serializers.CharField()},
+            ),
+        },
+    )
     def post(self, request):
         _ensure_local_superuser_or_status_read(request, require_superuser=True)
 
@@ -328,22 +402,23 @@ class DatabaseTestConnectionView(APIView):
             "TEST": {},
         }
 
-        try:
-            settings.DATABASES[test_alias] = test_cfg
-            configured = connections.configure_settings(
-                {"default": settings.DATABASES["default"], test_alias: test_cfg}
-            )
-            connections.settings[test_alias] = configured[test_alias]
-            result = _probe_database(test_alias)
-        finally:
+        with _DB_SWITCH_LOCK:
             try:
-                if hasattr(connections._connections, test_alias):
-                    connections[test_alias].close()
-                    del connections[test_alias]
-            except Exception:
-                pass
-            settings.DATABASES.pop(test_alias, None)
-            connections.settings.pop(test_alias, None)
+                settings.DATABASES[test_alias] = test_cfg
+                configured = connections.configure_settings(
+                    {"default": settings.DATABASES["default"], test_alias: test_cfg}
+                )
+                connections.settings[test_alias] = configured[test_alias]
+                result = _probe_database(test_alias)
+            finally:
+                try:
+                    if hasattr(connections._connections, test_alias):
+                        connections[test_alias].close()
+                        del connections[test_alias]
+                except Exception:
+                    logger.debug("Erro ao fechar alias temporário de teste", exc_info=True)
+                settings.DATABASES.pop(test_alias, None)
+                connections.settings.pop(test_alias, None)
 
         if not result.get("connected"):
             return Response(
@@ -376,6 +451,18 @@ class DatabaseMigrateTursoView(APIView):
 
     permission_classes = [permissions.AllowAny]
 
+    @extend_schema(
+        summary="Aplica as migrações no banco Turso",
+        request=None,
+        responses={
+            200: OpenApiTypes.OBJECT,
+            400: OpenApiTypes.OBJECT,
+            403: inline_serializer(
+                name="DatabaseMigrateTursoForbidden",
+                fields={"detail": serializers.CharField()},
+            ),
+        },
+    )
     def post(self, request):
         su = _ensure_local_superuser_or_status_read(request, require_superuser=True)
 
@@ -437,6 +524,25 @@ class DatabaseSyncDataView(APIView):
 
     permission_classes = [permissions.AllowAny]
 
+    @extend_schema(
+        summary="Sincroniza dados entre o banco Local e o Turso",
+        request=inline_serializer(
+            name="DatabaseSyncDataPayload",
+            fields={
+                "direction": serializers.CharField(
+                    help_text="'local_to_turso' ou 'turso_to_local'."
+                ),
+            },
+        ),
+        responses={
+            200: OpenApiTypes.OBJECT,
+            400: OpenApiTypes.OBJECT,
+            403: inline_serializer(
+                name="DatabaseSyncDataForbidden",
+                fields={"detail": serializers.CharField()},
+            ),
+        },
+    )
     def post(self, request):
         _ensure_local_superuser_or_status_read(request, require_superuser=True)
 
@@ -507,8 +613,12 @@ class DatabaseSyncDataView(APIView):
             if tmp_path and tmp_path.exists():
                 try:
                     tmp_path.unlink()
-                except Exception:
-                    pass
+                except OSError:
+                    logger.warning(
+                        "Falha ao remover arquivo temporário %s",
+                        tmp_path,
+                        exc_info=True,
+                    )
 
         label = "Local → Turso" if direction == "local_to_turso" else "Turso → Local"
         return Response(

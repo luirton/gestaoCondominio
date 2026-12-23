@@ -3,19 +3,44 @@ Serviço de Links Públicos Temporários Assinados (Token único) para download 
 de Boletos e Avisos de Débito via WhatsApp sem necessidade de autenticação (Custo Zero).
 """
 
+import logging
 import os
 import secrets
+import re
+import unicodedata
+import uuid
 from datetime import timedelta
 
 from django.conf import settings
 from django.core import signing
+from django.core.exceptions import DisallowedHost
 from django.core.files.base import ContentFile
 from django.utils import timezone
 
+from core.validators import validate_pdf_bytes
 from financeiro.models import BoletoTemporarioPublico
 
+logger = logging.getLogger(__name__)
 AVISO_DEBITO_SIGN_SALT = "condominio.publico.aviso_debito.v1"
 VALIDADE_PADRAO_DIAS = int(os.getenv("PUBLIC_PDF_LINK_EXPIRY_DAYS", "15"))
+
+
+def _em_modo_de_teste() -> bool:
+    """Detecta execução de testes para não confundir Turso remoto com banco de teste em memória."""
+    if os.getenv("DJANGO_TESTING") == "1" or os.getenv("PYTEST_CURRENT_TEST"):
+        return True
+    try:
+        if getattr(settings, "IS_TESTING", False):
+            return True
+        db_default = settings.DATABASES.get("default", {})
+        if (
+            db_default.get("ENGINE") == "django.db.backends.sqlite3"
+            and str(db_default.get("NAME", "")) == ":memory:"
+        ):
+            return True
+    except Exception:
+        logger.debug("Não foi possível identificar o modo de teste", exc_info=True)
+    return False
 
 
 def _usar_banco_serverless_para_pdf() -> bool:
@@ -24,15 +49,20 @@ def _usar_banco_serverless_para_pdf() -> bool:
     o sistema de arquivos local é efêmero/somente-leitura. Nesses casos, armazenamos os bytes
     temporários do PDF diretamente no banco (coluna BinaryField `conteudo_pdf`), que também é
     limpo automaticamente após a expiração de 15 dias.
+
+    Variáveis TURSO_DATABASE_URL/TURSO_DB_URL só ativam o modo banco fora de execução de testes,
+    onde o banco efetivo é SQLite em memória (e o Turso remoto é bloqueado).
     """
     try:
         from config.db_switcher import get_active_target_name
 
         if get_active_target_name() == "turso":
             return True
-    except Exception:
-        pass
-    if os.getenv("VERCEL") or os.getenv("TURSO_DATABASE_URL") or os.getenv("TURSO_DB_URL"):
+    except (ImportError, AttributeError):
+        logger.debug("Não foi possível identificar target ativo", exc_info=True)
+    if os.getenv("VERCEL"):
+        return True
+    if not _em_modo_de_teste() and (os.getenv("TURSO_DATABASE_URL") or os.getenv("TURSO_DB_URL")):
         return True
     modo = os.getenv("PUBLIC_PDF_STORAGE_MODE", "").strip().lower()
     return modo in ("db", "database", "turso")
@@ -49,8 +79,12 @@ def limpar_boletos_publicos_expirados():
         if item.arquivo_pdf:
             try:
                 item.arquivo_pdf.delete(save=False)
-            except Exception:
-                pass
+            except OSError:
+                logger.warning(
+                    "Falha ao remover PDF de boleto expirado %s",
+                    item.id,
+                    exc_info=True,
+                )
         item.delete()
         removidos += 1
     return removidos
@@ -77,8 +111,8 @@ def obter_base_url_publica(request=None):
             host = request.get_host()
             if host:
                 return f"{scheme}://{host}".rstrip("/")
-        except Exception:
-            pass
+        except (DisallowedHost, AttributeError):
+            logger.warning("Falha ao resolver host da requisição", exc_info=True)
 
     return getattr(settings, "FRONTEND_BASE_URL", "http://localhost:5173").rstrip("/")
 
@@ -91,6 +125,13 @@ def gerar_token_aviso_debito(unidade_id: int, condominio_id: int) -> str:
     """
     payload = {"u": int(unidade_id), "c": int(condominio_id)}
     return signing.dumps(payload, salt=AVISO_DEBITO_SIGN_SALT, compress=True)
+
+
+def _gerar_nome_publico_boleto(unidade, mes_referencia: str = "") -> str:
+    mes_ascii = unicodedata.normalize("NFKD", mes_referencia or "").encode("ascii", "ignore").decode("ascii")
+    slug_mes = re.sub(r"[^A-Za-z0-9]+", "_", mes_ascii).strip("_").lower()
+    sufixo = f"_{slug_mes}" if slug_mes else ""
+    return f"boleto_unidade_{int(unidade.id)}{sufixo}.pdf"
 
 
 def validar_token_aviso_debito(token: str, dias_validade: int = VALIDADE_PADRAO_DIAS):
@@ -122,7 +163,8 @@ def criar_ou_atualizar_boleto_temporario(
     """
     agora = timezone.now()
     expira_em = agora + timedelta(days=int(dias_validade))
-    nome_limpo = os.path.basename(nome_arquivo or f"boleto_{unidade.id}.pdf")
+    validate_pdf_bytes(conteudo_bytes, nome_arquivo)
+    nome_limpo = _gerar_nome_publico_boleto(unidade, mes_referencia)
 
     existentes = BoletoTemporarioPublico.objects.filter(
         condominio=condominio,
@@ -134,8 +176,12 @@ def criar_ou_atualizar_boleto_temporario(
         if antigo.arquivo_pdf:
             try:
                 antigo.arquivo_pdf.delete(save=False)
-            except Exception:
-                pass
+            except OSError:
+                logger.warning(
+                    "Falha ao remover PDF anterior %s",
+                    antigo.id,
+                    exc_info=True,
+                )
         antigo.delete()
 
     token = secrets.token_urlsafe(16)
@@ -157,7 +203,7 @@ def criar_ou_atualizar_boleto_temporario(
         registro.conteudo_pdf = bytes(conteudo_bytes)
         registro.save()
     else:
-        nome_storage = f"{token}_{nome_limpo}"
+        nome_storage = f"{uuid.uuid4().hex}.pdf"
         registro.arquivo_pdf.save(nome_storage, ContentFile(conteudo_bytes), save=True)
     return registro
 

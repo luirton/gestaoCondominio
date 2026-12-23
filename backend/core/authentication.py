@@ -5,11 +5,16 @@ no ambiente de desenvolvimento para Superusuários.
 
 from __future__ import annotations
 
+import logging
 import os
 
 from django.conf import settings
+from django.db import DatabaseError, OperationalError
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.exceptions import AuthenticationFailed
+from drf_spectacular.extensions import OpenApiAuthenticationExtension
+
+logger = logging.getLogger(__name__)
 
 
 class SwitchableDBJWTAuthentication(JWTAuthentication):
@@ -26,7 +31,7 @@ class SwitchableDBJWTAuthentication(JWTAuthentication):
         try:
             return super().get_user(validated_token)
         except AuthenticationFailed:
-            if os.getenv("VERCEL") or not getattr(settings, "DEBUG", False):
+            if not getattr(settings, "ENABLE_LOCAL_DB_SWITCHER", False):
                 raise
 
             username = validated_token.get("username")
@@ -38,8 +43,8 @@ class SwitchableDBJWTAuthentication(JWTAuthentication):
                     candidate = self.user_model.objects.filter(username=username, is_active=True).first()
                     if candidate:
                         return candidate
-                except Exception:
-                    pass
+                except (DatabaseError, OperationalError):
+                    logger.warning("Falha ao consultar usuário no banco ativo", exc_info=True)
 
             # 2. Se for Superuser no banco local, mantém a sessão ativa mesmo que o Turso esteja vazio/novo
             if is_su_claim:
@@ -54,7 +59,26 @@ class SwitchableDBJWTAuthentication(JWTAuthentication):
                             su = qs.filter(username=username).first()
                         if su:
                             return su
-                    except Exception:
+                    except (DatabaseError, OperationalError):
+                        logger.warning(
+                            "Falha no fallback de autenticação no alias %s",
+                            fallback_alias,
+                            exc_info=True,
+                        )
                         continue
 
             raise
+
+
+class SwitchableDBJWTAuthenticationScheme(OpenApiAuthenticationExtension):
+    """Declara o esquema Bearer JWT usado pela autenticação alternável de banco."""
+
+    target_class = "core.authentication.SwitchableDBJWTAuthentication"
+    name = "jwtAuth"
+
+    def get_security_definition(self, auto_schema):
+        return {
+            "type": "http",
+            "scheme": "bearer",
+            "bearerFormat": "JWT",
+        }

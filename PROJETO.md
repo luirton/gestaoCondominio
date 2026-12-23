@@ -127,30 +127,39 @@ Para permitir que o síndico liquide cotas em atraso de meses anteriores ou gest
 ## 4. Modelagem e Estrutura Técnica
 
 ### 4.1. Backend (Django)
-- **Model `ConfiguracaoCobranca` (Singleton ou por Condomínio):**
-  - `tipo_multa` (FIXO / PERCENTUAL)
-  - `valor_multa` (ex: 10.00)
+
+> **Estrutura real no código atual:** a especificação original citava nomes como `ConfiguracaoCobranca`, `CalculadoraDebitoService`, `PdfCobrancaService`, `PdfNadaConstaService` e `EmailCobrancaService`. A implementação usa os modelos e módulos listados abaixo, em `backend/financeiro/models.py` e `backend/financeiro/`.
+
+- **Model `ParametroCobranca` (versionado por condomínio e vigência):**
+  - `condominio`, `data_inicio`, `data_fim` (nula para a regra ativa)
+  - `tipo_multa` (FIXO / PERCENTUAL), `valor_multa`
   - `percentual_juros_dia` (ex: 0.0024 -> 0.24% ao dia)
-  - `dias_limite_ajuizamento` (default: 6 meses / parcelas)
-  - `email_cobranca`, `telefone_cobranca`
-  - `texto_aviso_rodape`, `observacoes_padrao`
+  - `qtd_parcelas_ajuizamento`, `prazo_negociacao_info`, `aviso_protesto_info`, `aviso_ajuizamento_info`
+  - `email_cobranca`, `telefone_cobranca`, `mensagem_email_padrao`
+
+- **Model `AcordoDescontoCota`:** acordo/desconto de cobrança vinculado a cota(s).
 
 - **Model `CertidaoNadaConsta`:**
   - `condominio`, `unidade`, `solicitante`
-  - `codigo_validacao` (UUID ou Hash alfanumérico curto para conferência)
+  - `codigo_autenticacao` (código alfanumérico curto para conferência)
   - `data_emissao`, `data_validade` (sempre último dia do mês corrente)
-  - `ultima_cota_paga_referencia`, `ultima_cota_paga_vencimento`
-  - `sindico_nome`, `sindico_cpf`
+  - `proprietario_nome`, `proprietario_cpf`, `sindico_nome`, `sindico_cpf`, `sindico_endereco`
+  - `ultima_cota_referencia`, `ultima_cota_vencimento`
   - `arquivo_pdf`
 
 - **Model `HistoricoNotificacaoCobranca`:**
-  - `unidade`, `destinatario_email`, `mensagem_personalizada`, `valor_total_notificado`, `enviado_por`, `data_envio`, `status_envio`
+  - `condominio`, `unidade`, `enviado_por`, `destinatario_nome`, `destinatario_email`, `assunto`, `mensagem_enviada`, `valor_total_devedor`, `qtd_titulos`, `status_envio`, `erro_detalhe`, `arquivo_pdf`
 
-- **Services:**
-  - `CalculadoraDebitoService`: Realiza a apuração dinâmica dos dias de atraso, juros e multas para qualquer cota ou período.
-  - `PdfCobrancaService`: Gera o PDF da carta de cobrança idêntico ao modelo da planilha.
-  - `PdfNadaConstaService`: Gera a certidão em PDF idêntica ao modelo anexado.
-  - `EmailCobrancaService`: Envia e-mail formatado com personalização do síndico e anexo PDF.
+- **Model `BoletoTemporarioPublico`:** token público temporário para download de boletos e avisos, com validade e armazenamento dos bytes do PDF em `conteudo_pdf` no modo serverless/Turso (ou `arquivo_pdf` em disco no ambiente local).
+
+- **Services e views (`backend/financeiro/`):**
+  - `cobranca_services.py`: apuração dinâmica de dias de atraso, juros e multas (`calcular_encargos_cota`), extrato de inadimplência e baixa de cotas em atraso (`executar_baixa_cota_atrasada`), entre outras funções.
+  - `pdf_services.py`: gera o PDF da carta de cobrança (aviso de débito) e a certidão de Nada Consta, individual e consolidada.
+  - `email_services.py`: envia e-mail de cobrança formatado com personalização do síndico, anexo PDF e registro em `HistoricoNotificacaoCobranca`.
+  - `boleto_services.py` e `whatsapp_services.py`: boletos em lote, links públicos assinados e limpeza de boletos temporários expirados.
+  - Views de cobrança no pacote `backend/financeiro/cobranca/` (`inadimplencia_views.py`, `boletos_views.py`, `nada_consta_views.py`, `baixa_views.py`, `config_views.py`), com fachada de compatibilidade em `backend/financeiro/cobranca_views.py`.
+  - Views de prestação de contas em `backend/financeiro/views.py` e serviços extraídos em `backend/financeiro/services/`.
+  - Testes de backend em `backend/core/tests.py` (49) e `backend/financeiro/tests.py` (52), totalizando 101 testes na última execução local. O CI e os comandos de reprodução estão em `docs/RUNBOOK_CI_TESTES.md`; o mapa de arquitetura está em `docs/ARQUITETURA_BACKEND.md`.
 
 ### 4.2. Frontend & Painel Admin
 - **Área Administrativa (Síndico):**
@@ -197,7 +206,9 @@ Para permitir que o síndico liquide cotas em atraso de meses anteriores ou gest
 
 ---
 
-## 6. Próxima Etapa: Baixa de Cotas em Atraso pelo Síndico (Especificação Aprovada)
+## 6. Baixa de Cotas em Atraso pelo Síndico (Implementada)
+
+> **Status no código atual:** os endpoints de baixa individual e em lote já estão implementados em `backend/financeiro/cobranca/baixa_views.py` e registrados em `backend/financeiro/urls.py`. A regra de cálculo e o regime de caixa ficam em `backend/financeiro/cobranca_services.py`. Os testes de API estão em `backend/financeiro/tests.py` (`test_api_dar_baixa_atrasada_endpoint` e `test_api_dar_baixa_atrasada_lote_endpoint`), além dos testes de baixa em período fechado, publicado e em lote. No frontend, os clientes estão em `frontend/src/api/financeiro.js` (`darBaixaCotaAtrasada` e `darBaixaCotasAtrasadasLote`), com UI em `frontend/src/components/inadimplencia/UnidadeDetalheModal.vue` e `frontend/src/views/prestacao/InadimplenciaView.vue`.
 
 ### 6.1. Backend
 - **Endpoint de Baixa de Cota em Atraso (`POST /api/financeiro/cotas/{id}/dar-baixa-atrasada/` ou ação em `ReceitaCotaViewSet`):**

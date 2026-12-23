@@ -2,26 +2,70 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --cg-shell-bg: #0f1c33;
+  --cg-shell-deep: #0b1324;
+  --cg-canvas: #f4f7fb;
+  --cg-card: #ffffff;
+  --cg-border: #e2e8f0;
+  --cg-brand: #2563eb;
+  --cg-brand-hover: #1d4ed8;
+  --cg-accent: #f59e0b;
+  --cg-ink-primary: #0f172a;
+  --cg-ink-muted: #475569;
+  --cg-focus-ring: #2563eb;
+}
+
 @layer base {
   html,
   body {
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background-color: var(--cg-canvas);
+    color: var(--cg-ink-primary);
     -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Foco visível global para teclado (WCAG 2.4.7) */
+  :where(a, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid var(--cg-focus-ring);
+    outline-offset: 2px;
   }
 }
 
-/* Rolagem horizontal suave com inércia em smartphones e tablets para tabelas largas */
+/* Números financeiros sempre alinhados verticalmente */
+.tabular-nums-money {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Skip link acessível visível apenas ao foco de teclado */
+.skip-link {
+  position: fixed;
+  top: -100px;
+  left: 1rem;
+  z-index: 100;
+  padding: 0.625rem 1rem;
+  border-radius: 0.75rem;
+  background-color: var(--cg-brand);
+  color: #ffffff;
+  font-size: 0.875rem;
+  font-weight: 600;
+  box-shadow: 0 10px 20px rgba(15, 23, 42, 0.25);
+  transition: top 0.15s ease;
+}
+.skip-link:focus {
+  top: 1rem;
+}
+
+/* Rolagem horizontal suave em tabelas mobile */
 .overflow-x-auto {
   -webkit-overflow-scrolling: touch;
 }
 
-/* Evita que células de tabelas financeiras fiquem espremidas verticalmente letra por letra no celular */
 @media (max-width: 767px) {
   .overflow-x-auto > table {
     min-width: 540px;
   }
 
-  /* Evita zoom automático forçado pelo iOS Safari ao tocar em campos de formulário (< 16px) */
   input[type="text"],
   input[type="email"],
   input[type="password"],
@@ -33,3 +77,55 @@
     font-size: 16px;
   }
 }
+
+/* Impressão oficial da prestação de contas (espelho do PDF) */
+@media print {
+  html,
+  body {
+    background: #ffffff !important;
+  }
+
+  aside,
+  header,
+  .print\:hidden,
+  [role="region"][aria-live] {
+    display: none !important;
+  }
+
+  main,
+  #main-content,
+  .overflow-hidden,
+  .overflow-auto,
+  .overflow-y-auto {
+    overflow: visible !important;
+  }
+
+  .shadow-card,
+  .shadow-xl,
+  .shadow-2xl {
+    box-shadow: none !important;
+  }
+
+  .prestacao-folha {
+    max-width: none !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  .prestacao-folha footer {
+    display: flex !important;
+  }
+
+  .prestacao-keep-together {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  @page {
+    margin: 12mm;
+  }
+}
+

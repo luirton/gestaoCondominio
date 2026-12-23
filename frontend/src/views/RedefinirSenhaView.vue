@@ -1,135 +1,170 @@
 <template>
-  <div class="min-h-screen supports-[min-height:100dvh]:min-h-[100dvh] bg-slate-900 flex flex-col justify-center py-6 sm:py-12 sm:px-6 lg:px-8 relative overflow-hidden">
-    <!-- Elementos decorativos de fundo -->
-    <div class="absolute -top-40 -right-40 w-96 h-96 bg-blue-600/20 rounded-full blur-3xl pointer-events-none"></div>
-    <div class="absolute -bottom-40 -left-40 w-96 h-96 bg-indigo-600/20 rounded-full blur-3xl pointer-events-none"></div>
-
-    <div class="sm:mx-auto sm:w-full sm:max-w-md z-10 px-4 sm:px-0">
-      <div class="text-center mb-6">
-        <div class="mx-auto w-14 h-14 rounded-2xl bg-blue-600 flex items-center justify-center text-white shadow-xl shadow-blue-500/30">
-          <svg class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
-          </svg>
+  <div class="flex min-h-screen flex-col bg-surface-canvas lg:grid lg:grid-cols-12">
+    <header class="bg-shell-900 px-6 py-6 text-white lg:hidden">
+      <div class="mx-auto flex max-w-md items-center gap-3">
+        <span class="grid h-11 w-11 place-items-center rounded-xl bg-brand-600 text-lg font-black" aria-hidden="true">CG</span>
+        <div>
+          <p class="font-bold">CondoGestão</p>
+          <p class="text-xs text-slate-200">Gestão condominial integrada</p>
         </div>
-        <h2 class="mt-4 text-2xl font-extrabold text-white tracking-tight">
-          Redefinir Senha de Acesso
-        </h2>
-        <p class="mt-1 text-xs text-slate-400">
-          Cadastre uma nova senha para acessar o portal do seu condomínio
-        </p>
       </div>
+    </header>
 
-      <div class="bg-slate-800/90 backdrop-blur-md py-8 px-6 shadow-2xl rounded-2xl border border-slate-700 sm:px-10">
-        <!-- Verificando validade do link -->
-        <div v-if="validating" class="py-8 text-center text-slate-300 text-sm space-y-3">
-          <div class="inline-block animate-spin w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full"></div>
-          <p>Validando seu link de recuperação...</p>
+    <aside class="hidden bg-gradient-to-br from-shell-950 via-shell-900 to-brand-950 p-10 text-white lg:col-span-5 lg:flex lg:flex-col lg:justify-between">
+      <div>
+        <div class="grid h-14 w-14 place-items-center rounded-2xl bg-brand-600 text-2xl font-black" aria-hidden="true">CG</div>
+        <h2 class="mt-5 text-3xl font-extrabold">CondoGestão</h2>
+        <p class="mt-2 text-sm text-slate-200">Plataforma integrada de gestão condominial</p>
+        <ul class="mt-12 space-y-5">
+          <li class="flex items-center gap-3">
+            <ShieldCheck class="h-5 w-5 text-amber-300" aria-hidden="true" />
+            Recuperação segura de acesso
+          </li>
+          <li class="flex items-center gap-3">
+            <KeyRound class="h-5 w-5 text-amber-300" aria-hidden="true" />
+            Nova senha validada por link
+          </li>
+          <li class="flex items-center gap-3">
+            <Home class="h-5 w-5 text-amber-300" aria-hidden="true" />
+            Autoatendimento do morador
+          </li>
+        </ul>
+      </div>
+      <p class="text-xs text-slate-200">Gestão simples, clara e acessível.</p>
+    </aside>
+
+    <main class="flex flex-1 items-center justify-center bg-surface-canvas p-4 sm:p-8 lg:col-span-7">
+      <section
+        class="w-full max-w-md rounded-3xl border border-surface-border bg-surface-card p-6 shadow-card sm:p-10"
+        aria-labelledby="redefinir-senha-titulo"
+      >
+        <div class="mb-7">
+          <div class="mb-4 inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-50 text-brand-700">
+            <KeyRound class="h-6 w-6" aria-hidden="true" />
+          </div>
+          <h1 id="redefinir-senha-titulo" class="text-2xl font-extrabold tracking-tight text-ink-primary">
+            Redefinir Senha
+          </h1>
+          <p class="mt-2 text-sm text-ink-muted">
+            Cadastre uma nova senha para acessar o portal do seu condomínio.
+          </p>
         </div>
+
+        <!-- Verificando validade do link -->
+        <EmptyErrorState
+          v-if="validating"
+          type="loading"
+          title="Validando link de recuperação..."
+        />
 
         <!-- Senha alterada com sucesso -->
-        <div v-else-if="successMessage" class="p-4 rounded-xl bg-emerald-950/70 border border-emerald-800 text-emerald-200 text-xs space-y-4">
-          <div class="flex items-start gap-2.5">
-            <span class="text-lg text-emerald-400 shrink-0">✅</span>
-            <div>
-              <strong class="font-bold block text-sm text-emerald-300">Senha Redefinida!</strong>
-              <p class="mt-1 leading-relaxed">{{ successMessage }}</p>
+        <div
+          v-else-if="successMessage"
+          role="status"
+          class="space-y-4 rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-emerald-900"
+        >
+          <div class="flex items-start gap-3">
+            <CheckCircle2 class="h-6 w-6 shrink-0 text-emerald-700" aria-hidden="true" />
+            <div class="text-sm">
+              <strong class="block font-bold">Senha Redefinida!</strong>
+              <p class="mt-1">{{ successMessage }}</p>
             </div>
           </div>
-          <button
-            type="button"
-            @click="irParaLogin"
-            class="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-bold text-xs shadow transition cursor-pointer"
-          >
+          <BaseButton type="button" variant="primary" block @click="irParaLogin">
             Ir para a Tela de Login
-          </button>
+          </BaseButton>
         </div>
 
         <!-- Link inválido ou expirado -->
         <div v-else-if="!tokenValid" class="space-y-4">
-          <div class="p-4 rounded-xl bg-rose-950/60 border border-rose-800 text-rose-200 text-xs leading-relaxed">
-            <strong class="block text-sm text-rose-300 mb-1">⚠️ Link inválido ou expirado</strong>
-            {{ errorMessage || "Este link de recuperação não é mais válido ou já foi utilizado. Solicite um novo link informando seu CPF na tela de login." }}
+          <div role="alert" class="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">
+            <div class="flex items-start gap-3">
+              <AlertTriangle class="mt-0.5 h-5 w-5 shrink-0 text-rose-700" aria-hidden="true" />
+              <div>
+                <strong class="block font-bold">Link inválido ou expirado</strong>
+                <p class="mt-1">
+                  {{ errorMessage || "Este link de recuperação não é mais válido ou já foi utilizado. Solicite um novo link informando seu CPF na tela de login." }}
+                </p>
+              </div>
+            </div>
           </div>
-          <button
-            type="button"
-            @click="irParaLogin(true)"
-            class="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-500 text-white rounded-xl font-semibold text-xs shadow transition cursor-pointer"
-          >
+          <BaseButton type="button" variant="primary" block @click="irParaLogin(true)">
             Solicitar Novo Link de Recuperação
-          </button>
+          </BaseButton>
         </div>
 
         <!-- Formulário de Nova Senha -->
-        <form v-else class="space-y-4" @submit.prevent="handleResetSubmit">
-          <div v-if="dadosUsuario.nome || dadosUsuario.cpf" class="p-3 bg-slate-900/80 border border-slate-700 rounded-xl text-xs text-slate-300">
-            <div class="font-bold text-white">{{ dadosUsuario.nome }}</div>
-            <div v-if="dadosUsuario.cpf" class="text-[11px] text-slate-400 mt-0.5">
-              Login (CPF): <strong class="text-blue-300">{{ dadosUsuario.cpf }}</strong>
-            </div>
+        <form v-else class="space-y-5" @submit.prevent="handleResetSubmit">
+          <div
+            v-if="dadosUsuario.nome || dadosUsuario.cpf"
+            class="rounded-xl border border-surface-border bg-surface-subtle p-3 text-xs text-ink-body"
+          >
+            <p class="font-bold text-ink-primary">{{ dadosUsuario.nome }}</p>
+            <p v-if="dadosUsuario.cpf" class="mt-0.5 text-xs text-ink-muted">
+              Login (CPF): <strong class="font-semibold text-ink-primary">{{ dadosUsuario.cpf }}</strong>
+            </p>
           </div>
 
-          <div v-if="errorMessage" class="p-3 rounded-lg bg-rose-950/60 border border-rose-800 text-rose-300 text-xs flex items-start">
-            <span class="mr-2 text-rose-400 font-bold shrink-0">⚠️</span>
+          <div
+            v-if="errorMessage"
+            role="alert"
+            class="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900"
+          >
+            <AlertCircle class="mt-0.5 h-5 w-5 shrink-0 text-rose-700" aria-hidden="true" />
             <span>{{ errorMessage }}</span>
           </div>
 
-          <div>
-            <label class="block text-xs font-medium text-slate-200">Nova Senha *</label>
-            <div class="mt-1">
-              <input
-                v-model="password"
-                type="password"
-                required
-                autocomplete="new-password"
-                placeholder="Digite sua nova senha"
-                class="appearance-none block w-full px-3 py-2.5 border border-slate-600 rounded-xl bg-slate-900/80 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
-              />
-            </div>
-          </div>
+          <FormField label="Nova Senha" id="nova-senha" required v-slot="{ id, describedBy, inputClass }">
+            <input
+              :id="id"
+              v-model="password"
+              type="password"
+              required
+              autocomplete="new-password"
+              placeholder="Digite sua nova senha"
+              :aria-describedby="describedBy"
+              :class="inputClass"
+            />
+          </FormField>
 
-          <div>
-            <label class="block text-xs font-medium text-slate-200">Confirmar Nova Senha *</label>
-            <div class="mt-1">
-              <input
-                v-model="confirmPassword"
-                type="password"
-                required
-                autocomplete="new-password"
-                placeholder="Repita a nova senha"
-                class="appearance-none block w-full px-3 py-2.5 border border-slate-600 rounded-xl bg-slate-900/80 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
-              />
-            </div>
-          </div>
+          <FormField label="Confirmar Nova Senha" id="confirmar-nova-senha" required v-slot="{ id, describedBy, inputClass }">
+            <input
+              :id="id"
+              v-model="confirmPassword"
+              type="password"
+              required
+              autocomplete="new-password"
+              placeholder="Repita a nova senha"
+              :aria-describedby="describedBy"
+              :class="inputClass"
+            />
+          </FormField>
 
-          <div class="pt-2">
-            <button
-              type="submit"
-              :disabled="submitting"
-              class="w-full flex justify-center py-2.5 px-4 border border-transparent rounded-xl shadow-lg text-sm font-semibold text-white bg-blue-600 hover:bg-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 transition cursor-pointer"
-            >
-              <svg v-if="submitting" class="animate-spin -ml-1 mr-2 h-5 w-5 text-white" fill="none" viewBox="0 0 24 24">
-                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-              </svg>
+          <div class="pt-1">
+            <BaseButton type="submit" variant="primary" block :loading="submitting">
               {{ submitting ? "Salvando nova senha..." : "Salvar Nova Senha" }}
-            </button>
+            </BaseButton>
           </div>
 
-          <div class="text-center pt-2">
-            <router-link to="/login" class="text-xs text-slate-400 hover:text-slate-200 transition">
-              ← Voltar para o Login
+          <div class="pt-1 text-center">
+            <router-link to="/login" class="text-sm font-semibold text-brand-700 hover:text-brand-800">
+              Voltar ao login
             </router-link>
           </div>
         </form>
-      </div>
-    </div>
+      </section>
+    </main>
   </div>
 </template>
 
 <script setup>
 import { ref, onMounted } from "vue"
 import { useRoute, useRouter } from "vue-router"
-import apiClient from "@/api/client"
+import { AlertCircle, AlertTriangle, CheckCircle2, Home, KeyRound, ShieldCheck } from "lucide-vue-next"
+import { validatePasswordReset, confirmPasswordReset } from "@/api/auth"
+import FormField from "@/components/ui/FormField.vue"
+import BaseButton from "@/components/ui/BaseButton.vue"
+import EmptyErrorState from "@/components/ui/EmptyErrorState.vue"
 
 const route = useRoute()
 const router = useRouter()
@@ -161,9 +196,7 @@ onMounted(async () => {
   }
 
   try {
-    const res = await apiClient.get("/auth/password-reset-confirm/", {
-      params: { uid: uid.value, token: token.value },
-    })
+    const res = await validatePasswordReset({ uid: uid.value, token: token.value })
     tokenValid.value = Boolean(res.data?.valid)
     dadosUsuario.value = {
       nome: res.data?.nome || "",
@@ -185,14 +218,14 @@ const handleResetSubmit = async () => {
     errorMessage.value = "As senhas digitadas não conferem."
     return
   }
-  if (password.value.length < 4) {
-    errorMessage.value = "A nova senha deve conter no mínimo 4 caracteres."
+  if (password.value.length < 8) {
+    errorMessage.value = "A nova senha deve conter no mínimo 8 caracteres."
     return
   }
 
   submitting.value = true
   try {
-    const res = await apiClient.post("/auth/password-reset-confirm/", {
+    const res = await confirmPasswordReset({
       uid: uid.value,
       token: token.value,
       password: password.value,

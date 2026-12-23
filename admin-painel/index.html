@@ -3,13 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="api-base-url" content="" />
+  <script src="./config.js" onerror="void 0"></script>
   <title>CondoGestão - Super Painel Administrativo Global</title>
-  <!-- Tailwind CSS CDN para ser 100% autônomo e sem necessidade de npm build -->
-  <script src="https://cdn.tailwindcss.com"></script>
-  <!-- Vue 3 CDN -->
-  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
-  <!-- Axios CDN -->
-  <script src="https://unpkg.com/axios/dist/axios.min.js"></script>
+  <link rel="stylesheet" href="./admin.css">
+  <script src="./vendor/vue.global.prod.js"></script>
+  <script src="./vendor/axios.min.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -26,16 +25,16 @@
     }
   </style>
 </head>
-<body class="bg-slate-950 text-slate-100 min-h-screen">
+<body class="bg-shell-950 text-slate-100 min-h-screen">
   <div id="app" v-cloak class="min-h-screen flex flex-col">
-    
+
     <!-- TELA DE LOGIN MASTER SE NÃO ESTIVER AUTENTICADO -->
     <div v-if="!token" class="flex-1 flex items-center justify-center p-4">
-      <div class="w-full max-w-md bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl relative overflow-hidden">
-        <div class="absolute -top-24 -right-24 w-48 h-48 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none"></div>
+      <div class="w-full max-w-md bg-shell-900 border border-shell-800 rounded-3xl p-6 sm:p-8 shadow-2xl relative overflow-hidden">
+        <div class="absolute -top-24 -right-24 w-48 h-48 bg-brand-500/10 rounded-full blur-3xl pointer-events-none" aria-hidden="true"></div>
         <div class="flex items-center space-x-3 mb-5">
-          <div class="w-12 h-12 rounded-2xl bg-emerald-600 flex items-center justify-center font-black text-xl text-white shadow-lg shadow-emerald-500/30">
-            ⚡
+          <div class="w-12 h-12 rounded-2xl bg-brand-600 flex items-center justify-center text-white shadow-lg shadow-brand-500/30" aria-hidden="true">
+            <icone-admin name="zap" size="w-6 h-6"></icone-admin>
           </div>
           <div>
             <h1 class="text-xl font-bold text-white tracking-tight">Super Painel Global</h1>
@@ -44,16 +43,19 @@
         </div>
 
         <!-- Seletor de Banco também na tela de Login -->
-        <div class="mb-5 p-2.5 rounded-2xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2 text-xs">
-          <span class="text-slate-400 font-medium pl-1">🗄️ Banco Alvo:</span>
-          <div class="flex items-center bg-slate-900 p-1 rounded-xl border border-slate-800">
+        <div class="mb-5 p-2.5 rounded-2xl bg-shell-950 border border-shell-800 flex items-center justify-between gap-2 text-xs">
+          <span class="text-slate-400 font-medium pl-1 flex items-center gap-1.5">
+            <icone-admin name="database" size="w-4 h-4"></icone-admin>
+            <span>Banco Alvo:</span>
+          </span>
+          <div class="flex items-center bg-shell-900 p-1 rounded-xl border border-shell-800">
             <button
               type="button"
               @click="switchDatabaseTarget('local')"
               :class="dbTarget === 'local' ? 'bg-emerald-600 text-white font-bold shadow' : 'text-slate-400 hover:text-white'"
               class="px-2.5 py-1 rounded-lg transition text-[11px] flex items-center gap-1"
             >
-              <span>💻</span><span>Local (SQLite)</span>
+              <icone-admin name="monitor" size="w-3.5 h-3.5"></icone-admin><span>Local (SQLite)</span>
             </button>
             <button
               type="button"
@@ -61,66 +63,65 @@
               :class="dbTarget === 'turso' ? 'bg-cyan-600 text-white font-bold shadow' : 'text-slate-400 hover:text-white'"
               class="px-2.5 py-1 rounded-lg transition text-[11px] flex items-center gap-1"
             >
-              <span>☁️</span><span>Turso Cloud</span>
+              <icone-admin name="cloud" size="w-3.5 h-3.5"></icone-admin><span>Turso Cloud</span>
             </button>
           </div>
         </div>
 
-        <div v-if="loginError" class="mb-4 p-3 rounded-xl bg-rose-950/70 border border-rose-800 text-rose-300 text-xs flex items-center">
-          <span class="mr-2">⚠️</span> {{ loginError }}
+        <div v-if="loginError" role="alert" class="mb-4 p-3 rounded-xl bg-rose-950/70 border border-rose-800 text-rose-300 text-xs flex items-center">
+          <icone-admin name="alert-triangle" size="w-4 h-4"></icone-admin> <span>{{ loginError }}</span>
         </div>
 
         <form @submit.prevent="handleLogin" class="space-y-4 text-xs">
           <div>
-            <label class="block font-medium text-slate-300 mb-1">Superusuário / Login *</label>
-            <input v-model="loginForm.username" required type="text" placeholder="admin" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white focus:outline-none focus:border-emerald-500 text-sm font-medium" />
+            <label for="login-username" class="block font-medium text-slate-300 mb-1">Superusuário / Login *</label>
+            <input id="login-username" v-model="loginForm.username" required type="text" autocomplete="username" placeholder="Usuário superadmin" class="w-full px-3.5 py-2.5 rounded-xl bg-shell-950 border border-slate-700 text-white focus:outline-none focus:border-brand-400 text-sm font-medium" />
           </div>
           <div>
-            <label class="block font-medium text-slate-300 mb-1">Senha *</label>
-            <input v-model="loginForm.password" required type="password" placeholder="••••••••" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white focus:outline-none focus:border-emerald-500 text-sm font-medium" />
+            <label for="login-password" class="block font-medium text-slate-300 mb-1">Senha *</label>
+            <input id="login-password" v-model="loginForm.password" required type="password" autocomplete="current-password" placeholder="••••••••" class="w-full px-3.5 py-2.5 rounded-xl bg-shell-950 border border-slate-700 text-white focus:outline-none focus:border-brand-400 text-sm font-medium" />
           </div>
-          <button type="submit" :disabled="loading" class="w-full py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl shadow-lg shadow-emerald-600/30 transition disabled:opacity-50">
+          <button type="submit" :disabled="loading" class="w-full py-3 bg-brand-600 hover:bg-brand-700 text-white font-bold rounded-xl shadow-lg shadow-brand-600/30 transition disabled:opacity-50">
             {{ loading ? 'Autenticando...' : 'Acessar Console Master' }}
           </button>
         </form>
 
-        <div class="mt-6 pt-5 border-t border-slate-800 text-center">
-          <button @click="fillAdmin" type="button" class="text-xs text-emerald-400 hover:underline">
-            Preencher credenciais padrão (admin / admin123)
-          </button>
-        </div>
       </div>
     </div>
 
     <!-- CONSOLE ADMINISTRATIVO GLOBAL QUANDO AUTENTICADO -->
     <div v-else class="flex-1 flex flex-col min-h-screen">
       <!-- BANNER DE DESTAQUE QUANDO CONECTADO AO TURSO CLOUD -->
-      <div v-if="dbTarget === 'turso'" class="bg-gradient-to-r from-cyan-950 via-sky-950 to-slate-950 border-b border-cyan-700/60 px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div v-if="dbTarget === 'turso'" class="bg-gradient-to-r from-cyan-950 via-sky-950 to-shell-950 border-b border-cyan-700/60 px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
         <div class="flex items-center gap-2 text-cyan-200">
-          <span class="inline-block w-2 h-2 rounded-full bg-cyan-400 animate-ping"></span>
-          <span class="font-bold uppercase tracking-wider text-cyan-300">☁️ MODO TURSO CLOUD ATIVO</span>
+          <span class="inline-block w-2 h-2 rounded-full bg-cyan-400 animate-ping" aria-hidden="true"></span>
+          <span class="font-bold uppercase tracking-wider text-cyan-300 flex items-center gap-1.5">
+            <icone-admin name="cloud" size="w-4 h-4"></icone-admin>
+            <span>MODO TURSO CLOUD ATIVO</span>
+          </span>
           <span class="text-cyan-300/80 hidden md:inline">— Todas as leituras, criações, edições e exclusões estão ocorrendo diretamente no banco remoto Turso</span>
           <code v-if="dbStatus.turso_url_masked" class="hidden lg:inline px-2 py-0.5 rounded bg-cyan-900/50 border border-cyan-700/50 text-[11px] text-cyan-200">{{ dbStatus.turso_url_masked }}</code>
         </div>
         <div class="flex items-center gap-2">
-          <button @click="openDbManager()" class="px-2.5 py-1 rounded-lg bg-cyan-900/60 hover:bg-cyan-800 text-cyan-100 border border-cyan-700/70 text-[11px] font-semibold transition">
-            ⚙️ Configurar / Sincronizar
+          <button type="button" @click="openDbManager()" class="px-2.5 py-1 rounded-lg bg-cyan-900/60 hover:bg-cyan-800 text-cyan-100 border border-cyan-700/70 text-[11px] font-semibold transition flex items-center gap-1.5">
+            <icone-admin name="settings" size="w-3.5 h-3.5"></icone-admin>
+            <span>Configurar / Sincronizar</span>
           </button>
-          <button @click="switchDatabaseTarget('local')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-emerald-300 border border-slate-700 text-[11px] font-semibold transition">
+          <button type="button" @click="switchDatabaseTarget('local')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-emerald-300 border border-slate-700 text-[11px] font-semibold transition">
             Voltar para Local
           </button>
         </div>
       </div>
 
       <!-- HEADER GLOBAL -->
-      <header class="bg-slate-900 border-b border-slate-800 px-4 sm:px-6 py-3.5 sm:py-4 flex flex-wrap items-center justify-between gap-3 sm:gap-4 sticky top-0 z-40 backdrop-blur-md bg-slate-900/90">
+      <header class="bg-shell-900 border-b border-shell-800 px-4 sm:px-6 py-3.5 sm:py-4 flex flex-wrap items-center justify-between gap-3 sm:gap-4 sticky top-0 z-40 backdrop-blur-md bg-shell-900/90">
         <div class="flex items-center space-x-3">
-          <div :class="dbTarget === 'turso' ? 'bg-cyan-600 shadow-cyan-500/25' : 'bg-emerald-600 shadow-emerald-500/20'" class="w-9 h-9 rounded-xl flex items-center justify-center font-bold text-white shadow-lg shrink-0 transition">
-            {{ dbTarget === 'turso' ? '☁️' : '⚡' }}
+          <div :class="dbTarget === 'turso' ? 'bg-cyan-600 shadow-cyan-500/25' : 'bg-emerald-600 shadow-emerald-500/20'" class="w-9 h-9 rounded-xl flex items-center justify-center text-white shadow-lg shrink-0 transition" aria-hidden="true">
+            <icone-admin :name="dbTarget === 'turso' ? 'cloud' : 'zap'" size="w-5 h-5"></icone-admin>
           </div>
           <div>
             <div class="flex flex-wrap items-center gap-2">
-              <span class="font-extrabold text-base tracking-tight text-white">Super Painel Global</span>
+              <h1 class="font-extrabold text-base tracking-tight text-white">Super Painel Global</h1>
               <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 uppercase tracking-wider">
                 Sem Restrição de Escopo
               </span>
@@ -137,7 +138,7 @@
 
         <div class="flex flex-wrap items-center justify-between sm:justify-end gap-2.5 w-full xl:w-auto">
           <!-- CHAVEADOR RÁPIDO DE BANCO: LOCAL <-> TURSO -->
-          <div class="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800 gap-1">
+          <div class="flex items-center bg-shell-950 p-1 rounded-xl border border-shell-800 gap-1">
             <button
               type="button"
               @click="switchDatabaseTarget('local')"
@@ -145,7 +146,7 @@
               class="px-2.5 py-1.5 rounded-lg text-xs transition flex items-center gap-1.5"
               title="Usar banco de dados SQLite local (backend/db.sqlite3)"
             >
-              <span>💻</span>
+              <icone-admin name="monitor" size="w-3.5 h-3.5"></icone-admin>
               <span>Local</span>
             </button>
             <button
@@ -155,11 +156,13 @@
               class="px-2.5 py-1.5 rounded-lg text-xs transition flex items-center gap-1.5"
               title="Usar banco de dados remoto Turso (libSQL HTTP)"
             >
-              <span>☁️</span>
+              <icone-admin name="cloud" size="w-3.5 h-3.5"></icone-admin>
               <span>Turso</span>
               <span
                 :class="dbStatus.turso_configured ? 'bg-cyan-400' : 'bg-amber-400'"
                 class="w-1.5 h-1.5 rounded-full"
+                :title="dbStatus.turso_configured ? 'Turso configurado' : 'Turso não configurado'"
+                aria-hidden="true"
               ></span>
             </button>
             <button
@@ -167,16 +170,20 @@
               @click="openDbManager()"
               class="px-2 py-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 text-xs transition"
               title="Configurar URL/Token do Turso, testar conexão, migrar e sincronizar dados"
+              aria-label="Abrir gerenciador de banco de dados"
             >
-              ⚙️
+              <icone-admin name="settings" size="w-4 h-4"></icone-admin>
             </button>
           </div>
           <!-- Filtro Opcional de Condomínio -->
-          <div class="flex items-center space-x-2 bg-slate-950 px-3 py-1.5 rounded-xl border border-slate-800 flex-1 sm:flex-initial min-w-0">
-            <span class="text-xs text-slate-400 shrink-0">🏢 Filtrar:</span>
-            <select v-model="filterCondominioId" @change="onFilterChange" class="bg-transparent text-xs text-slate-200 font-semibold focus:outline-none w-full sm:w-auto truncate">
-              <option value="" class="bg-slate-900">TODOS OS CONDOMÍNIOS (Global)</option>
-              <option v-for="c in condominiosList" :key="c.id" :value="c.id" class="bg-slate-900">{{ c.nome }} (ID: {{ c.id }})</option>
+          <div class="flex items-center space-x-2 bg-shell-950 px-3 py-1.5 rounded-xl border border-shell-800 flex-1 sm:flex-initial min-w-0">
+            <label for="admin-filter-condominio" class="text-xs text-slate-400 shrink-0 flex items-center gap-1.5">
+              <icone-admin name="building" size="w-3.5 h-3.5"></icone-admin>
+              <span>Filtrar:</span>
+            </label>
+            <select id="admin-filter-condominio" v-model="filterCondominioId" @change="onFilterChange" class="bg-transparent text-xs text-slate-200 font-semibold focus:outline-none w-full sm:w-auto truncate">
+              <option value="" class="bg-shell-900">TODOS OS CONDOMÍNIOS (Global)</option>
+              <option v-for="c in condominiosList" :key="c.id" :value="c.id" class="bg-shell-900">{{ c.nome }} (ID: {{ c.id }})</option>
             </select>
           </div>
 
@@ -186,7 +193,7 @@
               <span class="text-emerald-400 block font-mono text-[11px]">{{ user?.is_superuser ? 'ROOT / SUPERUSER' : 'USUÁRIO' }}</span>
             </div>
 
-            <button @click="logout" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-rose-950 text-slate-300 hover:text-rose-300 border border-slate-700 text-xs font-semibold transition">
+            <button type="button" @click="logout" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-rose-950 text-slate-300 hover:text-rose-300 border border-slate-700 text-xs font-semibold transition">
               Sair
             </button>
           </div>
@@ -194,17 +201,19 @@
       </header>
 
       <!-- BARRA DE NAVEGAÇÃO DE MÓDULOS -->
-      <nav class="bg-slate-900/60 border-b border-slate-800/80 px-4 sm:px-6 py-2.5 flex items-center space-x-2 overflow-x-auto text-xs">
-        <button 
-          v-for="tab in tabs" 
+      <nav class="bg-shell-900/60 border-b border-shell-800/80 px-4 sm:px-6 py-2.5 flex items-center space-x-2 overflow-x-auto text-xs" aria-label="Módulos do painel administrativo">
+        <button
+          v-for="tab in tabs"
           :key="tab.id"
+          type="button"
           @click="activeTab = tab.id; loadData()"
-          :class="activeTab === tab.id ? 'bg-emerald-600 text-white font-bold shadow' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'"
+          :class="activeTab === tab.id ? 'bg-brand-600 text-white font-bold shadow' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'"
+          :aria-current="activeTab === tab.id ? 'page' : null"
           class="px-3.5 py-1.5 rounded-xl transition flex items-center space-x-2 shrink-0"
         >
-          <span>{{ tab.icon }}</span>
+          <icone-admin :name="tab.icon" size="w-4 h-4"></icone-admin>
           <span>{{ tab.label }}</span>
-          <span v-if="counts[tab.id] !== undefined" class="ml-1.5 px-1.5 py-0.2 rounded-full text-[10px]" :class="activeTab === tab.id ? 'bg-emerald-800/80 text-emerald-100' : 'bg-slate-800 text-slate-400'">
+          <span v-if="counts[tab.id] !== undefined" class="ml-1.5 px-1.5 py-0.2 rounded-full text-[10px]" :class="activeTab === tab.id ? 'bg-brand-800/80 text-brand-100' : 'bg-slate-800 text-slate-400'">
             {{ counts[tab.id] }}
           </span>
         </button>
@@ -212,54 +221,60 @@
 
       <!-- ÁREA DE CONTEÚDO PRINCIPAL -->
       <main class="flex-1 p-3.5 sm:p-6 max-w-7xl w-full mx-auto space-y-5 sm:space-y-6">
-        
+
         <!-- Feedback Alertas -->
-        <div v-if="globalMsg" :class="globalMsgType === 'error' ? 'bg-rose-950/80 border-rose-800 text-rose-300' : 'bg-emerald-950/80 border-emerald-800 text-emerald-300'" class="p-4 rounded-2xl border text-xs flex items-center justify-between shadow-lg">
+        <div v-if="globalMsg" :role="globalMsgType === 'error' ? 'alert' : 'status'" :class="globalMsgType === 'error' ? 'bg-rose-950/80 border-rose-800 text-rose-300' : 'bg-emerald-950/80 border-emerald-800 text-emerald-300'" class="p-4 rounded-2xl border text-xs flex items-center justify-between shadow-lg">
           <div class="flex items-center space-x-2">
-            <span>{{ globalMsgType === 'error' ? '⚠️' : '✅' }}</span>
+            <icone-admin :name="globalMsgType === 'error' ? 'alert-triangle' : 'check-circle'" size="w-4 h-4"></icone-admin>
             <span>{{ globalMsg }}</span>
           </div>
-          <button @click="globalMsg = ''" class="text-sm font-bold ml-4">&times;</button>
+          <button type="button" @click="globalMsg = ''" class="text-slate-400 hover:text-white transition ml-4" aria-label="Fechar mensagem">
+            <icone-admin name="x" size="w-4 h-4"></icone-admin>
+          </button>
         </div>
 
         <!-- BARRA DE AÇÕES DO MÓDULO ATIVO -->
-        <div class="flex flex-col sm:flex-row items-center justify-between gap-4 bg-slate-900 border border-slate-800 p-4 rounded-2xl">
+        <div class="flex flex-col sm:flex-row items-center justify-between gap-4 bg-shell-900 border border-shell-800 p-4 rounded-2xl">
           <div class="flex items-center space-x-3 w-full sm:w-auto">
-            <input 
-              v-model="searchQuery" 
+            <label for="admin-search" class="sr-only">Buscar em {{ currentTabName }}</label>
+            <input
+              id="admin-search"
+              v-model="searchQuery"
               @input="loadData"
-              type="text" 
-              :placeholder="'Buscar em ' + currentTabName + '...'" 
-              class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 w-full sm:w-72"
+              type="text"
+              :placeholder="'Buscar em ' + currentTabName + '...'"
+              class="px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-brand-400 w-full sm:w-72"
             />
-            <button @click="loadData" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold">
+            <button type="button" @click="loadData" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold">
               Recarregar
             </button>
           </div>
 
           <div class="flex items-center justify-between sm:justify-end space-x-3 w-full sm:w-auto">
             <span class="text-xs text-slate-400 font-mono">Total no módulo: {{ items.length }}</span>
-            <button 
-              @click="openModal()" 
-              class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs shadow-lg shadow-emerald-600/20 transition flex items-center space-x-1"
+            <button
+              type="button"
+              @click="openModal()"
+              class="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white font-bold rounded-xl text-xs shadow-lg shadow-brand-600/20 transition flex items-center space-x-1.5"
             >
-              <span>+</span>
+              <icone-admin name="plus" size="w-4 h-4"></icone-admin>
               <span>Cadastrar Novo</span>
             </button>
           </div>
         </div>
 
         <!-- TABELA DE DADOS -->
-        <div class="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
+        <div class="bg-shell-900 border border-shell-800 rounded-2xl overflow-hidden shadow-xl">
           <div class="overflow-x-auto">
             <table class="w-full text-left text-xs border-collapse">
+              <caption class="sr-only">Listagem de {{ currentTabName }}</caption>
               <thead>
-                <tr class="bg-slate-950/80 border-b border-slate-800 text-slate-400 font-semibold uppercase tracking-wider text-[11px]">
-                  <th v-for="col in currentColumns" :key="col.key" class="p-3.5">{{ col.label }}</th>
-                  <th class="p-3.5 text-right">Ações</th>
+                <tr class="bg-shell-950/80 border-b border-shell-800 text-slate-400 font-semibold uppercase tracking-wider text-[11px]">
+                  <th v-for="col in currentColumns" :key="col.key" scope="col" class="p-3.5">{{ col.label }}</th>
+                  <th scope="col" class="p-3.5 text-right">Ações</th>
                 </tr>
               </thead>
-              <tbody class="divide-y divide-slate-800/60 text-slate-300">
+              <tbody class="divide-y divide-shell-800/60 text-slate-300">
                 <tr v-if="loading" class="text-center">
                   <td :colspan="currentColumns.length + 1" class="p-10 text-slate-500">
                     <span class="animate-pulse">Carregando registros sem restrição...</span>
@@ -279,8 +294,8 @@
                       </span>
                     </template>
                     <template v-else-if="col.key === 'responsavel'">
-                      <span v-if="item.responsavel" class="px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/30 font-bold text-[10px]">
-                        ★ Sim
+                      <span v-if="item.responsavel" class="px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/30 font-bold text-[10px] inline-flex items-center gap-1">
+                        <icone-admin name="star" size="w-3 h-3"></icone-admin> Sim
                       </span>
                       <span v-else class="text-slate-500">Não</span>
                     </template>
@@ -288,8 +303,8 @@
                       <span class="font-mono text-blue-400 font-medium">{{ item.fracao_ideal || '—' }}</span>
                     </template>
                     <template v-else-if="col.key === 'possui_senha'">
-                      <span v-if="item.possui_senha" class="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 font-bold text-[10px]">
-                        🔒 Salva
+                      <span v-if="item.possui_senha" class="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 font-bold text-[10px] inline-flex items-center gap-1">
+                        <icone-admin name="lock" size="w-3 h-3"></icone-admin> Salva
                       </span>
                       <span v-else class="text-slate-500 text-[11px]">Vazia</span>
                     </template>
@@ -298,10 +313,10 @@
                     </template>
                   </td>
                   <td class="p-3.5 text-right whitespace-nowrap space-x-2">
-                    <button @click="openModal(item)" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-medium transition">
+                    <button type="button" @click="openModal(item)" :aria-label="'Editar registro ' + (item.nome || item.identificador || item.username || item.id)" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-medium transition">
                       Editar
                     </button>
-                    <button @click="deleteItem(item)" class="px-2.5 py-1 rounded-lg bg-rose-950/60 hover:bg-rose-900 text-rose-300 border border-rose-800/60 text-[11px] font-medium transition">
+                    <button type="button" @click="deleteItem(item)" :aria-label="'Excluir registro ' + (item.nome || item.identificador || item.username || item.id)" class="px-2.5 py-1 rounded-lg bg-rose-950/60 hover:bg-rose-900 text-rose-300 border border-rose-800/60 text-[11px] font-medium transition">
                       Excluir
                     </button>
                   </td>
@@ -314,66 +329,66 @@
 
       <!-- MODAL GERENCIADOR DE BANCO DE DADOS (LOCAL <-> TURSO) -->
       <div v-if="showDbModal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-        <div class="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-2xl overflow-hidden shadow-2xl flex flex-col max-h-[92vh]">
-          <div class="p-4 sm:p-5 border-b border-slate-800 flex items-center justify-between bg-slate-950">
+        <div id="db-modal-dialog" ref="dbModalRef" role="dialog" aria-modal="true" aria-labelledby="db-modal-title" tabindex="-1" class="bg-shell-900 border border-shell-800 rounded-3xl w-full max-w-2xl overflow-hidden shadow-2xl flex flex-col max-h-[92vh] focus:outline-none">
+          <div class="p-4 sm:p-5 border-b border-shell-800 flex items-center justify-between bg-shell-950">
             <div class="flex items-center gap-2.5">
-              <span class="text-lg">🗄️</span>
+              <span class="text-brand-300 shrink-0"><icone-admin name="database" size="w-5 h-5"></icone-admin></span>
               <div>
-                <h3 class="font-bold text-sm text-white">Gerenciador de Banco de Dados — Local (SQLite) &amp; Turso Cloud</h3>
+                <h3 id="db-modal-title" class="font-bold text-sm text-white">Gerenciador de Banco de Dados — Local (SQLite) &amp; Turso Cloud</h3>
                 <p class="text-[11px] text-slate-400">Configure as credenciais do Turso e alterne entre os bancos com 1 clique sem reiniciar o servidor</p>
               </div>
             </div>
-            <button @click="showDbModal = false" class="text-slate-400 hover:text-white text-lg font-bold">&times;</button>
+            <button type="button" @click="closeDbModal()" :disabled="dbBusy" aria-label="Fechar janela" class="rounded-lg p-1 text-slate-400 hover:text-white transition disabled:cursor-not-allowed disabled:opacity-40"><icone-admin name="x" size="w-4 h-4"></icone-admin></button>
           </div>
 
           <div class="p-4 sm:p-5 space-y-4 text-xs overflow-y-auto flex-1">
             <!-- Feedback interno do modal de banco -->
             <div v-if="dbModalMsg" :class="dbModalMsgType === 'error' ? 'bg-rose-950/90 border-rose-800 text-rose-300' : 'bg-emerald-950/90 border-emerald-800 text-emerald-300'" class="p-3.5 rounded-2xl border flex items-start justify-between gap-2">
               <div class="space-y-1">
-                <div class="font-semibold">{{ dbModalMsgType === 'error' ? '⚠️ Atenção' : '✅ Operação concluída' }}</div>
+                <div class="font-semibold">{{ dbModalMsgType === 'error' ? 'Atenção' : 'Operação concluída' }}</div>
                 <div>{{ dbModalMsg }}</div>
               </div>
-              <button @click="dbModalMsg = ''" class="font-bold text-sm">&times;</button>
+              <button type="button" @click="dbModalMsg = ''" aria-label="Fechar mensagem" class="rounded-lg p-1 font-bold text-sm hover:text-white transition"><icone-admin name="x" size="w-3.5 h-3.5"></icone-admin></button>
             </div>
 
             <!-- Cards de Status Comparativo (Local vs Turso) -->
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <!-- Card SQLite Local -->
-              <div :class="dbTarget === 'local' ? 'border-emerald-500/70 bg-emerald-950/15' : 'border-slate-800 bg-slate-950/70'" class="p-3.5 rounded-2xl border space-y-2">
+              <div :class="dbTarget === 'local' ? 'border-emerald-500/70 bg-emerald-950/15' : 'border-shell-800 bg-shell-950/70'" class="p-3.5 rounded-2xl border space-y-2">
                 <div class="flex items-center justify-between">
-                  <span class="font-bold text-white flex items-center gap-1.5">💻 SQLite Local</span>
+                  <span class="font-bold text-white flex items-center gap-1.5"><icone-admin name="monitor" size="w-4 h-4"></icone-admin> SQLite Local</span>
                   <span v-if="dbTarget === 'local'" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">EM USO NO PAINEL</span>
                 </div>
                 <p class="text-[11px] text-slate-400 font-mono truncate" :title="dbStatus.sqlite_path">{{ dbStatus.sqlite_path || 'backend/db.sqlite3' }}</p>
-                <div v-if="dbStatus.local_probe" class="pt-1 border-t border-slate-800/80 text-[11px] space-y-1">
+                <div v-if="dbStatus.local_probe" class="pt-1 border-t border-shell-800/80 text-[11px] space-y-1">
                   <div class="flex justify-between text-slate-300">
                     <span>Status:</span>
                     <span class="text-emerald-400 font-semibold">Conectado ({{ dbStatus.local_probe.latency_ms }} ms)</span>
                   </div>
                   <div v-if="dbStatus.local_probe.counts" class="text-slate-400">
-                    🏢 {{ dbStatus.local_probe.counts.condominios ?? 0 }} cond. · 🚪 {{ dbStatus.local_probe.counts.unidades ?? 0 }} unid. · 👥 {{ dbStatus.local_probe.counts.pessoas ?? 0 }} pessoas
+                    {{ dbStatus.local_probe.counts.condominios ?? 0 }} cond. · {{ dbStatus.local_probe.counts.unidades ?? 0 }} unid. · {{ dbStatus.local_probe.counts.pessoas ?? 0 }} pessoas
                   </div>
                 </div>
                 <button
                   type="button"
                   @click="switchDatabaseTarget('local')"
                   :disabled="dbTarget === 'local'"
-                  class="w-full mt-1 py-1.5 rounded-xl bg-slate-800 hover:bg-emerald-700 text-slate-200 hover:text-white font-semibold text-[11px] transition disabled:opacity-40"
+                  class="w-full mt-1 py-1.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-semibold text-[11px] transition disabled:opacity-40"
                 >
-                  {{ dbTarget === 'local' ? '✓ Selecionado no Painel' : 'Usar Banco Local Agora' }}
+                  {{ dbTarget === 'local' ? 'Selecionado no Painel' : 'Usar Banco Local Agora' }}
                 </button>
               </div>
 
               <!-- Card Turso Cloud -->
-              <div :class="dbTarget === 'turso' ? 'border-cyan-500/70 bg-cyan-950/20' : 'border-slate-800 bg-slate-950/70'" class="p-3.5 rounded-2xl border space-y-2">
+              <div :class="dbTarget === 'turso' ? 'border-cyan-500/70 bg-cyan-950/20' : 'border-shell-800 bg-shell-950/70'" class="p-3.5 rounded-2xl border space-y-2">
                 <div class="flex items-center justify-between">
-                  <span class="font-bold text-white flex items-center gap-1.5">☁️ Turso Cloud (libSQL)</span>
+                  <span class="font-bold text-white flex items-center gap-1.5"><icone-admin name="cloud" size="w-4 h-4"></icone-admin> Turso Cloud (libSQL)</span>
                   <span v-if="dbTarget === 'turso'" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">EM USO NO PAINEL</span>
                 </div>
                 <p class="text-[11px] text-slate-400 font-mono truncate" :title="dbStatus.turso_url_masked">
                   {{ dbStatus.turso_url_masked || 'Não configurado ainda' }}
                 </p>
-                <div v-if="dbStatus.turso_probe" class="pt-1 border-t border-slate-800/80 text-[11px] space-y-1">
+                <div v-if="dbStatus.turso_probe" class="pt-1 border-t border-shell-800/80 text-[11px] space-y-1">
                   <div class="flex justify-between text-slate-300">
                     <span>Status:</span>
                     <span v-if="dbStatus.turso_probe.connected" class="text-cyan-400 font-semibold">
@@ -382,7 +397,7 @@
                     <span v-else class="text-rose-400 font-semibold">Desconectado</span>
                   </div>
                   <div v-if="dbStatus.turso_probe.connected && dbStatus.turso_probe.has_schema" class="text-slate-400">
-                    🏢 {{ dbStatus.turso_probe.counts?.condominios ?? 0 }} cond. · 🚪 {{ dbStatus.turso_probe.counts?.unidades ?? 0 }} unid. · 👥 {{ dbStatus.turso_probe.counts?.pessoas ?? 0 }} pessoas
+                    {{ dbStatus.turso_probe.counts?.condominios ?? 0 }} cond. · {{ dbStatus.turso_probe.counts?.unidades ?? 0 }} unid. · {{ dbStatus.turso_probe.counts?.pessoas ?? 0 }} pessoas
                   </div>
                   <div v-else-if="dbStatus.turso_probe.connected && !dbStatus.turso_probe.has_schema" class="text-amber-300">
                     Banco conectado, mas ainda sem tabelas ({{ dbStatus.turso_probe.tables_count }} tabelas). Clique em "Criar/Atualizar Tabelas".
@@ -397,45 +412,45 @@
                   :disabled="!dbStatus.turso_configured || dbTarget === 'turso'"
                   class="w-full mt-1 py-1.5 rounded-xl bg-cyan-700 hover:bg-cyan-600 text-white font-semibold text-[11px] transition disabled:opacity-40"
                 >
-                  {{ dbTarget === 'turso' ? '✓ Selecionado no Painel' : (dbStatus.turso_configured ? 'Usar Turso Cloud Agora' : 'Configure abaixo primeiro') }}
+                  {{ dbTarget === 'turso' ? 'Selecionado no Painel' : (dbStatus.turso_configured ? 'Usar Turso Cloud Agora' : 'Configure abaixo primeiro') }}
                 </button>
               </div>
             </div>
 
             <!-- Formulário de Credenciais do Turso -->
-            <div class="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-3">
+            <div class="p-4 rounded-2xl bg-shell-950 border border-shell-800 space-y-3">
               <div class="flex items-center justify-between">
-                <span class="font-bold text-cyan-400 uppercase tracking-wider text-[11px]">🔑 Credenciais de Conexão do Turso</span>
-                <span v-if="dbStatus.credentials_source === 'env'" class="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">Lendo do arquivo .env</span>
+                <span class="font-bold text-cyan-400 uppercase tracking-wider text-[11px] inline-flex items-center gap-1.5"><icone-admin name="key" size="w-3.5 h-3.5"></icone-admin> Credenciais de Conexão do Turso</span>
+                <span v-if="dbStatus.credentials_source === 'env'" class="text-[10px] px-2 py-0.5 rounded-full bg-shell-800 text-slate-300">Lendo do arquivo .env</span>
                 <span v-else-if="dbStatus.credentials_source === 'painel_local'" class="text-[10px] px-2 py-0.5 rounded-full bg-cyan-950 text-cyan-300 border border-cyan-800">Salvo em .turso_local.json</span>
               </div>
 
               <div>
-                <label class="block font-medium text-slate-300 mb-1">Database URL do Turso *</label>
-                <input
+                <label for="dbTursoUrl" class="block font-medium text-slate-300 mb-1">Database URL do Turso *</label>
+                <input id="dbTursoUrl"
                   v-model="dbForm.turso_url"
                   type="text"
                   placeholder="libsql://nome-do-banco-sua-org.turso.io"
-                  class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white font-mono focus:outline-none focus:border-cyan-500"
+                  class="w-full px-3 py-2 rounded-xl bg-shell-900 border border-shell-800 text-white font-mono focus:outline-none focus:border-brand-400"
                 />
               </div>
 
               <div>
-                <label class="block font-medium text-slate-300 mb-1">
+                <label for="dbTursoAuthToken" class="block font-medium text-slate-300 mb-1">
                   Auth Token (JWT do Turso) *
                   <span v-if="dbStatus.has_auth_token && !dbForm.turso_auth_token" class="text-emerald-400 text-[10px] ml-1">(Token já salvo — deixe em branco para manter)</span>
                 </label>
-                <input
+                <input id="dbTursoAuthToken"
                   v-model="dbForm.turso_auth_token"
                   type="password"
                   :placeholder="dbStatus.has_auth_token ? '•••••••••••••••• (já salvo, preencha apenas para trocar)' : 'eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9...'"
-                  class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white font-mono focus:outline-none focus:border-cyan-500"
+                  class="w-full px-3 py-2 rounded-xl bg-shell-900 border border-shell-800 text-white font-mono focus:outline-none focus:border-brand-400"
                 />
               </div>
 
               <div class="pt-1">
-                <label class="flex items-center space-x-2 text-slate-300 cursor-pointer">
-                  <input v-model="dbForm.make_global_default" type="checkbox" class="rounded border-slate-700 text-cyan-500 focus:ring-cyan-500" />
+                <label for="dbMakeGlobalDefault" class="flex items-center space-x-2 text-slate-300 cursor-pointer">
+                  <input id="dbMakeGlobalDefault" v-model="dbForm.make_global_default" type="checkbox" class="rounded border-shell-800 text-brand-500 focus:ring-brand-500" />
                   <span>Definir também como banco padrão para o <strong>Frontend Principal (:5173)</strong> enquanto estiver rodando localmente</span>
                 </label>
                 <p class="text-[11px] text-slate-500 mt-1 pl-6">
@@ -449,17 +464,17 @@
                     type="button"
                     @click="testTursoConnection"
                     :disabled="dbBusy"
-                    class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 font-semibold transition disabled:opacity-50"
+                    class="px-3.5 py-2 rounded-xl bg-shell-800 hover:bg-shell-700 text-cyan-300 border border-shell-800 font-semibold transition disabled:opacity-50"
                   >
-                    {{ dbBusyAction === 'test' ? 'Testando...' : '🔌 Testar Conexão' }}
+                    {{ dbBusyAction === 'test' ? 'Testando...' : 'Testar Conexão' }}
                   </button>
                   <button
                     type="button"
                     @click="probeDatabases"
                     :disabled="dbBusy"
-                    class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 font-semibold transition disabled:opacity-50"
+                    class="px-3 py-2 rounded-xl bg-shell-800 hover:bg-shell-700 text-slate-300 border border-shell-800 font-semibold transition disabled:opacity-50"
                   >
-                    🔄 Atualizar Diagnóstico
+                    Atualizar Diagnóstico
                   </button>
                 </div>
 
@@ -469,22 +484,22 @@
                   :disabled="dbBusy"
                   class="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold shadow-lg shadow-cyan-600/25 transition disabled:opacity-50"
                 >
-                  {{ dbBusyAction === 'save' ? 'Salvando...' : '💾 Salvar Configuração Turso' }}
+                  {{ dbBusyAction === 'save' ? 'Salvando...' : 'Salvar Configuração Turso' }}
                 </button>
               </div>
             </div>
 
             <!-- Ferramentas Rápidas de Estrutura e Sincronização -->
-            <div v-if="dbStatus.turso_configured" class="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-3">
-              <span class="block font-bold text-amber-300 uppercase tracking-wider text-[11px]">🛠️ Manutenção &amp; Sincronização Local ↔ Turso</span>
+            <div v-if="dbStatus.turso_configured" class="p-4 rounded-2xl bg-shell-950 border border-shell-800 space-y-3">
+              <span class="inline-flex items-center gap-1.5 font-bold text-brand-300 uppercase tracking-wider text-[11px]"><icone-admin name="settings" size="w-3.5 h-3.5"></icone-admin> Manutenção &amp; Sincronização Local ↔ Turso</span>
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <button
                   type="button"
                   @click="migrateTursoSchema"
                   :disabled="dbBusy"
-                  class="p-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-left transition disabled:opacity-50"
+                  class="p-2.5 rounded-xl bg-shell-900 hover:bg-shell-700 border border-shell-800 text-left transition disabled:opacity-50"
                 >
-                  <div class="font-bold text-white mb-0.5">🧱 Criar/Atualizar Tabelas</div>
+                  <div class="font-bold text-white mb-0.5">Criar/Atualizar Tabelas</div>
                   <div class="text-[10px] text-slate-400">Roda <code>migrate</code> no Turso e garante acesso do Superuser</div>
                 </button>
 
@@ -492,9 +507,9 @@
                   type="button"
                   @click="syncDatabases('local_to_turso')"
                   :disabled="dbBusy"
-                  class="p-2.5 rounded-xl bg-slate-900 hover:bg-cyan-950/60 border border-slate-700 hover:border-cyan-700 text-left transition disabled:opacity-50"
+                  class="p-2.5 rounded-xl bg-shell-900 hover:bg-brand-950/60 border border-shell-800 hover:border-brand-600 text-left transition disabled:opacity-50"
                 >
-                  <div class="font-bold text-cyan-300 mb-0.5">⬆️ Enviar Local → Turso</div>
+                  <div class="font-bold text-brand-300 mb-0.5">Enviar Local → Turso</div>
                   <div class="text-[10px] text-slate-400">Copia condomínios, moradores e financeiro do SQLite para o Turso</div>
                 </button>
 
@@ -502,16 +517,16 @@
                   type="button"
                   @click="syncDatabases('turso_to_local')"
                   :disabled="dbBusy"
-                  class="p-2.5 rounded-xl bg-slate-900 hover:bg-emerald-950/60 border border-slate-700 hover:border-emerald-700 text-left transition disabled:opacity-50"
+                  class="p-2.5 rounded-xl bg-shell-900 hover:bg-brand-950/60 border border-shell-800 hover:border-brand-600 text-left transition disabled:opacity-50"
                 >
-                  <div class="font-bold text-emerald-300 mb-0.5">⬇️ Baixar Turso → Local</div>
+                  <div class="font-bold text-brand-300 mb-0.5">Baixar Turso → Local</div>
                   <div class="text-[10px] text-slate-400">Traz os dados atuais do Turso em produção para o SQLite local</div>
                 </button>
               </div>
             </div>
           </div>
 
-          <div class="p-4 border-t border-slate-800 bg-slate-950 flex items-center justify-between">
+          <div class="p-4 border-t border-shell-800 bg-shell-950 flex items-center justify-between">
             <button
               v-if="dbStatus.credentials_source === 'painel_local'"
               type="button"
@@ -522,7 +537,7 @@
               Remover credenciais salvas
             </button>
             <span v-else></span>
-            <button type="button" @click="showDbModal = false" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold transition">
+            <button type="button" @click="closeDbModal()" :disabled="dbBusy" class="px-4 py-2 rounded-xl bg-shell-800 hover:bg-shell-700 text-white text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-40">
               Fechar
             </button>
           </div>
@@ -531,17 +546,17 @@
 
       <!-- MODAL DE CADASTRO/EDIÇÃO GENÉRICO DINÂMICO -->
       <div v-if="showModal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-        <div class="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
-          <div class="p-4 sm:p-5 border-b border-slate-800 flex items-center justify-between bg-slate-950">
-            <h3 class="font-bold text-sm text-white">
+        <div id="form-modal-dialog" ref="formModalRef" role="dialog" aria-modal="true" aria-labelledby="form-modal-title" tabindex="-1" class="bg-shell-900 border border-shell-800 rounded-3xl w-full max-w-xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh] focus:outline-none">
+          <div class="p-4 sm:p-5 border-b border-shell-800 flex items-center justify-between bg-shell-950">
+            <h3 id="form-modal-title" class="font-bold text-sm text-white">
               {{ isEditing ? 'Editar ' + currentTabName : 'Novo ' + currentTabName }} (Acesso Irrestrito)
             </h3>
-            <button @click="showModal = false" class="text-slate-400 hover:text-white text-lg font-bold">&times;</button>
+            <button type="button" @click="closeFormModal()" :disabled="saving" aria-label="Fechar janela" class="rounded-lg p-1 text-slate-400 hover:text-white transition disabled:cursor-not-allowed disabled:opacity-40"><icone-admin name="x" size="w-4 h-4"></icone-admin></button>
           </div>
 
           <!-- Erro DENTRO do Modal -->
-          <div v-if="modalError" class="m-5 mb-0 p-3 rounded-xl bg-rose-950 border border-rose-800 text-rose-300 text-xs">
-            ⚠️ {{ modalError }}
+          <div v-if="modalError" role="alert" class="m-5 mb-0 p-3 rounded-xl bg-rose-950 border border-rose-800 text-rose-300 text-xs">
+            {{ modalError }}
           </div>
 
           <form @submit.prevent="saveForm" class="p-4 sm:p-5 space-y-4 text-xs overflow-y-auto flex-1">
@@ -551,45 +566,45 @@
             <!-- 1. CONDOMÍNIOS -->
             <template v-if="activeTab === 'condominios'">
               <div>
-                <label class="block font-medium text-slate-300 mb-1">Nome do Condomínio *</label>
-                <input v-model="form.nome" required type="text" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white focus:outline-none focus:border-emerald-500" />
+                <label for="form-cond-nome" class="block font-medium text-slate-300 mb-1">Nome do Condomínio *</label>
+                <input id="form-cond-nome" v-model="form.nome" required type="text" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white focus:outline-none focus:border-brand-400" />
               </div>
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label class="block font-medium text-slate-300 mb-1">CNPJ</label>
-                  <input v-model="form.cnpj" type="text" placeholder="00.000.000/0000-00" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono" />
+                  <label for="form-cond-cnpj" class="block font-medium text-slate-300 mb-1">CNPJ</label>
+                  <input id="form-cond-cnpj" v-model="form.cnpj" type="text" placeholder="00.000.000/0000-00" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white font-mono" />
                 </div>
                 <div>
-                  <label class="block font-medium text-slate-300 mb-1">CEP</label>
-                  <input v-model="form.cep" type="text" placeholder="00000-000" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono" />
+                  <label for="form-cond-cep" class="block font-medium text-slate-300 mb-1">CEP</label>
+                  <input id="form-cond-cep" v-model="form.cep" type="text" placeholder="00000-000" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white font-mono" />
                 </div>
               </div>
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div class="sm:col-span-2">
-                  <label class="block font-medium text-slate-300 mb-1">Endereço *</label>
-                  <input v-model="form.endereco" required type="text" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+                  <label for="form-cond-endereco" class="block font-medium text-slate-300 mb-1">Endereço *</label>
+                  <input id="form-cond-endereco" v-model="form.endereco" required type="text" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white" />
                 </div>
                 <div>
-                  <label class="block font-medium text-slate-300 mb-1">Número</label>
-                  <input v-model="form.numero" type="text" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+                  <label for="form-cond-numero" class="block font-medium text-slate-300 mb-1">Número</label>
+                  <input id="form-cond-numero" v-model="form.numero" type="text" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white" />
                 </div>
               </div>
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label class="block font-medium text-slate-300 mb-1">Complemento</label>
-                  <input v-model="form.complemento" type="text" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+                  <label for="form-cond-complemento" class="block font-medium text-slate-300 mb-1">Complemento</label>
+                  <input id="form-cond-complemento" v-model="form.complemento" type="text" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white" />
                 </div>
                 <div>
-                  <label class="block font-medium text-slate-300 mb-1">Cidade</label>
-                  <input v-model="form.cidade" type="text" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+                  <label for="form-cond-cidade" class="block font-medium text-slate-300 mb-1">Cidade</label>
+                  <input id="form-cond-cidade" v-model="form.cidade" type="text" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white" />
                 </div>
                 <div>
-                  <label class="block font-medium text-slate-300 mb-1">UF</label>
-                  <input v-model="form.uf" maxlength="2" type="text" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white uppercase font-mono" />
+                  <label for="form-cond-uf" class="block font-medium text-slate-300 mb-1">UF</label>
+                  <input id="form-cond-uf" v-model="form.uf" maxlength="2" type="text" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white uppercase font-mono" />
                 </div>
               </div>
               <div class="flex items-center space-x-2 pt-1">
-                <input id="condAtivo" v-model="form.ativo" type="checkbox" class="rounded border-slate-700 text-emerald-600 focus:ring-emerald-500" />
+                <input id="condAtivo" v-model="form.ativo" type="checkbox" class="rounded border-shell-800 text-brand-600 focus:ring-brand-500" />
                 <label for="condAtivo" class="text-slate-300">Condomínio Ativo</label>
               </div>
             </template>
@@ -597,85 +612,85 @@
             <!-- 2. UNIDADES -->
             <template v-else-if="activeTab === 'unidades'">
               <div>
-                <label class="block font-medium text-slate-300 mb-1">Condomínio *</label>
-                <select v-model="form.condominio" required class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white">
+                <label for="form-unid-condominio" class="block font-medium text-slate-300 mb-1">Condomínio *</label>
+                <select id="form-unid-condominio" v-model="form.condominio" required class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white">
                   <option v-for="c in condominiosList" :key="c.id" :value="c.id">{{ c.nome }}</option>
                 </select>
               </div>
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label class="block font-medium text-slate-300 mb-1">Identificador (ex: Apto 101) *</label>
-                  <input v-model="form.identificador" required type="text" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white uppercase" />
+                  <label for="form-unid-identificador" class="block font-medium text-slate-300 mb-1">Identificador (ex: Apto 101) *</label>
+                  <input id="form-unid-identificador" v-model="form.identificador" required type="text" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white uppercase" />
                 </div>
                 <div>
-                  <label class="block font-medium text-slate-300 mb-1">Bloco / Torre</label>
-                  <input v-model="form.bloco_torre" type="text" placeholder="Torre A" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white uppercase" />
+                  <label for="form-unid-bloco" class="block font-medium text-slate-300 mb-1">Bloco / Torre</label>
+                  <input id="form-unid-bloco" v-model="form.bloco_torre" type="text" placeholder="Torre A" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white uppercase" />
                 </div>
               </div>
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label class="block font-medium text-slate-300 mb-1">Fração Ideal (Rateio Financeiro)</label>
-                  <input v-model="form.fracao_ideal" step="0.000001" type="number" placeholder="0.025000" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono" />
+                  <label for="form-unid-fracao" class="block font-medium text-slate-300 mb-1">Fração Ideal (Rateio Financeiro)</label>
+                  <input id="form-unid-fracao" v-model="form.fracao_ideal" step="0.000001" type="number" placeholder="0.025000" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white font-mono" />
                 </div>
                 <div>
-                  <label class="block font-medium text-slate-300 mb-1">Área Privativa (m²)</label>
-                  <input v-model="form.area_privativa" step="0.01" type="number" placeholder="85.50" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono" />
+                  <label for="form-unid-area" class="block font-medium text-slate-300 mb-1">Área Privativa (m²)</label>
+                  <input id="form-unid-area" v-model="form.area_privativa" step="0.01" type="number" placeholder="85.50" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white font-mono" />
                 </div>
               </div>
               <div>
-                <label class="block font-medium text-slate-300 mb-1">Observações</label>
-                <textarea v-model="form.observacoes" rows="2" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white"></textarea>
+                <label for="form-unid-observacoes" class="block font-medium text-slate-300 mb-1">Observações</label>
+                <textarea id="form-unid-observacoes" v-model="form.observacoes" rows="2" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white"></textarea>
               </div>
             </template>
 
             <!-- 3. PESSOAS -->
             <template v-else-if="activeTab === 'pessoas'">
               <div>
-                <label class="block font-medium text-slate-300 mb-1">Nome Completo *</label>
-                <input v-model="form.nome" required type="text" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+                <label for="form-pessoa-nome" class="block font-medium text-slate-300 mb-1">Nome Completo *</label>
+                <input id="form-pessoa-nome" v-model="form.nome" required type="text" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white" />
               </div>
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label class="block font-medium text-slate-300 mb-1">CPF</label>
-                  <input v-model="form.cpf" type="text" placeholder="000.000.000-00" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono" />
+                  <label for="form-pessoa-cpf" class="block font-medium text-slate-300 mb-1">CPF</label>
+                  <input id="form-pessoa-cpf" v-model="form.cpf" type="text" placeholder="000.000.000-00" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white font-mono" />
                 </div>
                 <div>
-                  <label class="block font-medium text-slate-300 mb-1">Telefone / Celular</label>
-                  <input v-model="form.telefone" type="text" placeholder="(11) 99999-9999" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono" />
+                  <label for="form-pessoa-telefone" class="block font-medium text-slate-300 mb-1">Telefone / Celular</label>
+                  <input id="form-pessoa-telefone" v-model="form.telefone" type="text" placeholder="(11) 99999-9999" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white font-mono" />
                 </div>
               </div>
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label class="block font-medium text-slate-300 mb-1">E-mail</label>
-                  <input v-model="form.email" type="email" placeholder="email@dominio.com" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+                  <label for="form-pessoa-email" class="block font-medium text-slate-300 mb-1">E-mail</label>
+                  <input id="form-pessoa-email" v-model="form.email" type="email" placeholder="email@dominio.com" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white" />
                 </div>
                 <div>
-                  <label class="block font-medium text-slate-300 mb-1">Data de Nascimento</label>
-                  <input v-model="form.data_nascimento" type="date" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+                  <label for="form-pessoa-nascimento" class="block font-medium text-slate-300 mb-1">Data de Nascimento</label>
+                  <input id="form-pessoa-nascimento" v-model="form.data_nascimento" type="date" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white" />
                 </div>
               </div>
 
               <!-- SELEÇÃO DE CONDOMÍNIO E UNIDADE DA PESSOA -->
-              <div class="p-4 bg-slate-950/80 rounded-2xl border border-slate-800 space-y-3 mt-2">
+              <div class="p-4 bg-shell-950/80 rounded-2xl border border-shell-800 space-y-3 mt-2">
                 <div class="flex items-center justify-between">
-                  <span class="text-xs font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
-                    <span>🏢</span> Condomínio & Unidade da Pessoa
+                  <span class="text-xs font-bold text-brand-300 uppercase tracking-wider flex items-center gap-1.5">
+                    <icone-admin name="building" size="w-4 h-4"></icone-admin> Condomínio & Unidade da Pessoa
                   </span>
                   <span class="text-[11px] text-slate-400">Atribuir / Alterar Residência</span>
                 </div>
 
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div>
-                    <label class="block font-medium text-slate-300 mb-1">Selecionar Condomínio</label>
-                    <select v-model="form.condominio_id" @change="onPessoaCondominioChange" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white focus:outline-none focus:border-emerald-500">
+                    <label for="form-pessoa-condominio" class="block font-medium text-slate-300 mb-1">Selecionar Condomínio</label>
+                    <select id="form-pessoa-condominio" v-model="form.condominio_id" @change="onPessoaCondominioChange" class="w-full px-3 py-2 rounded-xl bg-shell-900 border border-shell-800 text-white focus:outline-none focus:border-brand-400">
                       <option :value="null">-- Nenhum / Deixar sem vínculo --</option>
                       <option v-for="c in condominiosList" :key="c.id" :value="c.id">{{ c.nome }}</option>
                     </select>
                   </div>
 
                   <div>
-                    <label class="block font-medium text-slate-300 mb-1">Unidade Habitacional</label>
-                    <select v-model="form.unidade_id" :disabled="!form.condominio_id" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white focus:outline-none focus:border-emerald-500 disabled:opacity-40">
+                    <label for="form-pessoa-unidade" class="block font-medium text-slate-300 mb-1">Unidade Habitacional</label>
+                    <select id="form-pessoa-unidade" v-model="form.unidade_id" :disabled="!form.condominio_id" class="w-full px-3 py-2 rounded-xl bg-shell-900 border border-shell-800 text-white focus:outline-none focus:border-brand-400 disabled:opacity-40">
                       <option :value="null">-- Selecione a Unidade --</option>
                       <option v-for="u in unidadesFiltradasPessoa" :key="u.id" :value="u.id">
                         {{ u.identificador }} {{ u.bloco_torre ? `(Bloco ${u.bloco_torre})` : '' }}
@@ -684,10 +699,10 @@
                   </div>
                 </div>
 
-                <div v-if="form.unidade_id" class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-800">
+                <div v-if="form.unidade_id" class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-shell-800">
                   <div>
-                    <label class="block font-medium text-slate-300 mb-1">Tipo de Vínculo</label>
-                    <select v-model="form.tipo_vinculo" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white">
+                    <label for="form-pessoa-tipo-vinculo" class="block font-medium text-slate-300 mb-1">Tipo de Vínculo</label>
+                    <select id="form-pessoa-tipo-vinculo" v-model="form.tipo_vinculo" class="w-full px-3 py-2 rounded-xl bg-shell-900 border border-shell-800 text-white">
                       <option value="MORADOR">Morador / Dependente</option>
                       <option value="PROPRIETARIO">Proprietário</option>
                       <option value="INQUILINO">Inquilino</option>
@@ -696,7 +711,7 @@
                   </div>
 
                   <div class="flex items-center space-x-2 pt-1 sm:pt-6">
-                    <input id="pessoaResp" v-model="form.responsavel" type="checkbox" class="rounded border-slate-700 text-emerald-600 focus:ring-emerald-500" />
+                    <input id="pessoaResp" v-model="form.responsavel" type="checkbox" class="rounded border-shell-800 text-brand-600 focus:ring-brand-500" />
                     <label for="pessoaResp" class="text-amber-300 font-bold">Responsável Financeiro/Legal</label>
                   </div>
                 </div>
@@ -706,29 +721,29 @@
             <!-- 4. VÍNCULOS UNIDADE -->
             <template v-else-if="activeTab === 'vinculos-unidade'">
               <div>
-                <label class="block font-medium text-slate-300 mb-1">Pessoa *</label>
-                <select v-model="form.pessoa" required class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white">
+                <label for="form-vinc-pessoa" class="block font-medium text-slate-300 mb-1">Pessoa *</label>
+                <select id="form-vinc-pessoa" v-model="form.pessoa" required class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white">
                   <option v-for="p in pessoasList" :key="p.id" :value="p.id">{{ p.nome }} (CPF: {{ p.cpf || 'Sem CPF' }})</option>
                 </select>
               </div>
               <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div>
-                  <label class="block font-medium text-slate-300 mb-1">Filtrar por Condomínio</label>
-                  <select v-model="form.condominio_id" @change="onVinculoCondominioChange" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white">
+                  <label for="form-vinc-condominio" class="block font-medium text-slate-300 mb-1">Filtrar por Condomínio</label>
+                  <select id="form-vinc-condominio" v-model="form.condominio_id" @change="onVinculoCondominioChange" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white">
                     <option :value="null">-- Todos os Condomínios --</option>
                     <option v-for="c in condominiosList" :key="c.id" :value="c.id">{{ c.nome }}</option>
                   </select>
                 </div>
                 <div>
-                  <label class="block font-medium text-slate-300 mb-1">Unidade Habitacional *</label>
-                  <select v-model="form.unidade" required class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white">
+                  <label for="form-vinc-unidade" class="block font-medium text-slate-300 mb-1">Unidade Habitacional *</label>
+                  <select id="form-vinc-unidade" v-model="form.unidade" required class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white">
                     <option v-for="u in unidadesFiltradasVinculo" :key="u.id" :value="u.id">{{ u.identificador }} ({{ u.condominio_nome }})</option>
                   </select>
                 </div>
               </div>
               <div>
-                <label class="block font-medium text-slate-300 mb-1">Tipo de Vínculo *</label>
-                <select v-model="form.tipo" required class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white">
+                <label for="form-vinc-tipo" class="block font-medium text-slate-300 mb-1">Tipo de Vínculo *</label>
+                <select id="form-vinc-tipo" v-model="form.tipo" required class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white">
                   <option value="PROPRIETARIO">Proprietário</option>
                   <option value="INQUILINO">Inquilino</option>
                   <option value="MORADOR">Morador / Dependente</option>
@@ -737,16 +752,16 @@
               </div>
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label class="block font-medium text-slate-300 mb-1">Data Início *</label>
-                  <input v-model="form.data_inicio" required type="date" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+                  <label for="form-vinc-inicio" class="block font-medium text-slate-300 mb-1">Data Início *</label>
+                  <input id="form-vinc-inicio" v-model="form.data_inicio" required type="date" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white" />
                 </div>
                 <div>
-                  <label class="block font-medium text-slate-300 mb-1">Data Fim (em branco se ativo)</label>
-                  <input v-model="form.data_fim" type="date" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+                  <label for="form-vinc-fim" class="block font-medium text-slate-300 mb-1">Data Fim (em branco se ativo)</label>
+                  <input id="form-vinc-fim" v-model="form.data_fim" type="date" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white" />
                 </div>
               </div>
               <div class="flex items-center space-x-2 pt-1">
-                <input id="vincResp" v-model="form.responsavel" type="checkbox" class="rounded border-slate-700 text-emerald-600 focus:ring-emerald-500" />
+                <input id="vincResp" v-model="form.responsavel" type="checkbox" class="rounded border-shell-800 text-brand-600 focus:ring-brand-500" />
                 <label for="vincResp" class="text-amber-300 font-bold">Responsável Financeiro/Legal da Unidade</label>
               </div>
             </template>
@@ -754,20 +769,20 @@
             <!-- 5. FUNCIONÁRIOS -->
             <template v-else-if="activeTab === 'funcionarios'">
               <div>
-                <label class="block font-medium text-slate-300 mb-1">Pessoa *</label>
-                <select v-model="form.pessoa" required class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white">
+                <label for="form-func-pessoa" class="block font-medium text-slate-300 mb-1">Pessoa *</label>
+                <select id="form-func-pessoa" v-model="form.pessoa" required class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white">
                   <option v-for="p in pessoasList" :key="p.id" :value="p.id">{{ p.nome }}</option>
                 </select>
               </div>
               <div>
-                <label class="block font-medium text-slate-300 mb-1">Condomínio *</label>
-                <select v-model="form.condominio" required class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white">
+                <label for="form-func-condominio" class="block font-medium text-slate-300 mb-1">Condomínio *</label>
+                <select id="form-func-condominio" v-model="form.condominio" required class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white">
                   <option v-for="c in condominiosList" :key="c.id" :value="c.id">{{ c.nome }}</option>
                 </select>
               </div>
               <div>
-                <label class="block font-medium text-slate-300 mb-1">Cargo *</label>
-                <select v-model="form.cargo" required class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white">
+                <label for="form-func-cargo" class="block font-medium text-slate-300 mb-1">Cargo *</label>
+                <select id="form-func-cargo" v-model="form.cargo" required class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white">
                   <option value="ZELADOR">Zelador(a)</option>
                   <option value="PORTEIRO">Porteiro(a)</option>
                   <option value="SERVICOS_GERAIS">Serviços Gerais</option>
@@ -777,21 +792,21 @@
                 </select>
               </div>
               <div>
-                <label class="block font-medium text-slate-300 mb-1">Endereço Residencial Próprio *</label>
-                <textarea v-model="form.endereco_proprio" required rows="2" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white"></textarea>
+                <label for="form-func-endereco" class="block font-medium text-slate-300 mb-1">Endereço Residencial Próprio *</label>
+                <textarea id="form-func-endereco" v-model="form.endereco_proprio" required rows="2" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white"></textarea>
               </div>
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label class="block font-medium text-slate-300 mb-1">Data Admissão *</label>
-                  <input v-model="form.data_admissao" required type="date" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+                  <label for="form-func-admissao" class="block font-medium text-slate-300 mb-1">Data Admissão *</label>
+                  <input id="form-func-admissao" v-model="form.data_admissao" required type="date" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white" />
                 </div>
                 <div>
-                  <label class="block font-medium text-slate-300 mb-1">Data Demissão</label>
-                  <input v-model="form.data_demissao" type="date" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+                  <label for="form-func-demissao" class="block font-medium text-slate-300 mb-1">Data Demissão</label>
+                  <input id="form-func-demissao" v-model="form.data_demissao" type="date" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white" />
                 </div>
               </div>
               <div class="flex items-center space-x-2 pt-1">
-                <input id="funcAtivo" v-model="form.ativo" type="checkbox" class="rounded border-slate-700 text-emerald-600 focus:ring-emerald-500" />
+                <input id="funcAtivo" v-model="form.ativo" type="checkbox" class="rounded border-shell-800 text-brand-600 focus:ring-brand-500" />
                 <label for="funcAtivo" class="text-slate-300 font-medium">Contrato Ativo</label>
               </div>
             </template>
@@ -799,20 +814,20 @@
             <!-- 6. MANDATOS E CARGOS -->
             <template v-else-if="activeTab === 'cargos-condominiais'">
               <div>
-                <label class="block font-medium text-slate-300 mb-1">Pessoa Eleita *</label>
-                <select v-model="form.pessoa" required class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white">
+                <label for="form-cargo-pessoa" class="block font-medium text-slate-300 mb-1">Pessoa Eleita *</label>
+                <select id="form-cargo-pessoa" v-model="form.pessoa" required class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white">
                   <option v-for="p in pessoasList" :key="p.id" :value="p.id">{{ p.nome }}</option>
                 </select>
               </div>
               <div>
-                <label class="block font-medium text-slate-300 mb-1">Condomínio *</label>
-                <select v-model="form.condominio" required class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white">
+                <label for="form-cargo-condominio" class="block font-medium text-slate-300 mb-1">Condomínio *</label>
+                <select id="form-cargo-condominio" v-model="form.condominio" required class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white">
                   <option v-for="c in condominiosList" :key="c.id" :value="c.id">{{ c.nome }}</option>
                 </select>
               </div>
               <div>
-                <label class="block font-medium text-slate-300 mb-1">Cargo *</label>
-                <select v-model="form.cargo" required class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white">
+                <label for="form-cargo-cargo" class="block font-medium text-slate-300 mb-1">Cargo *</label>
+                <select id="form-cargo-cargo" v-model="form.cargo" required class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white">
                   <option value="SINDICO">Síndico(a)</option>
                   <option value="SUBSINDICO">Subsíndico(a)</option>
                   <option value="CONSELHEIRO_FISCAL">Conselheiro Fiscal</option>
@@ -822,20 +837,20 @@
               </div>
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label class="block font-medium text-slate-300 mb-1">Início do Mandato *</label>
-                  <input v-model="form.data_inicio" required type="date" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+                  <label for="form-cargo-inicio" class="block font-medium text-slate-300 mb-1">Início do Mandato *</label>
+                  <input id="form-cargo-inicio" v-model="form.data_inicio" required type="date" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white" />
                 </div>
                 <div>
-                  <label class="block font-medium text-slate-300 mb-1">Fim do Mandato</label>
-                  <input v-model="form.data_fim" type="date" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+                  <label for="form-cargo-fim" class="block font-medium text-slate-300 mb-1">Fim do Mandato</label>
+                  <input id="form-cargo-fim" v-model="form.data_fim" type="date" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white" />
                 </div>
               </div>
               <div class="flex items-center space-x-2 pt-1">
-                <input id="mandAtivo" v-model="form.ativo" type="checkbox" class="rounded border-slate-700 text-emerald-600 focus:ring-emerald-500" />
+                <input id="mandAtivo" v-model="form.ativo" type="checkbox" class="rounded border-shell-800 text-brand-600 focus:ring-brand-500" />
                 <label for="mandAtivo" class="text-slate-300 font-medium">Mandato Ativo</label>
               </div>
               <div class="flex items-center space-x-2 pt-1">
-                <input id="isentoCond" v-model="form.isento_condominio" type="checkbox" class="rounded border-slate-700 text-amber-500 focus:ring-amber-500" />
+                <input id="isentoCond" v-model="form.isento_condominio" type="checkbox" class="rounded border-shell-800 text-amber-500 focus:ring-amber-500" />
                 <label for="isentoCond" class="text-amber-400 font-medium">Isento de Condomínio (Cota Zerada)</label>
               </div>
             </template>
@@ -844,44 +859,44 @@
             <template v-else-if="activeTab === 'usuarios'">
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label class="block font-medium text-slate-300 mb-1">Login (Username) *</label>
-                  <input v-model="form.username" required type="text" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+                  <label for="form-user-username" class="block font-medium text-slate-300 mb-1">Login (Username) *</label>
+                  <input id="form-user-username" v-model="form.username" required type="text" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white" />
                 </div>
                 <div>
-                  <label class="block font-medium text-slate-300 mb-1">E-mail</label>
-                  <input v-model="form.email" type="email" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+                  <label for="form-user-email" class="block font-medium text-slate-300 mb-1">E-mail</label>
+                  <input id="form-user-email" v-model="form.email" type="email" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white" />
                 </div>
               </div>
               <div>
-                <label class="block font-medium text-slate-300 mb-1">
+                <label for="form-user-password" class="block font-medium text-slate-300 mb-1">
                   {{ isEditing ? 'Alterar Senha (deixe vazio para manter)' : 'Senha de Acesso *' }}
                 </label>
-                <input v-model="form.password" :required="!isEditing" type="password" placeholder="••••••••" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+                <input id="form-user-password" v-model="form.password" :required="!isEditing" type="password" placeholder="••••••••" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white" />
               </div>
               <div>
-                <label class="block font-medium text-slate-300 mb-1">Vincular Pessoa Física (Opcional)</label>
-                <select
+                <label for="form-user-pessoa" class="block font-medium text-slate-300 mb-1">Vincular Pessoa Física (Opcional)</label>
+                <select id="form-user-pessoa"
                   v-model="form.pessoa"
                   :disabled="isEditing"
-                  :class="isEditing ? 'opacity-60 cursor-not-allowed bg-slate-900' : 'bg-slate-950'"
-                  class="w-full px-3 py-2 rounded-xl border border-slate-700 text-white"
+                  :class="isEditing ? 'opacity-60 cursor-not-allowed bg-shell-900' : 'bg-shell-950'"
+                  class="w-full px-3 py-2 rounded-xl border border-shell-800 text-white"
                 >
                   <option :value="null">Nenhuma (Usuário puramente administrativo)</option>
                   <option v-for="p in pessoasList" :key="p.id" :value="p.id">{{ p.nome }} ({{ p.cpf || 'Sem CPF' }})</option>
                 </select>
-                <p v-if="isEditing" class="text-[11px] text-amber-400 mt-1">🔒 A pessoa física vinculada não pode ser alterada na edição deste usuário.</p>
+                <p v-if="isEditing" class="text-[11px] text-amber-400 mt-1 inline-flex items-center gap-1"><icone-admin name="lock" size="w-3.5 h-3.5"></icone-admin> A pessoa física vinculada não pode ser alterada na edição deste usuário.</p>
               </div>
               <div class="grid grid-cols-3 gap-2 pt-1">
-                <label class="flex items-center space-x-2 text-slate-300">
-                  <input v-model="form.is_active" type="checkbox" class="rounded border-slate-700 text-emerald-600" />
+                <label for="form-user-is-active" class="flex items-center space-x-2 text-slate-300">
+                  <input id="form-user-is-active" v-model="form.is_active" type="checkbox" class="rounded border-shell-800 text-brand-600" />
                   <span>Ativo</span>
                 </label>
-                <label class="flex items-center space-x-2 text-slate-300">
-                  <input v-model="form.is_staff" type="checkbox" class="rounded border-slate-700 text-emerald-600" />
+                <label for="form-user-is-staff" class="flex items-center space-x-2 text-slate-300">
+                  <input id="form-user-is-staff" v-model="form.is_staff" type="checkbox" class="rounded border-shell-800 text-brand-600" />
                   <span>Staff</span>
                 </label>
-                <label class="flex items-center space-x-2 text-amber-300 font-bold">
-                  <input v-model="form.is_superuser" type="checkbox" class="rounded border-slate-700 text-amber-500" />
+                <label for="form-user-is-superuser" class="flex items-center space-x-2 text-amber-300 font-bold">
+                  <input id="form-user-is-superuser" v-model="form.is_superuser" type="checkbox" class="rounded border-shell-800 text-amber-500" />
                   <span>Superuser</span>
                 </label>
               </div>
@@ -890,20 +905,20 @@
             <!-- 8. VÍNCULOS USUÁRIO-CONDOMÍNIO -->
             <template v-else-if="activeTab === 'usuarios-condominios'">
               <div>
-                <label class="block font-medium text-slate-300 mb-1">Usuário *</label>
-                <select v-model="form.usuario" required class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white">
+                <label for="form-uc-usuario" class="block font-medium text-slate-300 mb-1">Usuário *</label>
+                <select id="form-uc-usuario" v-model="form.usuario" required class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white">
                   <option v-for="u in usuariosList" :key="u.id" :value="u.id">{{ u.username }} ({{ u.email || 'sem email' }})</option>
                 </select>
               </div>
               <div>
-                <label class="block font-medium text-slate-300 mb-1">Condomínio *</label>
-                <select v-model="form.condominio" required class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white">
+                <label for="form-uc-condominio" class="block font-medium text-slate-300 mb-1">Condomínio *</label>
+                <select id="form-uc-condominio" v-model="form.condominio" required class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white">
                   <option v-for="c in condominiosList" :key="c.id" :value="c.id">{{ c.nome }}</option>
                 </select>
               </div>
               <div>
-                <label class="block font-medium text-slate-300 mb-1">Perfil de Acesso *</label>
-                <select v-model="form.perfil" required class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white">
+                <label for="form-uc-perfil" class="block font-medium text-slate-300 mb-1">Perfil de Acesso *</label>
+                <select id="form-uc-perfil" v-model="form.perfil" required class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white">
                   <option value="SINDICO">Síndico (Acesso Total)</option>
                   <option value="SUBSINDICO">Subsíndico</option>
                   <option value="CONSELHEIRO">Conselheiro</option>
@@ -913,7 +928,7 @@
                 </select>
               </div>
               <div class="flex items-center space-x-2 pt-1">
-                <input id="ucAtivo" v-model="form.ativo" type="checkbox" class="rounded border-slate-700 text-emerald-600 focus:ring-emerald-500" />
+                <input id="ucAtivo" v-model="form.ativo" type="checkbox" class="rounded border-shell-800 text-brand-600 focus:ring-brand-500" />
                 <label for="ucAtivo" class="text-slate-300 font-medium">Vínculo Ativo</label>
               </div>
             </template>
@@ -921,45 +936,45 @@
             <!-- 9. SERVIDORES DE E-MAIL (SMTP) POR CONDOMÍNIO -->
             <template v-else-if="activeTab === 'configuracoes-smtp'">
               <div>
-                <label class="block font-medium text-slate-300 mb-1">Condomínio *</label>
-                <select v-model="form.condominio" required class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white focus:outline-none focus:border-emerald-500">
+                <label for="form-smtp-condominio" class="block font-medium text-slate-300 mb-1">Condomínio *</label>
+                <select id="form-smtp-condominio" v-model="form.condominio" required class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white focus:outline-none focus:border-brand-400">
                   <option v-for="c in condominiosList" :key="c.id" :value="c.id">{{ c.nome }} (ID: {{ c.id }})</option>
                 </select>
               </div>
 
               <!-- Presets rápidos -->
-              <div class="p-3 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-2">
+              <div class="p-3 rounded-2xl bg-shell-950/80 border border-shell-800 space-y-2">
                 <span class="block text-[10px] font-bold uppercase tracking-wider text-slate-400">Atalhos de Provedor SMTP:</span>
                 <div class="flex flex-wrap gap-1.5">
-                  <button type="button" @click="applySmtpPreset('gmail')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-emerald-950 border border-slate-700 hover:border-emerald-600 text-slate-200 text-[11px] font-medium transition">Gmail (587 TLS)</button>
-                  <button type="button" @click="applySmtpPreset('outlook')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-emerald-950 border border-slate-700 hover:border-emerald-600 text-slate-200 text-[11px] font-medium transition">Outlook/365 (587 TLS)</button>
-                  <button type="button" @click="applySmtpPreset('zoho')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-emerald-950 border border-slate-700 hover:border-emerald-600 text-slate-200 text-[11px] font-medium transition">Zoho (587 TLS)</button>
-                  <button type="button" @click="applySmtpPreset('hostinger')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-emerald-950 border border-slate-700 hover:border-emerald-600 text-slate-200 text-[11px] font-medium transition">Hostinger/Titan (465 SSL)</button>
+                  <button type="button" @click="applySmtpPreset('gmail')" class="px-2.5 py-1 rounded-lg bg-shell-900 hover:bg-brand-950/60 border border-shell-800 hover:border-brand-600 text-slate-200 text-[11px] font-medium transition">Gmail (587 TLS)</button>
+                  <button type="button" @click="applySmtpPreset('outlook')" class="px-2.5 py-1 rounded-lg bg-shell-900 hover:bg-brand-950/60 border border-shell-800 hover:border-brand-600 text-slate-200 text-[11px] font-medium transition">Outlook/365 (587 TLS)</button>
+                  <button type="button" @click="applySmtpPreset('zoho')" class="px-2.5 py-1 rounded-lg bg-shell-900 hover:bg-brand-950/60 border border-shell-800 hover:border-brand-600 text-slate-200 text-[11px] font-medium transition">Zoho (587 TLS)</button>
+                  <button type="button" @click="applySmtpPreset('hostinger')" class="px-2.5 py-1 rounded-lg bg-shell-900 hover:bg-brand-950/60 border border-shell-800 hover:border-brand-600 text-slate-200 text-[11px] font-medium transition">Hostinger/Titan (465 SSL)</button>
                 </div>
               </div>
 
               <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div class="sm:col-span-2">
-                  <label class="block font-medium text-slate-300 mb-1">Servidor SMTP (Host) *</label>
-                  <input v-model="form.host" required type="text" placeholder="smtp.gmail.com" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono focus:outline-none focus:border-emerald-500" />
+                  <label for="form-smtp-host" class="block font-medium text-slate-300 mb-1">Servidor SMTP (Host) *</label>
+                  <input id="form-smtp-host" v-model="form.host" required type="text" placeholder="smtp.gmail.com" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white font-mono focus:outline-none focus:border-brand-400" />
                 </div>
                 <div>
-                  <label class="block font-medium text-slate-300 mb-1">Porta *</label>
-                  <input v-model.number="form.porta" required type="number" min="1" max="65535" placeholder="587" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono" />
+                  <label for="form-smtp-porta" class="block font-medium text-slate-300 mb-1">Porta *</label>
+                  <input id="form-smtp-porta" v-model.number="form.porta" required type="number" min="1" max="65535" placeholder="587" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white font-mono" />
                 </div>
                 <div>
-                  <label class="block font-medium text-slate-300 mb-1">Timeout (s)</label>
-                  <input v-model.number="form.timeout" type="number" min="5" max="120" placeholder="15" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono" />
+                  <label for="form-smtp-timeout" class="block font-medium text-slate-300 mb-1">Timeout (s)</label>
+                  <input id="form-smtp-timeout" v-model.number="form.timeout" type="number" min="5" max="120" placeholder="15" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white font-mono" />
                 </div>
               </div>
 
               <div>
-                <label class="block font-medium text-slate-300 mb-1">Protocolo de Segurança</label>
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <span id="smtp-security-label" class="block font-medium text-slate-300 mb-1">Protocolo de Segurança</span>
+                <div role="group" aria-labelledby="smtp-security-label" class="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <button
                     type="button"
                     @click="setSmtpSecurity('TLS')"
-                    :class="form.usar_tls ? 'bg-emerald-950 border-emerald-500 text-emerald-300 font-bold' : 'bg-slate-950 border-slate-700 text-slate-400'"
+                    :class="form.usar_tls ? 'bg-brand-600 border-brand-500 text-white font-bold' : 'bg-shell-950 border-shell-800 text-slate-400'"
                     class="py-2 px-2.5 rounded-xl border text-center transition"
                   >
                     STARTTLS (587)
@@ -967,7 +982,7 @@
                   <button
                     type="button"
                     @click="setSmtpSecurity('SSL')"
-                    :class="form.usar_ssl ? 'bg-emerald-950 border-emerald-500 text-emerald-300 font-bold' : 'bg-slate-950 border-slate-700 text-slate-400'"
+                    :class="form.usar_ssl ? 'bg-brand-600 border-brand-500 text-white font-bold' : 'bg-shell-950 border-shell-800 text-slate-400'"
                     class="py-2 px-2.5 rounded-xl border text-center transition"
                   >
                     SSL/TLS (465)
@@ -975,7 +990,7 @@
                   <button
                     type="button"
                     @click="setSmtpSecurity('NONE')"
-                    :class="!form.usar_tls && !form.usar_ssl ? 'bg-amber-950 border-amber-500 text-amber-300 font-bold' : 'bg-slate-950 border-slate-700 text-slate-400'"
+                    :class="!form.usar_tls && !form.usar_ssl ? 'bg-amber-950 border-amber-500 text-amber-300 font-bold' : 'bg-shell-950 border-shell-800 text-slate-400'"
                     class="py-2 px-2.5 rounded-xl border text-center transition"
                   >
                     Sem Criptografia
@@ -985,61 +1000,62 @@
 
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label class="block font-medium text-slate-300 mb-1">Usuário / Login SMTP *</label>
-                  <input v-model="form.usuario_smtp" required type="text" placeholder="condominio@gmail.com" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+                  <label for="form-smtp-usuario" class="block font-medium text-slate-300 mb-1">Usuário / Login SMTP *</label>
+                  <input id="form-smtp-usuario" v-model="form.usuario_smtp" required type="text" placeholder="condominio@gmail.com" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white" />
                 </div>
                 <div>
-                  <label class="block font-medium text-slate-300 mb-1">
+                  <label for="form-smtp-senha" class="block font-medium text-slate-300 mb-1">
                     Senha SMTP / App Password
                     <span v-if="form.possui_senha && !form.senha_smtp" class="text-emerald-400 text-[10px] ml-1">(Salva)</span>
                   </label>
-                  <input
+                  <input id="form-smtp-senha"
                     v-model="form.senha_smtp"
                     type="password"
                     :placeholder="form.possui_senha ? '•••••••• (vazio mantém)' : 'Senha ou App Password'"
-                    class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white"
+                    class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white"
                   />
                 </div>
               </div>
 
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label class="block font-medium text-slate-300 mb-1">Nome de Exibição (Remetente)</label>
-                  <input v-model="form.nome_exibicao_remetente" type="text" placeholder="Administração do Condomínio" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+                  <label for="form-smtp-nome" class="block font-medium text-slate-300 mb-1">Nome de Exibição (Remetente)</label>
+                  <input id="form-smtp-nome" v-model="form.nome_exibicao_remetente" type="text" placeholder="Administração do Condomínio" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white" />
                 </div>
                 <div>
-                  <label class="block font-medium text-slate-300 mb-1">E-mail Remetente (From)</label>
-                  <input v-model="form.email_remetente" type="email" placeholder="Opcional (padrão = usuário)" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+                  <label for="form-smtp-email-remetente" class="block font-medium text-slate-300 mb-1">E-mail Remetente (From)</label>
+                  <input id="form-smtp-email-remetente" v-model="form.email_remetente" type="email" placeholder="Opcional (padrão = usuário)" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white" />
                 </div>
               </div>
 
               <div>
-                <label class="block font-medium text-slate-300 mb-1">E-mail de Resposta (Reply-To)</label>
-                <input v-model="form.email_resposta" type="email" placeholder="sindico@condominio.com.br (opcional)" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+                <label for="form-smtp-email-resposta" class="block font-medium text-slate-300 mb-1">E-mail de Resposta (Reply-To)</label>
+                <input id="form-smtp-email-resposta" v-model="form.email_resposta" type="email" placeholder="sindico@condominio.com.br (opcional)" class="w-full px-3 py-2 rounded-xl bg-shell-950 border border-shell-800 text-white" />
               </div>
 
               <div class="flex items-center space-x-2 pt-1">
-                <input id="smtpAtivo" v-model="form.ativo" type="checkbox" class="rounded border-slate-700 text-emerald-600 focus:ring-emerald-500" />
+                <input id="smtpAtivo" v-model="form.ativo" type="checkbox" class="rounded border-shell-800 text-brand-600 focus:ring-brand-500" />
                 <label for="smtpAtivo" class="text-slate-300 font-medium">Configuração SMTP Ativa neste Condomínio</label>
               </div>
 
               <!-- Teste rápido de SMTP dentro do Super Painel -->
-              <div class="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-2.5">
+              <div class="p-3.5 rounded-2xl bg-shell-950 border border-shell-800 space-y-2.5">
                 <div class="flex items-center justify-between">
-                  <span class="text-[11px] font-bold text-emerald-400 uppercase tracking-wider">✉️ Testar Conexão e Disparo</span>
+                  <span class="text-[11px] font-bold text-brand-300 uppercase tracking-wider inline-flex items-center gap-1.5"><icone-admin name="mail" size="w-3.5 h-3.5"></icone-admin> Testar Conexão e Disparo</span>
                 </div>
                 <div class="flex flex-col sm:flex-row gap-2">
                   <input
                     v-model="smtpTestEmail"
+                    aria-label="E-mail destinatário para teste"
                     type="email"
                     placeholder="E-mail destinatário para teste..."
-                    class="flex-1 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs focus:outline-none focus:border-emerald-500"
+                    class="flex-1 px-3 py-1.5 rounded-xl bg-shell-900 border border-shell-800 text-white text-xs focus:outline-none focus:border-brand-400"
                   />
                   <button
                     type="button"
                     @click="testarSmtpModal"
                     :disabled="testingSmtp || !smtpTestEmail"
-                    class="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 font-semibold text-xs transition disabled:opacity-50"
+                    class="px-3.5 py-1.5 rounded-xl bg-shell-800 hover:bg-shell-700 text-brand-300 border border-shell-800 font-semibold text-xs transition disabled:opacity-50"
                   >
                     {{ testingSmtp ? 'Enviando...' : 'Testar SMTP' }}
                   </button>
@@ -1050,11 +1066,11 @@
               </div>
             </template>
 
-            <div class="pt-4 border-t border-slate-800 flex justify-end space-x-2 sticky bottom-0 bg-slate-900">
-              <button type="button" @click="showModal = false" class="px-4 py-2 border border-slate-700 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition">
+            <div class="pt-4 border-t border-shell-800 flex justify-end space-x-2 sticky bottom-0 bg-shell-900">
+              <button type="button" @click="closeFormModal()" :disabled="saving" class="px-4 py-2 border border-shell-800 rounded-xl text-slate-400 hover:text-white hover:bg-shell-700 transition disabled:cursor-not-allowed disabled:opacity-40">
                 Cancelar
               </button>
-              <button type="submit" :disabled="saving" class="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl transition shadow-lg shadow-emerald-600/30">
+              <button type="submit" :disabled="saving" class="px-5 py-2 bg-brand-600 hover:bg-brand-700 text-white font-bold rounded-xl transition shadow-lg shadow-brand-600/30 disabled:opacity-50">
                 {{ saving ? 'Gravando...' : 'Salvar no Banco' }}
               </button>
             </div>
@@ -1063,14 +1079,94 @@
       </div>
 
     </div>
+
+    <!-- MODAL DE CONFIRMAÇÃO REUTILIZÁVEL (SUBSTITUI O DIÁLOGO NATIVO) -->
+    <div v-if="confirmDialog.open" class="fixed top-0 right-0 bottom-0 left-0 z-[70] flex items-center justify-center bg-black/80 p-4">
+      <div
+        id="confirm-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="confirm-dialog-title"
+        aria-describedby="confirm-dialog-message"
+        class="w-full max-w-md rounded-3xl border border-slate-800 bg-shell-900 shadow-2xl overflow-hidden"
+      >
+        <div class="flex items-start justify-between gap-3 border-b border-slate-800 bg-shell-950 p-4 sm:p-5">
+          <div class="flex items-start gap-3">
+            <div :class="confirmDialog.tone === 'danger' ? 'bg-rose-500/15 text-rose-300' : (confirmDialog.tone === 'warning' ? 'bg-amber-500/15 text-amber-300' : 'bg-brand-500/15 text-brand-300')" class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl" aria-hidden="true">
+              <icone-admin :name="confirmDialog.tone === 'primary' ? 'check-circle' : 'alert-triangle'" size="w-5 h-5"></icone-admin>
+            </div>
+            <h2 id="confirm-dialog-title" class="pt-1 text-sm font-bold text-white">{{ confirmDialog.title }}</h2>
+          </div>
+          <button type="button" @click="closeConfirm(false)" class="rounded-lg p-1 text-slate-400 hover:text-white transition" aria-label="Fechar janela">
+            <icone-admin name="x" size="w-4 h-4"></icone-admin>
+          </button>
+        </div>
+        <div class="p-4 sm:p-5">
+          <p id="confirm-dialog-message" class="text-xs leading-relaxed text-slate-300 whitespace-pre-line">{{ confirmDialog.message }}</p>
+        </div>
+        <div class="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 border-t border-slate-800 bg-shell-950 p-4 sm:px-5">
+          <button type="button" ref="confirmCancelRef" @click="closeConfirm(false)" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold transition">
+            Cancelar
+          </button>
+          <button type="button" :class="confirmToneClass" @click="closeConfirm(true)" class="px-4 py-2 rounded-xl text-xs font-bold transition">
+            {{ confirmDialog.confirmLabel }}
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <script>
-    const { createApp, ref, computed, onMounted } = Vue
+    const { createApp, ref, computed, onMounted, onBeforeUnmount, nextTick } = Vue
 
-    createApp({
+    const ICONES = {
+      "zap": '<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>',
+      "database": '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/>',
+      "monitor": '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/>',
+      "cloud": '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>',
+      "settings": '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+      "building": '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4"/><path d="M8 6h.01M16 6h.01M12 6h.01M12 10h.01M12 14h.01M16 10h.01M16 14h.01M8 10h.01M8 14h.01"/>',
+      "users": '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+      "door": '<path d="M13 4h3a2 2 0 0 1 2 2v14"/><path d="M2 20h20"/><path d="M6 20V6a2 2 0 0 1 2-2h5v16"/><circle cx="11" cy="12" r=".75" fill="currentColor"/>',
+      "link": '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+      "briefcase": '<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>',
+      "shield": '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+      "key": '<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/>',
+      "tag": '<path d="M12 2H2v10l9.29 9.29a1 1 0 0 0 1.42 0l8.58-8.58a1 1 0 0 0 0-1.42z"/><circle cx="7" cy="7" r="1.5" fill="currentColor"/>',
+      "mail": '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>',
+      "alert-triangle": '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3z"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+      "check-circle": '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+      "x": '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+      "plus": '<path d="M5 12h14"/><path d="M12 5v14"/>',
+      "star": '<path d="m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/>',
+      "lock": '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>'
+    }
+
+    const IconeAdmin = {
+      props: {
+        name: { type: String, required: true },
+        size: { type: String, default: "w-4 h-4" }
+      },
+      computed: {
+        inner() {
+          return ICONES[this.name] || ""
+        }
+      },
+      template: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" :class="size" v-html="inner"></svg>'
+    }
+
+    const app = createApp({
       setup() {
-        const API_URL = "http://127.0.0.1:8000/api"
+        const resolveApiUrl = () => {
+          const configured = window.__CONDOGESTAO_ADMIN_CONFIG__?.API_URL
+          if (configured) return configured
+          const metaUrl = document.querySelector('meta[name="api-base-url"]')?.content
+          if (metaUrl) return metaUrl
+          const localDev = window.location.protocol === "file:" ||
+            ((window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1") && window.location.port !== "8000")
+          return localDev ? "http://127.0.0.1:8000/api" : "/api"
+        }
+        const API_URL = resolveApiUrl()
         const token = ref(localStorage.getItem("admin_root_token") || "")
         const user = ref(JSON.parse(localStorage.getItem("admin_root_user") || "null"))
         const loading = ref(false)
@@ -1107,7 +1203,7 @@
           make_global_default: false,
         })
 
-        const loginForm = ref({ username: "admin", password: "admin123" })
+        const loginForm = ref({ username: "", password: "" })
         const loginError = ref("")
 
         const activeTab = ref("condominios")
@@ -1121,15 +1217,15 @@
         const usuariosList = ref([])
 
         const tabs = [
-          { id: "condominios", label: "Condomínios", icon: "🏢" },
-          { id: "unidades", label: "Unidades Habitacionais", icon: "🚪" },
-          { id: "pessoas", label: "Pessoas (Base Civil)", icon: "👥" },
-          { id: "vinculos-unidade", label: "Vínculos Unidade/Responsáveis", icon: "🔗" },
-          { id: "funcionarios", label: "Funcionários", icon: "👔" },
-          { id: "cargos-condominiais", label: "Mandatos & Cargos", icon: "🛡️" },
-          { id: "usuarios", label: "Usuários & Credenciais", icon: "🔑" },
-          { id: "usuarios-condominios", label: "Perfis em Condomínios", icon: "🏷️" },
-          { id: "configuracoes-smtp", label: "Servidores E-mail (SMTP)", icon: "✉️" },
+          { id: "condominios", label: "Condomínios", icon: "building" },
+          { id: "unidades", label: "Unidades Habitacionais", icon: "door" },
+          { id: "pessoas", label: "Pessoas (Base Civil)", icon: "users" },
+          { id: "vinculos-unidade", label: "Vínculos Unidade/Responsáveis", icon: "link" },
+          { id: "funcionarios", label: "Funcionários", icon: "briefcase" },
+          { id: "cargos-condominiais", label: "Mandatos & Cargos", icon: "shield" },
+          { id: "usuarios", label: "Usuários & Credenciais", icon: "key" },
+          { id: "usuarios-condominios", label: "Perfis em Condomínios", icon: "tag" },
+          { id: "configuracoes-smtp", label: "Servidores E-mail (SMTP)", icon: "mail" },
         ]
 
         const currentTabName = computed(() => {
@@ -1238,6 +1334,139 @@
           form.value.unidade = primeira ? primeira.id : ""
         }
 
+        // Modal de confirmação reutilizável (substitui o diálogo nativo do navegador)
+        const confirmDialog = ref({
+          open: false,
+          title: "",
+          message: "",
+          confirmLabel: "Confirmar",
+          tone: "primary",
+        })
+        const confirmCancelRef = ref(null)
+        let confirmResolver = null
+        let confirmPreviousFocus = null
+
+        const confirmToneClass = computed(() => {
+          if (confirmDialog.value.tone === "danger") return "bg-rose-600 hover:bg-rose-500 text-white"
+          if (confirmDialog.value.tone === "warning") return "bg-amber-500 hover:bg-amber-400 text-slate-950"
+          return "bg-brand-600 hover:bg-brand-500 text-white"
+        })
+
+        const closeConfirm = (result) => {
+          if (!confirmDialog.value.open) return
+          confirmDialog.value = { ...confirmDialog.value, open: false }
+          const resolver = confirmResolver
+          confirmResolver = null
+          const previous = confirmPreviousFocus
+          confirmPreviousFocus = null
+          if (previous && typeof previous.focus === "function") {
+            previous.focus()
+          }
+          if (resolver) resolver(result)
+        }
+
+        const askConfirm = ({ title, message, confirmLabel = "Confirmar", tone = "primary" } = {}) => {
+          if (confirmResolver) {
+            confirmResolver(false)
+            confirmResolver = null
+          }
+          confirmPreviousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+          confirmDialog.value = { open: true, title, message, confirmLabel, tone }
+          return new Promise((resolve) => {
+            confirmResolver = resolve
+            nextTick(() => {
+              if (confirmCancelRef.value) confirmCancelRef.value.focus()
+            })
+          })
+        }
+
+        const focusableSelector = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+        const trapTabKey = (event, dialog) => {
+          if (!dialog) return
+          const focusables = Array.from(dialog.querySelectorAll(focusableSelector))
+          if (!focusables.length) {
+            event.preventDefault()
+            if (typeof dialog.focus === "function") dialog.focus()
+            return
+          }
+          const first = focusables[0]
+          const last = focusables[focusables.length - 1]
+          const active = document.activeElement
+          if (!dialog.contains(active)) {
+            event.preventDefault()
+            first.focus()
+          } else if (event.shiftKey && (active === first || active === dialog)) {
+            event.preventDefault()
+            last.focus()
+          } else if (!event.shiftKey && active === last) {
+            event.preventDefault()
+            first.focus()
+          }
+        }
+
+        const handleGlobalKeydown = (event) => {
+          if (confirmDialog.value.open) {
+            if (event.key === "Escape") {
+              event.preventDefault()
+              closeConfirm(false)
+              return
+            }
+            if (event.key === "Tab") {
+              trapTabKey(event, document.getElementById("confirm-dialog"))
+            }
+            return
+          }
+          if (event.key === "Tab") {
+            if (showDbModal.value) {
+              trapTabKey(event, dbModalRef.value)
+            } else if (showModal.value) {
+              trapTabKey(event, formModalRef.value)
+            }
+            return
+          }
+          if (event.key !== "Escape") return
+          if (showDbModal.value) {
+            if (!dbBusy.value) closeDbModal()
+            return
+          }
+          if (showModal.value && !saving.value) {
+            closeFormModal()
+          }
+        }
+
+        // Foco dos modais internos (abertura, fechamento e restauracao)
+        const dbModalRef = ref(null)
+        const formModalRef = ref(null)
+        let dbModalPreviousFocus = null
+        let formModalPreviousFocus = null
+
+        const focusModalDialog = (dialog) => {
+          if (dialog && typeof dialog.focus === "function") dialog.focus()
+        }
+
+        const closeDbModal = (force = false) => {
+          if (!showDbModal.value) return
+          if (!force && dbBusy.value) return
+          showDbModal.value = false
+          const previous = dbModalPreviousFocus
+          dbModalPreviousFocus = null
+          if (previous && typeof previous.focus === "function") {
+            previous.focus()
+          }
+        }
+
+        const closeFormModal = (force = false) => {
+          if (!showModal.value) return
+          if (!force && saving.value) return
+          showModal.value = false
+          const previous = formModalPreviousFocus
+          formModalPreviousFocus = null
+          if (previous && typeof previous.focus === "function") {
+            previous.focus()
+          }
+        }
+
         // Modal
         const showModal = ref(false)
         const isEditing = ref(false)
@@ -1310,10 +1539,10 @@
             }
             const res = await axios.post(`${API_URL}/configuracoes-smtp/testar/`, payload, getAxiosConfig())
             smtpTestOk.value = true
-            smtpTestMsg.value = "✅ " + (res.data.message || "E-mail de teste enviado com sucesso!")
+            smtpTestMsg.value = res.data.message || "E-mail de teste enviado com sucesso!"
           } catch (err) {
             smtpTestOk.value = false
-            smtpTestMsg.value = "⚠️ " + (err.response?.data?.detail || "Falha ao conectar no servidor SMTP.")
+            smtpTestMsg.value = err.response?.data?.detail || "Falha ao conectar no servidor SMTP."
           } finally {
             testingSmtp.value = false
           }
@@ -1363,7 +1592,11 @@
         const openDbManager = async () => {
           dbModalMsg.value = ""
           dbForm.value.turso_auth_token = ""
-          showDbModal.value = true
+          if (!showDbModal.value) {
+            dbModalPreviousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+            showDbModal.value = true
+            nextTick(() => focusModalDialog(dbModalRef.value))
+          }
           dbBusy.value = true
           dbBusyAction.value = "probe"
           try {
@@ -1395,7 +1628,7 @@
               dbModalMsgType.value = "error"
               dbModalMsg.value = "Informe a URL e o Auth Token do seu banco Turso abaixo para ativar a alternância."
             } else {
-              loginError.value = "Entre primeiro no painel (modo Local) para cadastrar a URL e o Token do Turso em ⚙️, ou defina TURSO_DATABASE_URL no .env."
+              loginError.value = "Entre primeiro no painel (modo Local) para cadastrar a URL e o Token do Turso no gerenciador de banco de dados, ou defina TURSO_DATABASE_URL no .env."
             }
             return
           }
@@ -1408,8 +1641,8 @@
           counts.value = {}
           globalMsgType.value = "success"
           globalMsg.value = target === "turso"
-            ? "☁️ Alternado para o banco remoto TURSO CLOUD! Todos os dados exibidos e editados agora são do Turso."
-            : "💻 Alternado para o banco SQLITE LOCAL (backend/db.sqlite3)!"
+            ? "Alternado para o banco remoto TURSO CLOUD! Todos os dados exibidos e editados agora são do Turso."
+            : "Alternado para o banco SQLITE LOCAL (backend/db.sqlite3)!"
 
           if (token.value) {
             await loadAllAux()
@@ -1462,7 +1695,7 @@
             dbForm.value.turso_auth_token = ""
             await fetchDatabaseStatus(true)
             dbModalMsgType.value = "success"
-            dbModalMsg.value = res.data.message || "Configuração do Turso salva! Agora você já pode alternar no botão ☁️ Turso."
+            dbModalMsg.value = res.data.message || "Configuração do Turso salva! Agora você já pode alternar no botão Turso."
           } catch (err) {
             const data = err.response?.data
             let msg = data?.detail || "Erro ao salvar configuração do Turso."
@@ -1478,7 +1711,13 @@
         }
 
         const clearLocalTursoConfig = async () => {
-          if (!confirm("Remover as credenciais do Turso salvas localmente neste computador?")) return
+          const confirmado = await askConfirm({
+            title: "Remover credenciais do Turso",
+            message: "Remover as credenciais do Turso salvas localmente neste computador?",
+            confirmLabel: "Remover credenciais",
+            tone: "danger",
+          })
+          if (!confirmado) return
           dbBusy.value = true
           dbBusyAction.value = "clear"
           dbModalMsg.value = ""
@@ -1506,7 +1745,13 @@
         }
 
         const migrateTursoSchema = async () => {
-          if (!confirm("Aplicar/atualizar todas as tabelas (Django migrations) no banco Turso remoto?")) return
+          const confirmado = await askConfirm({
+            title: "Criar/Atualizar tabelas no Turso",
+            message: "Aplicar/atualizar todas as tabelas (Django migrations) no banco Turso remoto?",
+            confirmLabel: "Aplicar migrações",
+            tone: "warning",
+          })
+          if (!confirmado) return
           dbBusy.value = true
           dbBusyAction.value = "migrate"
           dbModalMsg.value = ""
@@ -1532,7 +1777,13 @@
           const msgConfirm = direction === "local_to_turso"
             ? "Confirma ENVIAR todos os registros do seu SQLite Local para o banco Turso remoto?\n\n(Registros com mesmo ID no Turso serão atualizados pelos dados locais.)"
             : "Confirma BAIXAR todos os registros do banco Turso remoto para o seu SQLite Local?\n\n(Registros com mesmo ID no SQLite local serão atualizados pelos dados do Turso.)"
-          if (!confirm(msgConfirm)) return
+          const confirmado = await askConfirm({
+            title: direction === "local_to_turso" ? "Enviar dados para o Turso" : "Baixar dados do Turso",
+            message: msgConfirm,
+            confirmLabel: direction === "local_to_turso" ? "Enviar para o Turso" : "Baixar para o Local",
+            tone: "warning",
+          })
+          if (!confirmado) return
 
           dbBusy.value = true
           dbBusyAction.value = direction
@@ -1561,6 +1812,7 @@
             token.value = res.data.access
             user.value = res.data.user
             localStorage.setItem("admin_root_token", res.data.access)
+            if (res.data.refresh) localStorage.setItem("admin_root_refresh", res.data.refresh)
             localStorage.setItem("admin_root_user", JSON.stringify(res.data.user))
             await fetchDatabaseStatus(false)
             loadAllAux()
@@ -1572,15 +1824,21 @@
           }
         }
 
-        const fillAdmin = () => {
-          loginForm.value.username = "admin"
-          loginForm.value.password = "admin123"
-        }
+        
 
-        const logout = () => {
+        const logout = async () => {
+          const refresh = localStorage.getItem("admin_root_refresh")
+          if (refresh && token.value) {
+            try {
+              await axios.post(`${API_URL}/auth/logout/`, { refresh }, getAxiosConfig())
+            } catch (_) {
+              // Best effort: local logout must finish even if revocation is unavailable.
+            }
+          }
           token.value = ""
           user.value = null
           localStorage.removeItem("admin_root_token")
+          localStorage.removeItem("admin_root_refresh")
           localStorage.removeItem("admin_root_user")
         }
 
@@ -1588,20 +1846,32 @@
           loadData()
         }
 
+        const fetchAllPagesAdmin = async (url, baseCfg = {}) => {
+          const items = []
+          for (let page = 1; page <= 20; page += 1) {
+            const res = await axios.get(url, { ...baseCfg, params: { ...(baseCfg.params || {}), page, page_size: 200 } })
+            const data = res?.data
+            if (Array.isArray(data)) return data
+            items.push(...(data?.results || []))
+            if (!data?.next) break
+          }
+          return items
+        }
+
         const loadAllAux = async () => {
           if (!token.value) return
           try {
-            const auxCfg = { ...getAxiosConfig(), params: { page_size: 1000 } }
+            const auxCfg = getAxiosConfig()
             const [rc, rp, ru, rusr] = await Promise.all([
-              axios.get(`${API_URL}/condominios/`, auxCfg),
-              axios.get(`${API_URL}/pessoas/`, auxCfg),
-              axios.get(`${API_URL}/unidades/`, auxCfg),
-              axios.get(`${API_URL}/usuarios/`, auxCfg),
+              fetchAllPagesAdmin(`${API_URL}/condominios/`, auxCfg),
+              fetchAllPagesAdmin(`${API_URL}/pessoas/`, auxCfg),
+              fetchAllPagesAdmin(`${API_URL}/unidades/`, auxCfg),
+              fetchAllPagesAdmin(`${API_URL}/usuarios/`, auxCfg),
             ])
-            condominiosList.value = rc.data.results || rc.data
-            pessoasList.value = rp.data.results || rp.data
-            unidadesList.value = ru.data.results || ru.data
-            usuariosList.value = rusr.data.results || rusr.data
+            condominiosList.value = rc
+            pessoasList.value = rp
+            unidadesList.value = ru
+            usuariosList.value = rusr
           } catch (e) {
             console.error("Erro ao carregar listas auxiliares:", e)
           }
@@ -1611,18 +1881,14 @@
           if (!token.value) return
           loading.value = true
           try {
-            const params = { page_size: 1000 }
+            const params = {}
             if (searchQuery.value) params.search = searchQuery.value
-            const res = await axios.get(`${API_URL}/${activeTab.value}/`, {
-              ...getAxiosConfig(),
-              params
-            })
-            items.value = res.data.results || res.data
+            items.value = await fetchAllPagesAdmin(`${API_URL}/${activeTab.value}/`, { ...getAxiosConfig(), params })
             counts.value[activeTab.value] = items.value.length
           } catch (err) {
             const detail = err.response?.data?.detail || err.message || ""
             if (dbTarget.value === "turso" && /no such table/i.test(String(detail) + JSON.stringify(err.response?.data || ""))) {
-              globalMsg.value = "O banco Turso conectado ainda não possui as tabelas criadas. Clique em ⚙️ → 'Criar/Atualizar Tabelas'!"
+              globalMsg.value = "O banco Turso conectado ainda não possui as tabelas criadas. Clique em Configurar / Sincronizar → 'Criar/Atualizar Tabelas'!"
             } else {
               globalMsg.value = `Erro ao buscar dados (${dbTarget.value.toUpperCase()}): ` + detail
             }
@@ -1694,7 +1960,11 @@
               }
             }
           }
-          showModal.value = true
+          if (!showModal.value) {
+            formModalPreviousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+            showModal.value = true
+            nextTick(() => focusModalDialog(formModalRef.value))
+          }
         }
 
         const saveForm = async () => {
@@ -1725,7 +1995,7 @@
               globalMsg.value = "Novo registro criado com sucesso!"
             }
             globalMsgType.value = "success"
-            showModal.value = false
+            closeFormModal(true)
             loadData()
             loadAllAux()
           } catch (err) {
@@ -1742,7 +2012,13 @@
 
         const deleteItem = async (item) => {
           const nomeDesc = item.nome || item.condominio_nome || item.identificador || item.username || item.id
-          if (!confirm(`Confirma a EXCLUSÃO PERMANENTE do registro "${nomeDesc}" no módulo ${currentTabName.value}?`)) return
+          const confirmado = await askConfirm({
+            title: "Excluir registro permanentemente",
+            message: `Confirma a EXCLUSÃO PERMANENTE do registro "${nomeDesc}" no módulo ${currentTabName.value}?`,
+            confirmLabel: "Excluir permanentemente",
+            tone: "danger",
+          })
+          if (!confirmado) return
           try {
             await axios.delete(`${API_URL}/${activeTab.value}/${item.id}/`, getAxiosConfig())
             globalMsg.value = `Registro "${nomeDesc}" excluído com sucesso!`
@@ -1756,6 +2032,7 @@
         }
 
         onMounted(async () => {
+          window.addEventListener("keydown", handleGlobalKeydown)
           await fetchDatabaseStatus(false)
           if (token.value) {
             loadAllAux()
@@ -1763,9 +2040,15 @@
           }
         })
 
+        onBeforeUnmount(() => {
+          window.removeEventListener("keydown", handleGlobalKeydown)
+        })
+
         return {
           token, user, loading, saving, globalMsg, globalMsgType, modalError, searchQuery, filterCondominioId,
+          confirmDialog, confirmCancelRef, confirmToneClass, closeConfirm, askConfirm,
           dbTarget, showDbModal, dbBusy, dbBusyAction, dbModalMsg, dbModalMsgType, dbStatus, dbForm,
+          dbModalRef, formModalRef, closeDbModal, closeFormModal,
           openDbManager, probeDatabases, switchDatabaseTarget, testTursoConnection, saveTursoConfig,
           clearLocalTursoConfig, migrateTursoSchema, syncDatabases,
           loginForm, loginError, activeTab, items, counts, tabs, currentTabName, currentColumns,
@@ -1773,10 +2056,13 @@
           unidadesFiltradasPessoa, unidadesFiltradasVinculo, onPessoaCondominioChange, onVinculoCondominioChange,
           showModal, isEditing, form,
           smtpTestEmail, testingSmtp, smtpTestMsg, smtpTestOk, setSmtpSecurity, applySmtpPreset, testarSmtpModal,
-          handleLogin, fillAdmin, logout, onFilterChange, loadData, openModal, saveForm, deleteItem
+          handleLogin, logout, onFilterChange, loadData, openModal, saveForm, deleteItem
         }
       }
-    }).mount('#app')
+    })
+
+    app.component("icone-admin", IconeAdmin)
+    app.mount('#app')
   </script>
 </body>
 </html>

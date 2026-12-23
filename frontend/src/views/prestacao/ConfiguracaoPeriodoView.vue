@@ -1,636 +1,82 @@
 <template>
   <div class="space-y-6">
-    <!-- Header -->
-    <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
-      <div>
-        <h1 class="text-2xl font-bold text-slate-800 tracking-tight flex items-center gap-2">
-          <span class="p-2 bg-indigo-100 text-indigo-700 rounded-lg">
-            <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-            </svg>
-          </span>
-          Períodos de Prestação de Contas
-        </h1>
-        <p class="text-sm text-slate-500 mt-1">
-          Configuração de parâmetros de datas, saldos anteriores e bancários por conta e geração das cotas mensais.
-        </p>
-      </div>
+    <PageHeader
+      title="Configuração de Períodos"
+      subtitle="Configuração de parâmetros de datas, saldos anteriores e bancários por conta e geração das cotas mensais."
+    >
+      <template #actions>
+        <BaseButton variant="dark" @click="openModal()">
+          <template #icon-left><Plus class="h-4 w-4" aria-hidden="true" /></template>
+          Novo Período
+        </BaseButton>
+      </template>
+    </PageHeader>
 
-      <button
-        @click="openModal()"
-        class="inline-flex items-center px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition shadow-sm"
-      >
-        <svg class="w-4 h-4 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
-        </svg>
-        Novo Período
-      </button>
-    </div>
+    <TabelaPeriodos
+      :periodos="periodos"
+      :loading="loading"
+      :error="loadError"
+      @editar="openModal"
+      @excluir="excluirPeriodo"
+      @gerar-cotas="gerarCotas"
+      @retry="loadData"
+    />
 
-    <!-- Tabela de Períodos -->
-    <div class="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
-      <div v-if="loading" class="p-12 text-center text-slate-500">
-        <div class="inline-block animate-spin w-8 h-8 border-4 border-blue-600 border-t-transparent rounded-full mb-3"></div>
-        <p>Carregando períodos...</p>
-      </div>
+    <PeriodoFormModal
+      v-model="showModal"
+      v-model:seletor-mes-ano="seletorMesAno"
+      :editing-id="editingId"
+      :form="form"
+      :condominios-list="condominiosList"
+      :saldos-contas-form="saldosContasForm"
+      :sindicos-ativos="sindicosAtivos"
+      :loading-saldos-ant="loadingSaldosAnt"
+      :saving="saving"
+      :saving-conta="savingConta"
+      :error-message="errorMessage"
+      :conta-error="contaError"
+      :can-create-conta="canCreateConta"
+      :is-sub-sindico="isSubSindico"
+      @submit="savePeriodo"
+      @condominio-change="onCondominioChange"
+      @mes-ano-change="aplicarPreenchimentoAutomaticoDatas"
+      @mes-referencia-change="onMesReferenciaChange"
+      @carregar-saldos-anteriores="carregarSaldosPeriodoAnterior(true)"
+      @sync-sindico="carregarSindicoAtivo"
+      @select-sindico="selecionarSindicoAssinatura"
+      @criar-conta="salvarNovaContaBancaria"
+    />
 
-      <div v-else-if="periodos.length === 0" class="p-12 text-center text-slate-500">
-        <p>Nenhum período cadastrado até o momento.</p>
-      </div>
-
-      <div v-else class="overflow-x-auto">
-        <table class="w-full text-left border-collapse text-sm">
-        <thead>
-          <tr class="bg-slate-50 border-b border-slate-200 text-xs font-semibold uppercase tracking-wider text-slate-500">
-            <th class="py-3 px-4">Referência</th>
-            <th class="py-3 px-4">Período de Prestação</th>
-            <th class="py-3 px-4">Vencimento Cota</th>
-            <th class="py-3 px-4">Cotas Pagas</th>
-            <th class="py-3 px-4">Saldo Mês</th>
-            <th class="py-3 px-4">Status</th>
-            <th class="py-3 px-4 text-right">Ações</th>
-          </tr>
-        </thead>
-        <tbody class="divide-y divide-slate-200">
-          <tr v-for="p in periodos" :key="p.id" class="hover:bg-slate-50/80 transition-colors">
-            <td class="py-3.5 px-4 font-bold text-slate-800">
-              {{ p.mes_referencia_rotulo }}
-            </td>
-            <td class="py-3.5 px-4 text-slate-600">
-              {{ formatDate(p.data_inicio_prestacao) }} a {{ formatDate(p.data_fim_prestacao) }}
-            </td>
-            <td class="py-3.5 px-4 text-slate-600">
-              {{ formatDate(p.data_vencimento) }} (R$ {{ formatMoney(p.valor_cota_total || p.valor_cota_padrao) }})
-              <span v-if="p.cota_extra" class="block text-[11px] text-indigo-600 font-medium">
-                (Base: R$ {{ formatMoney(p.valor_cota_padrao) }} + Extra: R$ {{ formatMoney(p.cota_extra) }})
-              </span>
-            </td>
-            <td class="py-3.5 px-4">
-              <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-slate-100 text-slate-700">
-                {{ p.qtd_cotas_pagas }} / {{ p.qtd_cotas_total }}
-              </span>
-              <span v-if="p.qtd_cotas_isentas" class="ml-1 text-[11px] text-amber-700 font-medium">
-                ({{ p.qtd_cotas_isentas }} isenta{{ p.qtd_cotas_isentas > 1 ? 's' : '' }})
-              </span>
-            </td>
-            <td class="py-3.5 px-4 font-bold text-blue-700">
-              R$ {{ formatMoney(p.totais?.saldo_mes) }}
-            </td>
-            <td class="py-3.5 px-4">
-              <span
-                class="px-2.5 py-0.5 text-xs font-semibold rounded-full"
-                :class="{
-                  'bg-emerald-100 text-emerald-800': p.status === 'PUBLICADO',
-                  'bg-blue-100 text-blue-800': p.status === 'FECHADO',
-                  'bg-amber-100 text-amber-800': p.status === 'ABERTO'
-                }"
-              >
-                {{ p.status }}
-              </span>
-            </td>
-            <td class="py-3.5 px-4 text-right whitespace-nowrap space-x-1">
-              <button
-                v-if="p.status === 'ABERTO' && (p.qtd_cotas_unidades === 0 || (p.qtd_cotas_total === 0 && !p.qtd_cotas_isentas))"
-                @click="gerarCotas(p)"
-                class="px-2.5 py-1 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 rounded text-xs font-medium border border-emerald-200 transition"
-                title="Gera cotas para todas as unidades ativas"
-              >
-                Gerar Cotas
-              </button>
-
-              <router-link
-                :to="`/prestacao/pagamentos/${p.id}`"
-                class="px-2.5 py-1 bg-slate-100 text-slate-700 hover:bg-slate-200 rounded text-xs font-medium transition"
-              >
-                Pagamentos
-              </router-link>
-
-              <router-link
-                :to="`/prestacao/relatorio/${p.id}`"
-                class="px-2.5 py-1 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded text-xs font-medium border border-blue-200 transition"
-              >
-                Prestação
-              </router-link>
-
-              <button
-                @click="openModal(p)"
-                class="px-2.5 py-1 text-slate-600 hover:text-slate-800 hover:bg-slate-100 rounded text-xs font-medium border border-slate-200 transition"
-                title="Editar parâmetros"
-              >
-                Editar
-              </button>
-
-              <button
-                @click="excluirPeriodo(p)"
-                class="px-2.5 py-1 text-rose-600 hover:text-rose-800 hover:bg-rose-50 rounded text-xs font-medium border border-rose-200 transition"
-                title="Excluir prestação de contas"
-              >
-                Excluir
-              </button>
-            </td>
-          </tr>
-        </tbody>
-        </table>
-      </div>
-    </div>
-
-    <!-- Modal de Criação / Edição de Período (Aba PROPRIEDADES) -->
-    <div v-if="showModal" class="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-      <div class="bg-white rounded-2xl max-w-4xl w-full shadow-2xl border border-slate-200 overflow-hidden transform transition-all my-8">
-        <div class="px-4 sm:px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
-          <h3 class="font-bold text-base flex items-center gap-2">
-            <svg class="w-5 h-5 text-blue-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-            </svg>
-            {{ editingId ? 'Editar Parâmetros do Período' : 'Novo Período de Prestação' }}
-          </h3>
-          <button @click="showModal = false" class="text-slate-400 hover:text-white">
-            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
-        </div>
-
-        <form @submit.prevent="savePeriodo" class="p-4 sm:p-6 space-y-6 max-h-[82vh] overflow-y-auto">
-          <!-- Campo Condomínio Vinculado -->
-          <div class="p-3 bg-slate-50 rounded-xl border border-slate-200">
-            <label class="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
-              <span>🏢</span> Condomínio *
-            </label>
-            <select
-              v-model="form.condominio"
-              @change="onCondominioChange"
-              required
-              class="w-full text-xs font-bold bg-white border border-slate-300 rounded-lg p-2 text-slate-800 focus:ring-1 focus:ring-blue-500 shadow-xs"
-            >
-              <option v-for="c in condominiosList" :key="c.id" :value="c.id">
-                {{ c.nome }} {{ c.cidade ? `(${c.cidade})` : '' }}
-              </option>
-            </select>
-          </div>
-
-          <!-- Bloco 0: Seleção Automática pelo Rótulo Calendário -->
-          <div class="p-4 bg-indigo-50 border border-indigo-200 rounded-xl shadow-sm">
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <label class="block text-xs font-bold text-indigo-900 mb-1">
-                  📅 Preenchimento Automático pelo Calendário (Rótulo)
-                </label>
-                <p class="text-[11px] text-indigo-700">
-                  Ao selecionar o mês e ano, preenche automaticamente o rótulo, primeiro/último dia de prestação, referência e vencimentos.
-                </p>
-              </div>
-              <div class="flex items-center gap-2">
-                <input
-                  type="month"
-                  v-model="seletorMesAno"
-                  @change="aplicarPreenchimentoAutomaticoDatas"
-                  class="text-xs px-3 py-2 border border-indigo-300 rounded-lg bg-white font-bold text-indigo-900 focus:ring-2 focus:ring-indigo-500 shadow-sm"
-                />
-                <button
-                  type="button"
-                  @click="aplicarPreenchimentoAutomaticoDatas"
-                  class="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg shadow-sm transition"
-                >
-                  Preencher
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <!-- Bloco 1: Datas e Referências -->
-          <div>
-            <h4 class="text-xs font-bold uppercase tracking-wider text-blue-600 mb-3 border-b pb-1">
-              1. Tabela de Datas & Referências
-            </h4>
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <div>
-                <label class="block text-xs font-medium text-slate-700 mb-1">Rótulo do Mês *</label>
-                <input
-                  type="text"
-                  v-model="form.mes_referencia_rotulo"
-                  placeholder="Ex: SETEMBRO/2026"
-                  required
-                  class="w-full text-xs border rounded-lg p-2 font-bold focus:ring-1 focus:ring-blue-500"
-                />
-              </div>
-
-              <div>
-                <label class="block text-xs font-medium text-slate-700 mb-1">Mês de Referência (Último dia) *</label>
-                <input
-                  type="date"
-                  v-model="form.mes_referencia"
-                  @change="onMesReferenciaChange"
-                  required
-                  class="w-full text-xs border rounded-lg p-2 focus:ring-1 focus:ring-blue-500"
-                />
-              </div>
-
-              <div>
-                <label class="block text-xs font-medium text-slate-700 mb-1">Data de Vencimento da Cota *</label>
-                <input
-                  type="date"
-                  v-model="form.data_vencimento"
-                  required
-                  class="w-full text-xs border rounded-lg p-2 focus:ring-1 focus:ring-blue-500"
-                />
-              </div>
-
-              <div>
-                <label class="block text-xs font-medium text-slate-700 mb-1">Início da Prestação (1º dia) *</label>
-                <input
-                  type="date"
-                  v-model="form.data_inicio_prestacao"
-                  required
-                  class="w-full text-xs border rounded-lg p-2 focus:ring-1 focus:ring-blue-500"
-                />
-              </div>
-
-              <div>
-                <label class="block text-xs font-medium text-slate-700 mb-1">Fim da Prestação (Último dia) *</label>
-                <input
-                  type="date"
-                  v-model="form.data_fim_prestacao"
-                  required
-                  class="w-full text-xs border rounded-lg p-2 focus:ring-1 focus:ring-blue-500"
-                />
-              </div>
-
-              <div>
-                <label class="block text-xs font-medium text-slate-700 mb-1">Data do Saldo Bancário Final</label>
-                <input
-                  type="date"
-                  v-model="form.data_saldo_bancario"
-                  class="w-full text-xs border rounded-lg p-2 focus:ring-1 focus:ring-blue-500"
-                />
-              </div>
-
-              <div>
-                <label class="block text-xs font-medium text-slate-700 mb-1">Mês Próx. Vencimento</label>
-                <input
-                  type="text"
-                  v-model="form.mes_prox_vencimento"
-                  placeholder="Ex: OUTUBRO"
-                  class="w-full text-xs border rounded-lg p-2 focus:ring-1 focus:ring-blue-500"
-                />
-              </div>
-
-              <div>
-                <label class="block text-xs font-medium text-slate-700 mb-1">Data Próx. Vencimento</label>
-                <input
-                  type="date"
-                  v-model="form.data_prox_vencimento"
-                  class="w-full text-xs border rounded-lg p-2 focus:ring-1 focus:ring-blue-500"
-                />
-              </div>
-            </div>
-          </div>
-
-          <!-- Bloco 2: Valores Parametrizados da Cota -->
-          <div>
-            <h4 class="text-xs font-bold uppercase tracking-wider text-blue-600 mb-3 border-b pb-1">
-              2. Valores Parametrizados da Cota
-            </h4>
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div>
-                <label class="block text-xs font-medium text-slate-700 mb-1">Valor Padrão da Cota *</label>
-                <div class="relative">
-                  <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 font-semibold text-xs">R$</span>
-                  <input
-                    type="text"
-                    :value="formatMoney(form.valor_cota_padrao)"
-                    @input="onMoneyInput($event, form, 'valor_cota_padrao')"
-                    required
-                    class="w-full pl-9 pr-3 py-2 text-xs border rounded-lg font-bold font-mono focus:ring-1 focus:ring-blue-500"
-                  />
-                </div>
-              </div>
-              <div>
-                <label class="block text-xs font-medium text-slate-700 mb-1">Cota Extra (R$ - Opcional)</label>
-                <div class="relative">
-                  <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 font-semibold text-xs">R$</span>
-                  <input
-                    type="text"
-                    :value="form.cota_extra != null ? formatMoney(form.cota_extra) : ''"
-                    @input="onMoneyInputNullable($event, form, 'cota_extra')"
-                    placeholder="0,00 (Opcional)"
-                    class="w-full pl-9 pr-3 py-2 text-xs border rounded-lg font-bold font-mono focus:ring-1 focus:ring-blue-500"
-                  />
-                </div>
-                <p v-if="form.cota_extra" class="text-[11px] text-indigo-600 font-medium mt-1">
-                  Cota total somada: R$ {{ formatMoney((Number(form.valor_cota_padrao) || 0) + (Number(form.cota_extra) || 0)) }}
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <!-- Bloco 3: Mestre-Detalhe de Saldos por Conta Bancária -->
-          <div>
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3 border-b pb-1">
-              <div>
-                <h4 class="text-xs font-bold uppercase tracking-wider text-blue-600">
-                  3. Saldos Anteriores & Bancário (Mestre-Detalhe por Conta)
-                </h4>
-                <p class="text-[11px] text-slate-500">
-                  Saldos anteriores são carregados automaticamente da prestação anterior ao mês de referência.
-                </p>
-              </div>
-              <div class="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  @click="carregarSaldosPeriodoAnterior(true)"
-                  :disabled="loadingSaldosAnt"
-                  class="px-2.5 py-1.5 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded-lg text-xs font-semibold border border-blue-200 transition flex items-center gap-1 shadow-sm disabled:opacity-50"
-                  title="Puxar os saldos finais da prestação anterior"
-                >
-                  <svg class="w-3.5 h-3.5" :class="{ 'animate-spin': loadingSaldosAnt }" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                  </svg>
-                  {{ loadingSaldosAnt ? 'Carregando...' : 'Carregar da Prestação Anterior' }}
-                </button>
-                <button
-                  v-if="authStore.isSindico"
-                  type="button"
-                  @click="abrirModalNovaConta"
-                  class="px-2.5 py-1.5 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 rounded-lg text-xs font-semibold border border-emerald-200 transition flex items-center gap-1 shadow-sm"
-                >
-                  + Cadastrar Tipo de Conta
-                </button>
-                <span
-                  v-else-if="authStore.isSubSindico"
-                  class="px-2.5 py-1.5 bg-slate-50 text-slate-500 rounded-lg text-[11px] font-medium border border-slate-200 flex items-center gap-1"
-                  title="Apenas o Síndico pode cadastrar novas contas bancárias"
-                >
-                  🔒 Contas Bancárias (Edição Síndico)
-                </span>
-              </div>
-            </div>
-
-            <div class="border border-slate-200 rounded-xl overflow-hidden shadow-sm">
-              <div class="overflow-x-auto">
-                <table class="w-full text-xs text-left border-collapse">
-                <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold uppercase tracking-wider">
-                  <tr>
-                    <th class="p-3">Conta / Instituição</th>
-                    <th class="p-3">Tipo de Conta</th>
-                    <th class="p-3 w-44 text-right">Saldo Anterior (R$)</th>
-                    <th class="p-3 w-44 text-right">Saldo Final Bancário (R$)</th>
-                  </tr>
-                </thead>
-                <tbody class="divide-y divide-slate-100">
-                  <tr v-if="saldosContasForm.length === 0">
-                    <td colspan="4" class="p-4 text-center text-slate-400">
-                      Nenhuma conta cadastrada. Clique em "+ Cadastrar Tipo de Conta" acima.
-                    </td>
-                  </tr>
-                  <tr v-for="item in saldosContasForm" :key="item.conta" class="hover:bg-slate-50/80">
-                    <td class="p-3">
-                      <span class="font-bold text-slate-800 block">{{ item.descricao }}</span>
-                      <span class="text-[11px] text-slate-500">{{ item.banco_nome }} - Ag: {{ item.agencia || '-' }} / CC: {{ item.conta_num || '-' }}</span>
-                    </td>
-                    <td class="p-3">
-                      <span class="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 text-slate-700">
-                        {{ item.tipo_display }}
-                      </span>
-                    </td>
-                    <td class="p-3 text-right">
-                      <div class="relative">
-                        <span class="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 font-medium text-[11px]">R$</span>
-                        <input
-                          type="text"
-                          :value="formatMoney(item.saldo_anterior)"
-                          @input="onMoneyInput($event, item, 'saldo_anterior')"
-                          class="w-full pl-8 pr-2 py-1.5 border rounded-lg text-xs font-mono font-bold text-slate-800 text-right focus:ring-1 focus:ring-blue-500"
-                        />
-                      </div>
-                    </td>
-                    <td class="p-3 text-right">
-                      <div class="relative">
-                        <span class="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 font-medium text-[11px]">R$</span>
-                        <input
-                          type="text"
-                          :value="formatMoney(item.saldo_final)"
-                          @input="onMoneyInput($event, item, 'saldo_final')"
-                          class="w-full pl-8 pr-2 py-1.5 border rounded-lg text-xs font-mono font-bold text-slate-800 text-right focus:ring-1 focus:ring-blue-500"
-                        />
-                      </div>
-                    </td>
-                  </tr>
-                </tbody>
-                <tfoot class="bg-slate-50 border-t border-slate-200 font-bold text-slate-800">
-                  <tr>
-                    <td colspan="2" class="p-3 text-right uppercase text-[11px] text-slate-500">
-                      Totais Somados:
-                    </td>
-                    <td class="p-3 text-right font-mono text-emerald-700 text-sm">
-                      R$ {{ formatMoney(totalSaldoAnteriorCalculado) }}
-                    </td>
-                    <td class="p-3 text-right font-mono text-blue-700 text-sm">
-                      R$ {{ formatMoney(totalSaldoFinalCalculado) }}
-                    </td>
-                  </tr>
-                </tfoot>
-                </table>
-              </div>
-            </div>
-          </div>
-
-          <!-- Bloco 4: Responsável Síndico (Campos Bloqueados para Edição Manual) -->
-          <div>
-            <div class="flex flex-wrap items-center justify-between gap-2 mb-3 border-b pb-1">
-              <div>
-                <h4 class="text-xs font-bold uppercase tracking-wider text-blue-600">
-                  4. Assinatura do Síndico
-                </h4>
-                <p class="text-[11px] text-slate-500">
-                  Preenchimento automático do síndico ativo. Caso exista mais de um síndico, selecione o responsável pela assinatura.
-                </p>
-              </div>
-              <div class="flex flex-wrap items-center gap-2">
-                <select
-                  v-if="sindicosAtivos.length > 1"
-                  @change="selecionarSindicoAssinatura($event.target.value)"
-                  class="text-[11px] px-2.5 py-1 rounded-md bg-white text-slate-700 font-semibold border border-blue-200 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                >
-                  <option
-                    v-for="s in sindicosAtivos"
-                    :key="s.id"
-                    :value="s.id"
-                    :selected="s.nome === form.sindico_nome"
-                  >
-                    {{ s.nome }}
-                  </option>
-                </select>
-                <button
-                  type="button"
-                  @click="carregarSindicoAtivo"
-                  class="text-[11px] px-2.5 py-1 rounded-md bg-blue-50 text-blue-700 hover:bg-blue-100 font-semibold border border-blue-200 transition flex items-center gap-1 shadow-xs"
-                  title="Sincroniza automaticamente o nome e CPF do síndico ativo no condomínio"
-                >
-                  <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                  </svg>
-                  Sincronizar Síndico Ativo
-                </button>
-              </div>
-            </div>
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <div>
-                <label class="block text-xs font-medium text-slate-700 mb-1">Nome do Síndico (Bloqueado)</label>
-                <input
-                  type="text"
-                  :value="form.sindico_nome"
-                  readonly
-                  tabindex="-1"
-                  class="w-full text-xs border rounded-lg p-2 bg-slate-100 text-slate-700 font-bold cursor-not-allowed select-none focus:outline-none"
-                />
-              </div>
-              <div>
-                <label class="block text-xs font-medium text-slate-700 mb-1">CPF do Síndico (Bloqueado)</label>
-                <input
-                  type="text"
-                  :value="form.sindico_cpf"
-                  readonly
-                  tabindex="-1"
-                  placeholder="000.000.000-00"
-                  class="w-full text-xs border rounded-lg p-2 bg-slate-100 text-slate-700 font-mono font-bold cursor-not-allowed select-none focus:outline-none"
-                />
-              </div>
-              <div>
-                <label class="block text-xs font-medium text-slate-700 mb-1">Data da Assinatura (Bloqueada)</label>
-                <input
-                  type="date"
-                  :value="form.data_assinatura"
-                  readonly
-                  tabindex="-1"
-                  class="w-full text-xs border rounded-lg p-2 bg-slate-100 text-slate-700 font-bold cursor-not-allowed select-none focus:outline-none"
-                />
-              </div>
-            </div>
-          </div>
-
-          <div v-if="errorMessage" class="p-3 bg-rose-50 text-rose-700 text-xs rounded-lg border border-rose-200">
-            {{ errorMessage }}
-          </div>
-
-          <!-- Botoes -->
-          <div class="pt-4 border-t border-slate-200 flex items-center justify-end gap-2">
-            <button
-              type="button"
-              @click="showModal = false"
-              class="px-4 py-2 border rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-50 transition"
-            >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              :disabled="saving"
-              class="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-medium disabled:opacity-50 transition shadow"
-            >
-              {{ saving ? 'Salvando...' : 'Salvar Período' }}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
-
-    <!-- Mini-Modal para Cadastro de Nova Conta Bancária -->
-    <div v-if="showModalConta" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-      <div class="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 space-y-4 shadow-2xl border border-slate-200">
-        <div class="flex items-center justify-between border-b pb-3">
-          <h3 class="font-bold text-sm text-slate-800">
-            Cadastrar Conta Bancária do Condomínio
-          </h3>
-          <button @click="showModalConta = false" class="text-slate-400 hover:text-slate-600 text-lg font-bold">&times;</button>
-        </div>
-
-        <form @submit.prevent="salvarNovaContaBancaria" class="space-y-3 text-xs">
-          <div>
-            <label class="block font-medium text-slate-700 mb-1">Banco / Instituição *</label>
-            <input
-              type="text"
-              v-model="formConta.banco_nome"
-              required
-              placeholder="Ex: Banco Inter, Caixa, Nubank"
-              class="w-full px-3 py-2 border rounded-xl"
-            />
-          </div>
-
-          <div>
-            <label class="block font-medium text-slate-700 mb-1">Tipo de Conta *</label>
-            <select v-model="formConta.tipo_conta" required class="w-full px-3 py-2 border rounded-xl">
-              <option value="CORRENTE">Conta Corrente</option>
-              <option value="APLICACAO">Aplicação Financeira / CDB</option>
-              <option value="POUPANCA">Conta Poupança</option>
-              <option value="RESERVA">Reserva / Férias e 13º</option>
-              <option value="OUTRO">Outro Tipo</option>
-            </select>
-          </div>
-
-          <div>
-            <label class="block font-medium text-slate-700 mb-1">Descrição / Identificação *</label>
-            <input
-              type="text"
-              v-model="formConta.descricao"
-              required
-              placeholder="Ex: Conta Corrente Operacional"
-              class="w-full px-3 py-2 border rounded-xl"
-            />
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label class="block font-medium text-slate-700 mb-1">Agência</label>
-              <input
-                type="text"
-                v-model="formConta.agencia"
-                placeholder="0001"
-                class="w-full px-3 py-2 border rounded-xl"
-              />
-            </div>
-            <div>
-              <label class="block font-medium text-slate-700 mb-1">Número da Conta</label>
-              <input
-                type="text"
-                v-model="formConta.conta"
-                placeholder="1234567-8"
-                class="w-full px-3 py-2 border rounded-xl"
-              />
-            </div>
-          </div>
-
-          <div class="pt-3 flex justify-end gap-2 border-t">
-            <button
-              type="button"
-              @click="showModalConta = false"
-              class="px-3 py-2 border rounded-xl text-slate-600 hover:bg-slate-50"
-            >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              :disabled="savingConta"
-              class="px-4 py-2 bg-emerald-600 text-white rounded-xl font-medium hover:bg-emerald-700"
-            >
-              {{ savingConta ? 'Salvando...' : 'Salvar Conta' }}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+    <ConfirmDialog
+      v-model="confirmState.open"
+      :title="confirmState.titulo"
+      :message="confirmState.mensagem"
+      :confirm-label="confirmState.rotulo"
+      :tone="confirmState.tone"
+      :loading="confirmState.loading"
+      @confirm="confirmState.onConfirm"
+    />
   </div>
 </template>
 
 <script setup>
 import { ref, computed, onMounted } from "vue"
+import { Plus } from "lucide-vue-next"
 import financeiroApi from "@/api/financeiro"
-import apiClient from "@/api/client"
+import condominiosApi from "@/api/condominios"
 import { useAuthStore } from "@/stores/auth"
+import { useToast } from "@/composables/useToast"
+import PageHeader from "@/components/ui/PageHeader.vue"
+import BaseButton from "@/components/ui/BaseButton.vue"
+import ConfirmDialog from "@/components/ui/ConfirmDialog.vue"
+import TabelaPeriodos from "@/components/prestacao/TabelaPeriodos.vue"
+import PeriodoFormModal from "@/components/prestacao/PeriodoFormModal.vue"
 
 const authStore = useAuthStore()
+const toast = useToast()
 
 const loading = ref(true)
+const loadError = ref("")
 const periodos = ref([])
 const condominiosList = ref([])
 const showModal = ref(false)
@@ -642,28 +88,22 @@ const seletorMesAno = ref("")
 const contasBancarias = ref([])
 const saldosContasForm = ref([])
 const loadingSaldosAnt = ref(false)
+const sindicosAtivos = ref([])
 
-const condominioNomeAtual = computed(() => {
-  const condId = form.value.condominio
-  const c = condominiosList.value.find(item => item.id === condId)
-  if (c) return c.nome
-  if (periodos.value.length > 0) {
-    const p = periodos.value.find(item => item.condominio === condId)
-    if (p?.condominio_nome) return p.condominio_nome
-    if (periodos.value[0]?.condominio_nome) return periodos.value[0].condominio_nome
-  }
-  return "Condomínio Vinculado"
-})
-
-// Mini-Modal Conta Bancária
-const showModalConta = ref(false)
 const savingConta = ref(false)
-const formConta = ref({
-  banco_nome: "Banco Inter",
-  tipo_conta: "CORRENTE",
-  descricao: "",
-  agencia: "",
-  conta: "",
+const contaError = ref("")
+
+const canCreateConta = computed(() => authStore.isSindico)
+const isSubSindico = computed(() => authStore.isSubSindico)
+
+const confirmState = ref({
+  open: false,
+  titulo: "",
+  mensagem: "",
+  rotulo: "Confirmar",
+  tone: "warning",
+  loading: false,
+  onConfirm: () => {},
 })
 
 const form = ref({
@@ -675,7 +115,7 @@ const form = ref({
   data_prox_vencimento: "",
   data_inicio_prestacao: "",
   data_fim_prestacao: "",
-  valor_cota_padrao: 380.00,
+  valor_cota_padrao: 0,
   cota_extra: null,
   saldo_anterior_cc: 0,
   saldo_anterior_aplicacao: 0,
@@ -687,39 +127,9 @@ const form = ref({
   data_assinatura: "",
 })
 
-function formatDate(val) {
-  if (!val) return "-"
-  const d = new Date(val + "T00:00:00")
-  return d.toLocaleDateString("pt-BR")
-}
-
 function formatMoney(val) {
   if (val === undefined || val === null || val === "") return "0,00"
   return Number(val).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-}
-
-function onMoneyInput(e, targetObj, key) {
-  let val = e.target.value.replace(/\D/g, "")
-  if (!val) {
-    targetObj[key] = 0
-    e.target.value = "0,00"
-    return
-  }
-  let num = parseInt(val, 10) / 100
-  targetObj[key] = num
-  e.target.value = num.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-}
-
-function onMoneyInputNullable(e, targetObj, key) {
-  let val = e.target.value.replace(/\D/g, "")
-  if (!val) {
-    targetObj[key] = null
-    e.target.value = ""
-    return
-  }
-  let num = parseInt(val, 10) / 100
-  targetObj[key] = num
-  e.target.value = num.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
 function onMesReferenciaChange() {
@@ -732,14 +142,6 @@ function onMesReferenciaChange() {
     form.value.data_assinatura = `${ano}-${String(mes).padStart(2, "0")}-${String(ultimoDia).padStart(2, "0")}`
   }
 }
-
-const totalSaldoAnteriorCalculado = computed(() => {
-  return saldosContasForm.value.reduce((acc, item) => acc + (Number(item.saldo_anterior) || 0), 0)
-})
-
-const totalSaldoFinalCalculado = computed(() => {
-  return saldosContasForm.value.reduce((acc, item) => acc + (Number(item.saldo_final) || 0), 0)
-})
 
 function aplicarPreenchimentoAutomaticoDatas() {
   if (!seletorMesAno.value) return
@@ -817,14 +219,14 @@ async function carregarSaldosPeriodoAnterior(notificar = false) {
         form.value.saldo_anterior_porquinho = Number(res.data.saldo_anterior_porquinho) || 0
       }
       if (notificar) {
-        alert(`Saldos finais da prestação anterior (${res.data.periodo_anterior_rotulo}) carregados com sucesso!`)
+        toast.success(`Saldos finais da prestação anterior (${res.data.periodo_anterior_rotulo}) carregados com sucesso!`)
       }
     } else if (notificar) {
-      alert("Nenhuma prestação anterior localizada para este condomínio.")
+      toast.warning("Nenhuma prestação anterior localizada para este condomínio.")
     }
   } catch (err) {
     console.error("Erro ao carregar saldos da prestação anterior:", err)
-    if (notificar) alert("Erro ao carregar saldos da prestação anterior.")
+    if (notificar) toast.error("Erro ao carregar saldos da prestação anterior.")
   } finally {
     loadingSaldosAnt.value = false
   }
@@ -838,8 +240,6 @@ async function onCondominioChange() {
     await carregarSaldosPeriodoAnterior(false)
   }
 }
-
-const sindicosAtivos = ref([])
 
 function selecionarSindicoAssinatura(mandatoId) {
   const escolhido = sindicosAtivos.value.find((s) => String(s.id) === String(mandatoId))
@@ -896,13 +296,15 @@ function inicializarSaldosContasForm(periodo = null) {
   })
 }
 
-async function loadPeriodos() {
+async function loadData() {
   loading.value = true
+  loadError.value = ""
   try {
     const res = await financeiroApi.getPeriodos()
     periodos.value = res.data.results || res.data
   } catch (err) {
     console.error("Erro ao carregar períodos:", err)
+    loadError.value = err.response?.data?.detail || err.response?.data?.error || "Não foi possível carregar os períodos de prestação."
   } finally {
     loading.value = false
   }
@@ -960,7 +362,7 @@ async function openModal(periodo = null) {
       data_prox_vencimento: "",
       data_inicio_prestacao: "",
       data_fim_prestacao: "",
-      valor_cota_padrao: 380.00,
+      valor_cota_padrao: 0,
       cota_extra: null,
       saldo_anterior_cc: 0,
       saldo_anterior_aplicacao: 0,
@@ -980,26 +382,15 @@ async function openModal(periodo = null) {
   showModal.value = true
 }
 
-function abrirModalNovaConta() {
-  formConta.value = {
-    banco_nome: "Banco Inter",
-    tipo_conta: "CORRENTE",
-    descricao: "",
-    agencia: "",
-    conta: "",
-  }
-  showModalConta.value = true
-}
-
-async function salvarNovaContaBancaria() {
+async function salvarNovaContaBancaria(payloadConta) {
   savingConta.value = true
+  contaError.value = ""
   try {
-    const condId = form.value.condominio || 1
+    const condId = payloadConta?.condominio || form.value.condominio || 1
     const res = await financeiroApi.createContaBancaria({
-      ...formConta.value,
+      ...payloadConta,
       condominio: condId,
     })
-    showModalConta.value = false
     await carregarContasBancarias(condId)
     // Adiciona nova linha ao formulário de saldos
     saldosContasForm.value.push({
@@ -1013,24 +404,34 @@ async function salvarNovaContaBancaria() {
       saldo_anterior: 0,
       saldo_final: 0,
     })
+    toast.success("Conta bancária cadastrada com sucesso.")
   } catch (err) {
-    alert("Erro ao cadastrar conta bancária.")
+    console.error("Erro ao cadastrar conta bancária:", err)
+    contaError.value = err.response?.data?.detail || err.response?.data?.error || "Erro ao cadastrar conta bancária."
+    toast.error(contaError.value)
   } finally {
     savingConta.value = false
   }
 }
+
+const totalSaldoFinalCalculado = computed(() => {
+  return saldosContasForm.value.reduce((acc, item) => acc + (Number(item.saldo_final) || 0), 0)
+})
 
 async function savePeriodo() {
   saving.value = true
   errorMessage.value = ""
 
   // Prepara payload com master-detail saldos_contas arredondando para 2 casas decimais
+  const temSaldosContas = saldosContasForm.value.length > 0
   const payload = {
     ...form.value,
     total_saldo_bancario: Number(Number(totalSaldoFinalCalculado.value || 0).toFixed(2)),
-    saldo_anterior_cc: Number(Number(form.value.saldo_anterior_cc || 0).toFixed(2)),
-    saldo_anterior_aplicacao: Number(Number(form.value.saldo_anterior_aplicacao || 0).toFixed(2)),
-    saldo_anterior_porquinho: Number(Number(form.value.saldo_anterior_porquinho || 0).toFixed(2)),
+    ...(temSaldosContas ? {} : {
+      saldo_anterior_cc: Number(Number(form.value.saldo_anterior_cc || 0).toFixed(2)),
+      saldo_anterior_aplicacao: Number(Number(form.value.saldo_anterior_aplicacao || 0).toFixed(2)),
+      saldo_anterior_porquinho: Number(Number(form.value.saldo_anterior_porquinho || 0).toFixed(2)),
+    }),
     valor_cota_padrao: Number(Number(form.value.valor_cota_padrao || 0).toFixed(2)),
     cota_extra: form.value.cota_extra != null && form.value.cota_extra > 0 ? Number(Number(form.value.cota_extra).toFixed(2)) : null,
     saldos_contas: saldosContasForm.value.map(s => ({
@@ -1047,7 +448,7 @@ async function savePeriodo() {
       await financeiroApi.createPeriodo(payload)
     }
     showModal.value = false
-    await loadPeriodos()
+    await loadData()
   } catch (err) {
     const data = err.response?.data
     if (typeof data === "object") {
@@ -1073,42 +474,65 @@ async function savePeriodo() {
   }
 }
 
-async function excluirPeriodo(periodo) {
+function excluirPeriodo(periodo) {
   if (periodo.status === "PUBLICADO") {
-    alert("Este período está com status PUBLICADO. Para excluí-lo, reabra-o primeiro na tela de Prestação.")
+    toast.warning("Este período está com status PUBLICADO. Para excluí-lo, reabra-o primeiro na tela de Prestação.")
     return
   }
-  if (!confirm(`Atenção: Deseja realmente excluir o período de prestação "${periodo.mes_referencia_rotulo}"?\n\nTodas as cotas geradas, despesas e saldos vinculados a este período serão excluídos permanentemente.`)) {
-    return
-  }
-  try {
-    await financeiroApi.deletePeriodo(periodo.id)
-    alert("Período de prestação de contas excluído com sucesso.")
-    await loadPeriodos()
-  } catch (err) {
-    alert(err.response?.data?.error || err.response?.data?.detail || "Erro ao excluir período.")
+  confirmState.value = {
+    open: true,
+    titulo: "Excluir período de prestação",
+    mensagem: `Atenção: Deseja realmente excluir o período de prestação "${periodo.mes_referencia_rotulo}"?\n\nTodas as cotas geradas, despesas e saldos vinculados a este período serão excluídos permanentemente.`,
+    rotulo: "Excluir",
+    tone: "danger",
+    loading: false,
+    onConfirm: async () => {
+      confirmState.value.loading = true
+      try {
+        await financeiroApi.deletePeriodo(periodo.id)
+        toast.success("Período de prestação de contas excluído com sucesso.")
+        confirmState.value.open = false
+        await loadData()
+      } catch (err) {
+        toast.error(err.response?.data?.error || err.response?.data?.detail || "Erro ao excluir período.")
+      } finally {
+        confirmState.value.loading = false
+      }
+    },
   }
 }
 
-async function gerarCotas(periodo) {
+function gerarCotas(periodo) {
   const valorExibir = formatMoney(periodo.valor_cota_total || periodo.valor_cota_padrao)
-  if (!confirm(`Deseja gerar as cotas de R$ ${valorExibir} para todas as unidades ativas? (Titulares com mandatos isentos receberão status ISENTO)`)) return
-  try {
-    const res = await financeiroApi.gerarCotas(periodo.id)
-    alert(res.data.message)
-    await loadPeriodos()
-  } catch (err) {
-    alert(err.response?.data?.error || "Erro ao gerar cotas.")
+  confirmState.value = {
+    open: true,
+    titulo: "Gerar cotas do período",
+    mensagem: `Deseja gerar as cotas de R$ ${valorExibir} para todas as unidades ativas? (Titulares com mandatos isentos receberão status ISENTO)`,
+    rotulo: "Gerar Cotas",
+    tone: "primary",
+    loading: false,
+    onConfirm: async () => {
+      confirmState.value.loading = true
+      try {
+        const res = await financeiroApi.gerarCotas(periodo.id)
+        toast.success(res.data.message || "Cotas geradas com sucesso.")
+        confirmState.value.open = false
+        await loadData()
+      } catch (err) {
+        toast.error(err.response?.data?.error || "Erro ao gerar cotas.")
+      } finally {
+        confirmState.value.loading = false
+      }
+    },
   }
 }
 
 onMounted(async () => {
   try {
-    const res = await apiClient.get("/condominios/")
-    condominiosList.value = res.data.results || res.data
+    condominiosList.value = await condominiosApi.listAll()
   } catch (e) {
     console.error("Erro ao buscar condominios:", e)
   }
-  await loadPeriodos()
+  await loadData()
 })
 </script>

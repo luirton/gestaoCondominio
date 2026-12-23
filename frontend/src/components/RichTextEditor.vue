@@ -160,6 +160,7 @@
       ref="editorEl"
       :contenteditable="!disabled"
       @input="onInput"
+      @paste.prevent="onPaste"
       @keyup="refreshActiveFormats"
       @mouseup="refreshActiveFormats"
       @blur="onInput"
@@ -171,6 +172,7 @@
 
 <script setup>
 import { ref, watch, onMounted } from "vue"
+import { sanitizeRichHtml } from "@/utils/sanitizeHtml"
 
 const props = defineProps({
   modelValue: {
@@ -203,8 +205,9 @@ const activeFormats = ref({
 
 function setEditorHtml(html) {
   if (!editorEl.value) return
-  if (editorEl.value.innerHTML !== (html || "")) {
-    editorEl.value.innerHTML = html || ""
+  const clean = sanitizeRichHtml(html)
+  if (editorEl.value.innerHTML !== clean) {
+    editorEl.value.innerHTML = clean
   }
 }
 
@@ -217,10 +220,8 @@ watch(
   () => props.modelValue,
   (newVal) => {
     if (!editorEl.value) return
-    if (editorEl.value.innerHTML !== (newVal || "")) {
-      editorEl.value.innerHTML = newVal || ""
-      emitPlainText()
-    }
+    setEditorHtml(newVal)
+    emitPlainText()
   }
 )
 
@@ -232,10 +233,39 @@ function emitPlainText() {
 
 function onInput() {
   if (!editorEl.value) return
-  const html = editorEl.value.innerHTML
+  const html = sanitizeRichHtml(editorEl.value.innerHTML)
+  if (editorEl.value.innerHTML !== html) editorEl.value.innerHTML = html
   emit("update:modelValue", html)
   emitPlainText()
   refreshActiveFormats()
+}
+
+function onPaste(event) {
+  if (props.disabled || !editorEl.value) return
+  const clipboard = event.clipboardData
+  const html = clipboard?.getData("text/html")
+  const plainText = clipboard?.getData("text/plain") || ""
+  const candidate = html || plainText.replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[char])
+  const clean = sanitizeRichHtml(candidate)
+  const selection = window.getSelection()
+  if (!selection || selection.rangeCount === 0) {
+    editorEl.value.insertAdjacentHTML("beforeend", clean)
+  } else {
+    const range = selection.getRangeAt(0)
+    range.deleteContents()
+    const fragment = range.createContextualFragment(clean)
+    const lastNode = fragment.lastChild
+    range.insertNode(fragment)
+    if (lastNode) {
+      range.setStartAfter(lastNode)
+      range.collapse(true)
+      selection.removeAllRanges()
+      selection.addRange(range)
+    }
+  }
+  onInput()
 }
 
 function exec(command, value = null) {

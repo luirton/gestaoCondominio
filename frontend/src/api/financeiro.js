@@ -1,4 +1,5 @@
 import apiClient from "./client"
+import { fetchAllPages } from "./pagination"
 
 export const financeiroApi = {
   // Dashboard
@@ -8,7 +9,7 @@ export const financeiroApi = {
 
   // Contas Bancárias
   getContasBancarias(params = {}) {
-    return apiClient.get("/financeiro/contas-bancarias/", { params: { page_size: 500, ...params } })
+    return apiClient.get("/financeiro/contas-bancarias/", { params: { page_size: 200, ...params } })
   },
   createContaBancaria(data) {
     return apiClient.post("/financeiro/contas-bancarias/", data)
@@ -79,7 +80,10 @@ export const financeiroApi = {
 
   // Cotas
   getCotas(params = {}) {
-    return apiClient.get("/financeiro/cotas/", { params: { page_size: 500, ...params } })
+    return apiClient.get("/financeiro/cotas/", { params: { page_size: 200, ...params } })
+  },
+  getCotasAll(params = {}) {
+    return fetchAllPages((pageParams) => apiClient.get("/financeiro/cotas/", { params: pageParams }), params)
   },
   createCota(data) {
     return apiClient.post("/financeiro/cotas/", data)
@@ -102,7 +106,7 @@ export const financeiroApi = {
 
   // Receitas Extras
   getReceitasExtras(params = {}) {
-    return apiClient.get("/financeiro/receitas-extras/", { params: { page_size: 500, ...params } })
+    return apiClient.get("/financeiro/receitas-extras/", { params: { page_size: 200, ...params } })
   },
   createReceitaExtra(data) {
     return apiClient.post("/financeiro/receitas-extras/", data)
@@ -116,7 +120,10 @@ export const financeiroApi = {
 
   // Despesas
   getDespesas(params = {}) {
-    return apiClient.get("/financeiro/despesas/", { params: { page_size: 500, ...params } })
+    return apiClient.get("/financeiro/despesas/", { params: { page_size: 200, ...params } })
+  },
+  getDespesasAll(params = {}) {
+    return fetchAllPages((pageParams) => apiClient.get("/financeiro/despesas/", { params: pageParams }), params)
   },
   createDespesa(formData) {
     return apiClient.post("/financeiro/despesas/", formData, {
@@ -207,8 +214,10 @@ export const financeiroApi = {
   emitirNadaConstaConsolidado() {
     return apiClient.post("/financeiro/nada-consta/morador/consolidado/")
   },
-  getNadaConstaPdf(certidaoId, unidadesMulti = "") {
-    const params = unidadesMulti ? { unidades_multi: unidadesMulti } : {}
+  getNadaConstaPdf(certidaoId, unidadesIds = []) {
+    const params = Array.isArray(unidadesIds) && unidadesIds.length
+      ? { unidades_ids: unidadesIds.join(",") }
+      : {}
     return apiClient.get(`/financeiro/nada-consta/${certidaoId}/pdf/`, {
       params,
       responseType: "blob",

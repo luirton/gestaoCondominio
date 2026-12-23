@@ -6,7 +6,8 @@ e consolidação de débitos por unidade condominial.
 from decimal import Decimal, ROUND_HALF_UP
 from datetime import date
 from django.db import transaction
-from django.db.models import Q
+from django.utils import timezone
+from django.db.models import Q, Prefetch
 from django.core.exceptions import ValidationError
 from financeiro.models import (
     ReceitaCota,
@@ -15,7 +16,10 @@ from financeiro.models import (
     PeriodoPrestacao,
     AuditLog
 )
-from core.models import Unidade, Condominio, VinculoPessoaUnidade, CargoCondominial
+from financeiro.models import AcordoDescontoCota
+from core.models import Unidade, Condominio, VinculoPessoaUnidade, CargoCondominial, ConfiguracaoSMTP
+from core.audit import registrar_auditoria
+from .exceptions import ConflitoEstadoFinanceiroError
 
 
 def obter_parametro_para_vencimento(condominio, data_vencimento):
@@ -56,7 +60,14 @@ def obter_parametro_para_vencimento(condominio, data_vencimento):
     return param_padrao
 
 
-def calcular_encargos_cota(cota, data_corte=None, parametro=None):
+def _resolver_parametro_em_memoria(parametros_ordenados_desc, data_ref):
+    for parametro in parametros_ordenados_desc:
+        if parametro.data_inicio <= data_ref and (parametro.data_fim is None or parametro.data_fim >= data_ref):
+            return parametro
+    return parametros_ordenados_desc[-1] if parametros_ordenados_desc else None
+
+
+def calcular_encargos_cota(cota, data_corte=None, parametro=None, acordos_prefetched=None):
     """
     Calcula multa e juros atualizados para uma ReceitaCota até a data_corte.
     Utiliza o parâmetro em vigor na DATA DE VENCIMENTO da cota (Opção A).
@@ -88,12 +99,18 @@ def calcular_encargos_cota(cota, data_corte=None, parametro=None):
             "observacao": cota.observacao or "",
         }
 
-    condominio = cota.periodo.condominio if cota.periodo_id else cota.unidade.condominio
     if parametro is None:
+        condominio = cota.periodo.condominio if cota.periodo_id else cota.unidade.condominio
         parametro = obter_parametro_para_vencimento(condominio, vencimento)
 
     # Verifica se há acordo pendente ou quitado
-    acordo_ativo = cota.acordos.exclude(status="CANCELADO").order_by("-created_at").first()
+    if acordos_prefetched is not None:
+        acordo_ativo = acordos_prefetched[0] if acordos_prefetched else None
+    else:
+        prefetched = getattr(cota, "acordos_ativos_prefetched", None)
+        acordo_ativo = prefetched[0] if prefetched else None
+        if prefetched is None:
+            acordo_ativo = cota.acordos.exclude(status="CANCELADO").order_by("-created_at").first()
 
     taxa = cota.valor_titulo
 
@@ -147,16 +164,19 @@ def calcular_encargos_cota(cota, data_corte=None, parametro=None):
     }
 
 
-def obter_responsaveis_unidade(unidade):
+def obter_responsaveis_unidade(unidade, vinculos_list=None):
     """
     Retorna o nome, CPF e e-mail dos responsáveis/proprietários da unidade.
     """
-    vinculos = VinculoPessoaUnidade.objects.filter(
-        unidade=unidade,
-        data_fim__isnull=True
-    ).select_related("pessoa").order_by("-responsavel", "tipo")
+    if vinculos_list is not None:
+        vinculos = vinculos_list
+    else:
+        vinculos = list(VinculoPessoaUnidade.objects.filter(
+            unidade=unidade,
+            data_fim__isnull=True
+        ).select_related("pessoa").order_by("-responsavel", "tipo"))
 
-    if not vinculos.exists():
+    if not vinculos:
         return {
             "nome": f"Proprietário da {unidade.identificador}",
             "cpf": "",
@@ -166,7 +186,7 @@ def obter_responsaveis_unidade(unidade):
         }
 
     # Prioriza o responsável financeiro ou proprietário
-    principal = vinculos.filter(responsavel=True).first() or vinculos.filter(tipo="PROPRIETARIO").first() or vinculos.first()
+    principal = next((v for v in vinculos if v.responsavel), None) or next((v for v in vinculos if v.tipo == "PROPRIETARIO"), None) or vinculos[0]
     pessoa = principal.pessoa
 
     emails = [v.pessoa.email for v in vinculos if v.pessoa.email]
@@ -284,7 +304,7 @@ def obter_extrato_inadimplencia_unidade(unidade, data_corte=None):
             "prazo_negociacao_info": (parametro_atual.prazo_negociacao_info if parametro_atual and parametro_atual.prazo_negociacao_info else DEFAULT_OBS_PRAZO),
             "aviso_protesto_info": (parametro_atual.aviso_protesto_info if parametro_atual and parametro_atual.aviso_protesto_info else DEFAULT_OBS_PROTESTO),
             "aviso_ajuizamento_info": (parametro_atual.aviso_ajuizamento_info if parametro_atual and parametro_atual.aviso_ajuizamento_info else DEFAULT_OBS_AJUIZAMENTO),
-            "email_cobranca": parametro_atual.email_cobranca if parametro_atual else "condominiohortenciasiii@gmail.com",
+            "email_cobranca": (parametro_atual.email_cobranca if parametro_atual else "") or getattr(getattr(unidade.condominio, "configuracao_smtp", None), "email_remetente", "") or "",
             "telefone_cobranca": parametro_atual.telefone_cobranca if parametro_atual else "",
             "mensagem_email_padrao": parametro_atual.mensagem_email_padrao if parametro_atual else "",
         }
@@ -313,33 +333,65 @@ def obter_extrato_consolidado_unidades(unidades, data_corte=None):
         Q(data_fim__gte=data_corte) | Q(data_fim__isnull=True)
     ).order_by("-data_inicio").first()
 
+    todas_unidades = list(unidades)
+    condominio_ids = {u.condominio_id for u in todas_unidades}
+    parametros_por_condominio = {}
+    for parametro in ParametroCobranca.objects.filter(condominio_id__in=condominio_ids).order_by("-data_inicio"):
+        parametros_por_condominio.setdefault(parametro.condominio_id, []).append(parametro)
+    unidade_ids = [u.id for u in todas_unidades]
+    cotas = list(ReceitaCota.objects.filter(
+        unidade_id__in=unidade_ids, status="PENDENTE", isento=False
+    ).filter(
+        Q(periodo__isnull=False, periodo__data_vencimento__lt=data_corte)
+        | Q(periodo__isnull=True, data_vencimento__lt=data_corte)
+    ).select_related("periodo", "unidade", "unidade__condominio").prefetch_related(Prefetch(
+        "acordos", queryset=AcordoDescontoCota.objects.exclude(status="CANCELADO").order_by("-created_at"),
+        to_attr="acordos_ativos_prefetched"
+    )).order_by("unidade__identificador", "data_vencimento", "id"))
+    vinculos_por_unidade = {}
+    if unidade_ids:
+        for vinculo in VinculoPessoaUnidade.objects.filter(
+            unidade_id__in=unidade_ids, data_fim__isnull=True
+        ).select_related("pessoa").order_by("-responsavel", "tipo"):
+            vinculos_por_unidade.setdefault(vinculo.unidade_id, []).append(vinculo)
+    cotas_por_unidade = {}
+    for cota in cotas:
+        cotas_por_unidade.setdefault(cota.unidade_id, []).append(cota)
+
     itens_consolidados = []
     total_taxa = Decimal("0.00")
     total_multa = Decimal("0.00")
     total_juros = Decimal("0.00")
     total_geral = Decimal("0.00")
     item_idx = 1
-
     unidades_com_debito = []
     unidades_em_dia = []
-
-    for u in unidades:
-        extrato_u = obter_extrato_inadimplencia_unidade(u, data_corte=data_corte)
-        if extrato_u["esta_em_dia"]:
+    parametro_atual = _resolver_parametro_em_memoria(parametros_por_condominio.get(condominio.id, []), data_corte)
+    for u in todas_unidades:
+        parametro_u = _resolver_parametro_em_memoria(parametros_por_condominio.get(u.condominio_id, []), data_corte)
+        cotas_u = cotas_por_unidade.get(u.id, [])
+        responsavel_u = obter_responsaveis_unidade(u, vinculos_list=vinculos_por_unidade.get(u.id, []))
+        itens_u = []
+        for cota in cotas_u:
+            venc = cota.periodo.data_vencimento if cota.periodo_id else cota.data_vencimento
+            detalhe = calcular_encargos_cota(cota, data_corte=data_corte, parametro=_resolver_parametro_em_memoria(parametros_por_condominio.get(u.condominio_id, []), venc))
+            detalhe["item"] = len(itens_u) + 1
+            itens_u.append(detalhe)
+        if not itens_u:
             unidades_em_dia.append(u)
-        else:
-            unidades_com_debito.append(u)
-            for it in extrato_u["itens"]:
-                it_copia = dict(it)
-                it_copia["item"] = item_idx
-                it_copia["observacao"] = f"{u.identificador} | {it.get('observacao') or ''}".strip(" |")
-                itens_consolidados.append(it_copia)
-                item_idx += 1
-
-                total_taxa += it_copia["taxa"]
-                total_multa += it_copia["multa"]
-                total_juros += it_copia["juros"]
-                total_geral += it_copia["total"]
+            continue
+        unidades_com_debito.append(u)
+        for it in itens_u:
+            it_copia = dict(it)
+            it_copia["item"] = item_idx
+            it_copia["observacao"] = f"{u.identificador} | {it.get('observacao') or ''}".strip(" |")
+            itens_consolidados.append(it_copia)
+            item_idx += 1
+            total_taxa += it_copia["taxa"]
+            total_multa += it_copia["multa"]
+            total_juros += it_copia["juros"]
+            total_geral += it_copia["total"]
+    responsavel = obter_responsaveis_unidade(primeira_unidade, vinculos_list=vinculos_por_unidade.get(primeira_unidade.id, []))
 
     nomes_todas_unidades = ", ".join(u.identificador for u in unidades)
     nomes_devedoras = ", ".join(u.identificador for u in unidades_com_debito) if unidades_com_debito else "Nenhuma"
@@ -393,7 +445,7 @@ def obter_extrato_consolidado_unidades(unidades, data_corte=None):
             "prazo_negociacao_info": (parametro_atual.prazo_negociacao_info if parametro_atual and parametro_atual.prazo_negociacao_info else DEFAULT_OBS_PRAZO),
             "aviso_protesto_info": (parametro_atual.aviso_protesto_info if parametro_atual and parametro_atual.aviso_protesto_info else DEFAULT_OBS_PROTESTO),
             "aviso_ajuizamento_info": (parametro_atual.aviso_ajuizamento_info if parametro_atual and parametro_atual.aviso_ajuizamento_info else DEFAULT_OBS_AJUIZAMENTO),
-            "email_cobranca": parametro_atual.email_cobranca if parametro_atual else "condominiohortenciasiii@gmail.com",
+            "email_cobranca": (parametro_atual.email_cobranca if parametro_atual else "") or getattr(getattr(condominio, "configuracao_smtp", None), "email_remetente", "") or "",
             "telefone_cobranca": parametro_atual.telefone_cobranca if parametro_atual else "",
             "mensagem_email_padrao": parametro_atual.mensagem_email_padrao if parametro_atual else "",
         }
@@ -401,51 +453,102 @@ def obter_extrato_consolidado_unidades(unidades, data_corte=None):
 
 
 def obter_relatorio_geral_inadimplencia(condominio, data_corte=None):
-    """
-    Gera o relatório de inadimplência de todo o condomínio com resumo por unidade.
-    """
+    """Gera o relat?rio de inadimpl?ncia de todo o condom?nio com resumo por unidade."""
     if data_corte is None:
         data_corte = date.today()
 
-    unidades = Unidade.objects.filter(condominio=condominio).order_by("identificador")
-    
+    total_unidades = Unidade.objects.filter(condominio=condominio).count()
+    parametros_lista = list(
+        ParametroCobranca.objects.filter(condominio=condominio).order_by("-data_inicio")
+    )
+    smtp_email = ConfiguracaoSMTP.objects.filter(condominio=condominio).values_list(
+        "email_remetente", flat=True
+    ).first() or ""
+    cotas_vencidas = list(
+        ReceitaCota.objects.filter(
+            unidade__condominio=condominio, status="PENDENTE", isento=False
+        ).filter(
+            Q(periodo__isnull=False, periodo__data_vencimento__lt=data_corte)
+            | Q(periodo__isnull=True, data_vencimento__lt=data_corte)
+        ).select_related("periodo", "unidade", "unidade__condominio").prefetch_related(
+            Prefetch(
+                "acordos",
+                queryset=AcordoDescontoCota.objects.exclude(status="CANCELADO").order_by("-created_at"),
+                to_attr="acordos_ativos_prefetched",
+            )
+        ).order_by("unidade__identificador", "data_vencimento", "id")
+    )
+
+    if cotas_vencidas and not parametros_lista:
+        parametros_lista = [obter_parametro_para_vencimento(condominio, data_corte)]
+
+    cotas_por_unidade = {}
+    for cota in cotas_vencidas:
+        cotas_por_unidade.setdefault(cota.unidade_id, []).append(cota)
+    unidades_devedoras_ids = set(cotas_por_unidade)
+    vinculos_por_unidade = {}
+    if unidades_devedoras_ids:
+        vinculos = VinculoPessoaUnidade.objects.filter(
+            unidade_id__in=unidades_devedoras_ids, data_fim__isnull=True
+        ).select_related("pessoa").order_by("-responsavel", "tipo")
+        for vinculo in vinculos:
+            vinculos_por_unidade.setdefault(vinculo.unidade_id, []).append(vinculo)
+
     devedores = []
     total_geral_taxas = Decimal("0.00")
     total_geral_multas = Decimal("0.00")
     total_geral_juros = Decimal("0.00")
     total_geral_saldo = Decimal("0.00")
     total_titulos_geral = 0
-
-    for unidade in unidades:
-        extrato = obter_extrato_inadimplencia_unidade(unidade, data_corte=data_corte)
-        if not extrato["esta_em_dia"]:
-            devedores.append(extrato)
-            total_geral_taxas += extrato["totais"]["taxa"]
-            total_geral_multas += extrato["totais"]["multa"]
-            total_geral_juros += extrato["totais"]["juros"]
-            total_geral_saldo += extrato["totais"]["total_geral"]
-            total_titulos_geral += extrato["qtd_titulos"]
+    unidades = {c.unidade_id: c.unidade for c in cotas_vencidas}
+    for unidade_id, cotas in cotas_por_unidade.items():
+        unidade = unidades[unidade_id]
+        parametro_atual = _resolver_parametro_em_memoria(parametros_lista, data_corte)
+        itens = []
+        taxas = multas = juros = saldo = Decimal("0.00")
+        for i, cota in enumerate(cotas, start=1):
+            vencimento = cota.periodo.data_vencimento if cota.periodo_id else cota.data_vencimento
+            parametro = _resolver_parametro_em_memoria(parametros_lista, vencimento)
+            detalhe = calcular_encargos_cota(cota, data_corte=data_corte, parametro=parametro)
+            detalhe["item"] = i
+            itens.append(detalhe)
+            taxas += detalhe["taxa"]
+            multas += detalhe["multa"]
+            juros += detalhe["juros"]
+            saldo += detalhe["total"]
+        responsavel = obter_responsaveis_unidade(unidade, vinculos_list=vinculos_por_unidade.get(unidade_id, []))
+        limite_aj = parametro_atual.qtd_parcelas_ajuizamento if parametro_atual else 6
+        endereco = ", ".join(p for p in [condominio.endereco, f"n? {condominio.numero}" if condominio.numero else ""] if p)
+        if condominio.bairro:
+            endereco += f" ? {condominio.bairro}"
+        if condominio.cidade:
+            endereco += f" - {condominio.cidade}{f'/{condominio.uf}' if condominio.uf else ''}"
+        devedores.append({
+            "condominio": {"id": condominio.id, "nome": condominio.nome, "cnpj": condominio.cnpj or "", "endereco": endereco.strip(" -?,")},
+            "unidade": {"id": unidade.id, "identificador": unidade.identificador, "bloco_torre": unidade.bloco_torre or ""},
+            "responsavel": responsavel, "data_atualizacao": data_corte,
+            "esta_em_dia": False, "qtd_titulos": len(itens), "sujeito_ajuizamento": len(itens) >= limite_aj,
+            "itens": itens, "totais": {"taxa": taxas, "multa": multas, "juros": juros, "total_geral": saldo},
+            "parametro": {
+                "prazo_negociacao_info": parametro_atual.prazo_negociacao_info if parametro_atual and parametro_atual.prazo_negociacao_info else "O PRAZO PARA NEGOCIA??O OU RENEGOCIA??O DE D?VIDAS ENCERRA-SE NO FINAL DESTE M?S.",
+                "aviso_protesto_info": parametro_atual.aviso_protesto_info if parametro_atual and parametro_atual.aviso_protesto_info else "OS T?TULOS VENCIDOS E N?O PAGOS SER?O PROTESTADOS.",
+                "aviso_ajuizamento_info": parametro_atual.aviso_ajuizamento_info if parametro_atual and parametro_atual.aviso_ajuizamento_info else "D?BITOS COM 6 (SEIS) OU MAIS PARCELAS EM ATRASO EST?O SUJEITOS A AJUIZAMENTO.",
+                "email_cobranca": (parametro_atual.email_cobranca if parametro_atual else "") or smtp_email,
+                "telefone_cobranca": parametro_atual.telefone_cobranca if parametro_atual else "",
+                "mensagem_email_padrao": parametro_atual.mensagem_email_padrao if parametro_atual else "",
+            },
+        })
+        total_geral_taxas += taxas; total_geral_multas += multas; total_geral_juros += juros
+        total_geral_saldo += saldo; total_titulos_geral += len(itens)
 
     return {
-        "condominio": {
-            "id": condominio.id,
-            "nome": condominio.nome,
-            "cnpj": condominio.cnpj or "",
-        },
+        "condominio": {"id": condominio.id, "nome": condominio.nome, "cnpj": condominio.cnpj or ""},
         "data_atualizacao": data_corte,
-        "total_unidades": unidades.count(),
+        "total_unidades": total_unidades,
         "total_inadimplentes": len(devedores),
-        "taxa_inadimplencia_percentual": (
-            round((len(devedores) / unidades.count()) * 100, 2) if unidades.count() > 0 else 0
-        ),
+        "taxa_inadimplencia_percentual": round((len(devedores) / total_unidades) * 100, 2) if total_unidades else 0,
         "devedores": devedores,
-        "totais_consolidados": {
-            "total_taxas": total_geral_taxas,
-            "total_multas": total_geral_multas,
-            "total_juros": total_geral_juros,
-            "total_saldo_devedor": total_geral_saldo,
-            "total_titulos": total_titulos_geral,
-        }
+        "totais_consolidados": {"total_taxas": total_geral_taxas, "total_multas": total_geral_multas, "total_juros": total_geral_juros, "total_saldo_devedor": total_geral_saldo, "total_titulos": total_titulos_geral},
     }
 
 
@@ -551,7 +654,8 @@ def executar_baixa_cota_atrasada(
     juros_multa_val: Decimal = None,
     observacao: str = "",
     comprovante_file=None,
-    usuario=None
+    usuario=None,
+    request=None,
 ):
     """
     Executa a baixa de uma cota condominial em atraso aplicando a Abordagem A:
@@ -581,107 +685,148 @@ def executar_baixa_cota_atrasada(
     else:
         juros_multa_val = Decimal(str(juros_multa_val))
 
-    receitas_extras_criadas = []
+    # Consolida a observação antes do claim otimista para preservar o histórico já existente
+    obs_anterior = (cota.observacao or "").strip()
+    nova_obs = observacao.strip() if observacao else ""
+    if nova_obs and obs_anterior and obs_anterior != nova_obs:
+        obs_final = f"{obs_anterior} | {nova_obs}"
+    else:
+        obs_final = nova_obs or obs_anterior
 
     # Localiza o período da prestação de contas correspondente ao mês da DATA DE PAGAMENTO
     condominio_cota = cota.periodo.condominio if cota.periodo_id else cota.unidade.condominio
+    dados_anteriores = {
+        "status": cota.status,
+        "valor_pago": cota.valor_pago,
+        "data_pagamento": cota.data_pagamento,
+        "periodo_id": cota.periodo_id,
+    }
     rotulo_origem = cota.rotulo_referencia
     periodo_destino = obter_periodo_para_data(condominio_cota, data_pagamento)
 
-    if periodo_destino:
-        obs_extra = f"Baixa débito atrasado #{cota.id} ({cota.get_tipo_lancamento_display()}). {observacao}".strip()
-
-        # Caso 1: Cota/Débito é avulso (periodo=None) ou de um período diferente daquele em que o pagamento foi realizado
-        if cota.periodo_id != periodo_destino.id:
-            if cota.tipo_lancamento == ReceitaCota.TipoLancamento.MULTA:
-                tipo_receita_principal = ReceitaExtra.TipoReceitaExtra.JUROS_MULTA
-                descricao_principal = f"Recebimento Multa Aplicada - {cota.unidade.identificador} - {rotulo_origem}"
-            else:
-                tipo_receita_principal = ReceitaExtra.TipoReceitaExtra.COTA_ATRASADA
-                descricao_principal = f"Recuperação {cota.get_tipo_lancamento_display()} - {cota.unidade.identificador} - Ref. {rotulo_origem}"
-
-            re_cota = ReceitaExtra.objects.create(
-                periodo=periodo_destino,
-                tipo=tipo_receita_principal,
-                descricao=descricao_principal,
-                unidade=cota.unidade,
-                valor=cota_val,
-                data=data_pagamento,
-                observacao=obs_extra
-            )
-            receitas_extras_criadas.append(re_cota)
-
-            # 1.2 Encargos (Multa/Juros) em ReceitaExtra JUROS_MULTA
-            if juros_multa_val > Decimal("0.00"):
-                descricao_encargos = f"Encargos/Juros/Multa - {cota.unidade.identificador} - Ref. {rotulo_origem}"
-                re_encargos = ReceitaExtra.objects.create(
-                    periodo=periodo_destino,
-                    tipo=ReceitaExtra.TipoReceitaExtra.JUROS_MULTA,
-                    descricao=descricao_encargos,
-                    unidade=cota.unidade,
-                    valor=juros_multa_val,
-                    data=data_pagamento,
-                    observacao=obs_extra
-                )
-                receitas_extras_criadas.append(re_encargos)
-        else:
-            # Caso 2: Cota é do PRÓPRIO período da data de pagamento, mas foi paga com juros/multa de atraso
-            if juros_multa_val > Decimal("0.00"):
-                descricao_encargos = f"Multa/Juros Cota - {cota.unidade.identificador} - Ref. {rotulo_origem}"
-                re_encargos = ReceitaExtra.objects.create(
-                    periodo=periodo_destino,
-                    tipo=ReceitaExtra.TipoReceitaExtra.JUROS_MULTA,
-                    descricao=descricao_encargos,
-                    unidade=cota.unidade,
-                    valor=juros_multa_val,
-                    data=data_pagamento,
-                    observacao=obs_extra
-                )
-                receitas_extras_criadas.append(re_encargos)
-
-    # Atualiza a cota original
-    cota.data_pagamento = data_pagamento
-    cota.cota = cota_val
-    cota.juros_multa = juros_multa_val
-    cota.valor_pago = valor_pago
-    cota.status = ReceitaCota.StatusCota.PAGO
-
-    if observacao:
-        if cota.observacao and cota.observacao != observacao:
-            cota.observacao = f"{cota.observacao} | {observacao}"
-        else:
-            cota.observacao = observacao
-
-    if comprovante_file:
-        cota.comprovante = comprovante_file
-
-    cota.save()
-
-    # Log de Auditoria
-    if usuario and usuario.is_authenticated:
-        AuditLog.objects.create(
-            usuario=usuario,
-            condominio=condominio_cota,
-            entidade="ReceitaCota",
-            registro_id=str(cota.id),
-            acao=AuditLog.AcaoAudit.UPDATE,
-            dados_novos={
-                "acao": "BAIXA_COTA_ATRASADA",
-                "cota_id": cota.id,
-                "unidade": cota.unidade.identificador,
-                "valor_pago": str(valor_pago),
-                "principal": str(cota_val),
-                "juros_multa": str(juros_multa_val),
-                "data_pagamento": str(data_pagamento),
-                "periodo_origem_id": cota.periodo_id,
-                "periodo_destino_id": periodo_destino.id if periodo_destino else None,
-                "observacao": observacao,
-            }
+    @transaction.atomic
+    def _inner():
+        # Executa claim otimista atômico ANTES de criar ReceitaExtra/AuditLog
+        updated = ReceitaCota.objects.filter(
+            pk=cota.pk,
+            isento=False,
+        ).exclude(
+            status=ReceitaCota.StatusCota.PAGO,
+        ).update(
+            data_pagamento=data_pagamento,
+            cota=cota_val,
+            juros_multa=juros_multa_val,
+            valor_pago=valor_pago,
+            status=ReceitaCota.StatusCota.PAGO,
+            observacao=obs_final,
+            updated_at=timezone.now(),
         )
+        if updated != 1:
+            raise ConflitoEstadoFinanceiroError(
+                f"A cota #{cota.id} ({cota.unidade.identificador}) já foi baixada ou não está mais elegível."
+            )
+        cota.refresh_from_db()
 
-    return {
-        "cota": cota,
-        "receitas_extras": receitas_extras_criadas,
-        "periodo_destino_id": periodo_destino.id if periodo_destino else None
-    }
+        # Apenas após updated == 1: cria ReceitaExtra e AuditLog
+        receitas_extras_criadas = []
+
+        if periodo_destino:
+            obs_extra = f"Baixa débito atrasado #{cota.id} ({cota.get_tipo_lancamento_display()}). {nova_obs}".strip()
+
+            # Caso 1: Cota/Débito é avulso (periodo=None) ou de um período diferente daquele em que o pagamento foi realizado
+            if cota.periodo_id != periodo_destino.id:
+                if cota.tipo_lancamento == ReceitaCota.TipoLancamento.MULTA:
+                    tipo_receita_principal = ReceitaExtra.TipoReceitaExtra.JUROS_MULTA
+                    descricao_principal = f"Recebimento Multa Aplicada - {cota.unidade.identificador} - {rotulo_origem}"
+                else:
+                    tipo_receita_principal = ReceitaExtra.TipoReceitaExtra.COTA_ATRASADA
+                    descricao_principal = f"Recuperação {cota.get_tipo_lancamento_display()} - {cota.unidade.identificador} - Ref. {rotulo_origem}"
+
+                re_cota = ReceitaExtra.objects.create(
+                    periodo=periodo_destino,
+                    tipo=tipo_receita_principal,
+                    descricao=descricao_principal,
+                    unidade=cota.unidade,
+                    valor=cota_val,
+                    data=data_pagamento,
+                    observacao=obs_extra
+                )
+                receitas_extras_criadas.append(re_cota)
+
+                # 1.2 Encargos (Multa/Juros) em ReceitaExtra JUROS_MULTA
+                if juros_multa_val > Decimal("0.00"):
+                    descricao_encargos = f"Encargos/Juros/Multa - {cota.unidade.identificador} - Ref. {rotulo_origem}"
+                    re_encargos = ReceitaExtra.objects.create(
+                        periodo=periodo_destino,
+                        tipo=ReceitaExtra.TipoReceitaExtra.JUROS_MULTA,
+                        descricao=descricao_encargos,
+                        unidade=cota.unidade,
+                        valor=juros_multa_val,
+                        data=data_pagamento,
+                        observacao=obs_extra
+                    )
+                    receitas_extras_criadas.append(re_encargos)
+            else:
+                # Caso 2: Cota é do PRÓPRIO período da data de pagamento, mas foi paga com juros/multa de atraso
+                if juros_multa_val > Decimal("0.00"):
+                    descricao_encargos = f"Multa/Juros Cota - {cota.unidade.identificador} - Ref. {rotulo_origem}"
+                    re_encargos = ReceitaExtra.objects.create(
+                        periodo=periodo_destino,
+                        tipo=ReceitaExtra.TipoReceitaExtra.JUROS_MULTA,
+                        descricao=descricao_encargos,
+                        unidade=cota.unidade,
+                        valor=juros_multa_val,
+                        data=data_pagamento,
+                        observacao=obs_extra
+                    )
+                    receitas_extras_criadas.append(re_encargos)
+
+        # Atualiza a cota original apos o claim bem-sucedido
+        cota.data_pagamento = data_pagamento
+        cota.cota = cota_val
+        cota.juros_multa = juros_multa_val
+        cota.valor_pago = valor_pago
+        cota.status = ReceitaCota.StatusCota.PAGO
+
+        # Mantém a observação consolidada já gravada no claim (histórico preservado)
+        cota.observacao = obs_final
+
+        if comprovante_file:
+            cota.comprovante = comprovante_file
+
+        cota.save()
+
+        # Log de Auditoria APENAS após claim bem-sucedido
+        if (usuario and getattr(usuario, "is_authenticated", False)) or request is not None:
+            registrar_auditoria(
+                entidade="ReceitaCota",
+                registro_id=str(cota.id),
+                acao=AuditLog.AcaoAudit.UPDATE,
+                request=request,
+                usuario=usuario,
+                condominio=condominio_cota,
+                dados_anteriores=dados_anteriores,
+                dados_novos={
+                    "acao": "BAIXA_COTA_ATRASADA",
+                    "cota_id": cota.id,
+                    "status": cota.status,
+                    "unidade": cota.unidade.identificador,
+                    "valor_pago": str(valor_pago),
+                    "principal": str(cota_val),
+                    "juros_multa": str(juros_multa_val),
+                    "data_pagamento": str(data_pagamento),
+                    "periodo_origem_id": cota.periodo_id,
+                    "periodo_destino_id": periodo_destino.id if periodo_destino else None,
+                    "observacao": observacao,
+                },
+                detalhes=f"Baixa de cota atrasada #{cota.id} registrada.",
+            )
+
+        return {
+            "cota": cota,
+            "receitas_extras": receitas_extras_criadas,
+            "periodo_destino_id": periodo_destino.id if periodo_destino else None
+        }
+
+    return _inner()
 

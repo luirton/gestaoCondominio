@@ -339,7 +339,7 @@ def enviar_emails_cobranca_lote(
         try:
             connection.close()
         except Exception:
-            pass
+            logger.debug("Erro ao fechar conexão SMTP", exc_info=True)
 
     return {
         "sucesso": enviados > 0,

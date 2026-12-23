@@ -1,6 +1,6 @@
 /**
  * Utilitários de regras de negócio e cálculos do módulo de prestação de contas.
- * Garante fidelidade matemática 100% à planilha original do Condomínio Hortênias III.
+ * Utilitários de regras de negócio e cálculos do módulo de prestação de contas.
  */
 
 export function calcularJurosMulta(valorPago, cotaBase) {
@@ -17,77 +17,34 @@ export function formatarObservacaoDiferenca(_saldoMes, _totalSaldoBancario, _val
   return ""
 }
 
+/**
+ * Helper de pr?-visualiza??o. Totais persistidos t?m como fonte oficial o backend (Decimal).
+ */
 export function calcularTotaisPrestacao({
-  cotas = [],
-  receitasExtras = [],
-  despesas = [],
-  saldoAnteriorCC = 0,
-  saldoAnteriorAplicacao = 0,
-  saldoAnteriorPorquinho = 0,
-  totalSaldoBancario = 0,
-  valorCotaPadrao = 380,
-  mesProx = "OUTUBRO",
-  dataProx = "05/11/2026",
+  cotas = [], receitasExtras = [], despesas = [], saldoAnteriorCC = 0,
+  saldoAnteriorAplicacao = 0, saldoAnteriorPorquinho = 0, totalSaldoBancario = 0,
+  valorCotaPadrao = 0, mesProx = "", dataProx = "",
 }) {
-  // 1. Cotas Regulares
-  const totalCotasRegulares = cotas.reduce((acc, c) => {
-    if (c.data_pagamento) {
-      return acc + (Number(c.cota) || Number(c.valor_titulo) || 0)
-    }
-    return acc
+  const cents = (v) => Math.round(Number(v || 0) * 100)
+  const totalCotas = cotas.reduce((sum, c) => {
+    if (!c.data_pagamento || Boolean(c.isento)) return sum
+    const base = (c.cota !== null && c.cota !== undefined && c.cota !== "") ? c.cota : c.valor_titulo
+    return sum + cents(base)
   }, 0)
-
-  // 2. Receitas Extras
-  const totalReceitasExtras = receitasExtras.reduce((acc, e) => {
-    return acc + (Number(e.valor) || 0)
-  }, 0)
-
-  const totalReceitas = Number((totalCotasRegulares + totalReceitasExtras).toFixed(2))
-
-  // 3. Despesas Fixas e Variáveis
-  const totalDespesasFixas = despesas
-    .filter((d) => d.tipo === "FIXA")
-    .reduce((acc, d) => acc + (Number(d.valor) || 0), 0)
-
-  const totalDespesasVariaveis = despesas
-    .filter((d) => d.tipo === "VARIAVEL")
-    .reduce((acc, d) => acc + (Number(d.valor) || 0), 0)
-
-  const totalDespesas = Number((totalDespesasFixas + totalDespesasVariaveis).toFixed(2))
-
-  // 4. Saldos Anteriores
-  const cc = Number(saldoAnteriorCC) || 0
-  const cdb = Number(saldoAnteriorAplicacao) || 0
-  const porquinho = Number(saldoAnteriorPorquinho) || 0
-  const saldoAnteriorTotal = Number((cc + cdb + porquinho).toFixed(2))
-
-  // 5. Subtotal e Saldo Mês
-  const subtotal = Number((saldoAnteriorTotal + totalReceitas).toFixed(2))
-  const saldoMes = Number((subtotal - totalDespesas).toFixed(2))
-
-  // 6. Diferença
-  const saldoBancario = Number(totalSaldoBancario) || 0
-  const diferencaSaldo = Number((saldoMes - saldoBancario).toFixed(2))
-  const observacaoDiferenca = formatarObservacaoDiferenca(
-    saldoMes,
-    saldoBancario,
-    valorCotaPadrao,
-    mesProx,
-    dataProx
-  )
-
+  const totalExtras = receitasExtras.reduce((sum, e) => sum + cents(e.valor), 0)
+  const fixas = despesas.filter(d => d.tipo === "FIXA").reduce((sum, d) => sum + cents(d.valor), 0)
+  const variaveis = despesas.filter(d => d.tipo === "VARIAVEL").reduce((sum, d) => sum + cents(d.valor), 0)
+  const anterior = cents(saldoAnteriorCC) + cents(saldoAnteriorAplicacao) + cents(saldoAnteriorPorquinho)
+  const receitas = totalCotas + totalExtras
+  const despesasTotal = fixas + variaveis
+  const subtotal = anterior + receitas
+  const saldoMes = subtotal - despesasTotal
+  const bancario = cents(totalSaldoBancario)
+  const observacaoDiferenca = formatarObservacaoDiferenca(saldoMes / 100, bancario / 100, valorCotaPadrao, mesProx, dataProx)
   return {
-    totalCotasRegulares: Number(totalCotasRegulares.toFixed(2)),
-    totalReceitasExtras: Number(totalReceitasExtras.toFixed(2)),
-    totalReceitas,
-    totalDespesasFixas: Number(totalDespesasFixas.toFixed(2)),
-    totalDespesasVariaveis: Number(totalDespesasVariaveis.toFixed(2)),
-    totalDespesas,
-    saldoAnteriorTotal,
-    subtotal,
-    saldoMes,
-    totalSaldoBancario: saldoBancario,
-    diferencaSaldo,
-    observacaoDiferenca,
+    totalCotasRegulares: totalCotas / 100, totalReceitasExtras: totalExtras / 100, totalReceitas: receitas / 100,
+    totalDespesasFixas: fixas / 100, totalDespesasVariaveis: variaveis / 100, totalDespesas: despesasTotal / 100,
+    saldoAnteriorTotal: anterior / 100, subtotal: subtotal / 100, saldoMes: saldoMes / 100,
+    totalSaldoBancario: bancario / 100, diferencaSaldo: (saldoMes - bancario) / 100, observacaoDiferenca,
   }
 }

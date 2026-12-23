@@ -1,0 +1,59 @@
+name: CI
+on:
+  push:
+    branches: [main, "feature/**"]
+  pull_request:
+    branches: [main]
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: python -m pip install --upgrade pip && pip install -r requirements.txt
+      - run: python -B manage.py check --deploy --fail-level WARNING
+        env:
+          DJANGO_ENV: production
+          DEBUG: "False"
+          SECRET_KEY: ci-only-dummy-secret-key-with-at-least-fifty-characters-1234567890
+          ALLOWED_HOSTS: ci.condogestao.local
+      - run: python -B manage.py makemigrations --check --dry-run
+        env:
+          DJANGO_TESTING: "1"
+      - run: python -B manage.py spectacular --file /tmp/openapi-schema.yml --validate --fail-on-warn
+        env:
+          DJANGO_TESTING: "1"
+      - run: python -B manage.py test --verbosity=2
+        env:
+          DJANGO_TESTING: "1"
+          TURSO_DATABASE_URL: libsql://blocked-in-tests.invalid
+          TURSO_AUTH_TOKEN: invalid-token-must-never-be-used
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: Conferir admin.css sincronizado (somente leitura)
+        run: |
+          ./node_modules/.bin/tailwindcss -c ../admin-painel/tailwind.config.cjs -i ../admin-painel/input.css -o /tmp/admin.css --minify
+          diff -u ../admin-painel/admin.css /tmp/admin.css

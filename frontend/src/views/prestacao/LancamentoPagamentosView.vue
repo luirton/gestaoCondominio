@@ -1,545 +1,598 @@
 <template>
   <div class="space-y-6">
-    <!-- Header com Seletor de Período -->
-    <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
-      <div>
-        <h1 class="text-2xl font-bold text-slate-800 tracking-tight flex items-center gap-2">
-          <span class="p-2 bg-emerald-100 text-emerald-700 rounded-lg">
-            <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
-            </svg>
-          </span>
-          Lançamento de Pagamentos & Receitas
-        </h1>
-        <p class="text-sm text-slate-500 mt-1">
-          Substitui a aba PAGAMENTOS da planilha. Baixa de cotas, isenções por mandato, cálculo de juros/multas e receitas extras.
-        </p>
-      </div>
-
-      <!-- Seletor de Período -->
-      <div class="flex items-center gap-3 w-full md:w-auto">
-        <label class="text-xs font-semibold text-slate-500 uppercase">Período:</label>
-        <select
-          v-model="selectedPeriodoId"
-          @change="changePeriodo"
-          class="flex-1 md:flex-initial bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm font-semibold text-slate-800 shadow-sm focus:ring-1 focus:ring-blue-500"
-        >
-          <option v-for="p in periodos" :key="p.id" :value="p.id">
-            {{ p.mes_referencia_rotulo }} ({{ p.status }})
-          </option>
-        </select>
-      </div>
-    </div>
+    <PageHeader
+      title="Lançamento de Pagamentos e Receitas"
+      subtitle="Baixa de cotas, isenções por mandato, cálculo de juros e multas e receitas extras do período."
+    >
+      <template #actions>
+        <div class="flex flex-wrap items-center gap-2">
+          <label for="lancamento-periodo" class="sr-only">Selecionar período</label>
+          <select
+            id="lancamento-periodo"
+            v-model="selectedPeriodoId"
+            class="rounded-xl border border-surface-border bg-white px-3 py-2 text-sm font-semibold text-ink-primary shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600"
+            @change="changePeriodo"
+          >
+            <option v-for="p in periodos" :key="p.id" :value="p.id">
+              {{ p.mes_referencia_rotulo }} ({{ p.status }})
+            </option>
+          </select>
+        </div>
+      </template>
+    </PageHeader>
 
     <!-- Banner Informativo / Período Bloqueado -->
     <div
       v-if="currentPeriodo && currentPeriodo.status !== 'ABERTO'"
-      class="bg-blue-50 border border-blue-200 text-blue-800 p-4 rounded-xl text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+      role="status"
+      class="flex flex-col gap-3 rounded-2xl border border-blue-200 bg-blue-50 p-4 text-xs text-blue-900 sm:flex-row sm:items-center sm:justify-between"
     >
-      <div class="flex items-center gap-2">
-        <svg class="w-5 h-5 text-blue-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-        </svg>
+      <div class="flex items-start gap-2.5 sm:items-center">
+        <Lock class="mt-0.5 h-4 w-4 shrink-0 text-blue-700 sm:mt-0" aria-hidden="true" />
         <span>
           Este período está com status <strong>{{ currentPeriodo.status }}</strong>. Os valores estão congelados para garantir a integridade histórica.
         </span>
       </div>
       <router-link
         :to="`/prestacao/relatorio/${currentPeriodo.id}`"
-        class="px-3 py-1 bg-blue-600 text-white rounded text-xs font-medium hover:bg-blue-700 transition"
+        class="inline-flex shrink-0 items-center justify-center gap-1.5 self-start rounded-xl bg-blue-700 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 sm:self-auto"
       >
         Ver Prestação
+        <ArrowUpRight class="h-3.5 w-3.5" aria-hidden="true" />
       </router-link>
     </div>
 
-    <!-- Navegação em Abas (Cotas das 52 Unidades / Receitas Extras) -->
-    <div class="flex overflow-x-auto border-b border-slate-200">
-      <button
-        @click="activeTab = 'cotas'"
-        class="py-3 px-4 sm:px-6 text-sm font-bold border-b-2 transition flex items-center gap-2 shrink-0 whitespace-nowrap"
-        :class="activeTab === 'cotas' ? 'border-emerald-600 text-emerald-700' : 'border-transparent text-slate-500 hover:text-slate-700'"
+    <!-- Estados de carregamento, erro e vazio -->
+    <EmptyErrorState
+      v-if="loading"
+      type="loading"
+      title="Carregando pagamentos e receitas do período..."
+    />
+
+    <EmptyErrorState
+      v-else-if="loadError"
+      type="error"
+      title="Não foi possível carregar os lançamentos"
+      :description="loadError"
+      action-label="Tentar novamente"
+      @action="reloadAll"
+    />
+
+    <EmptyErrorState
+      v-else-if="!currentPeriodo"
+      type="empty"
+      title="Nenhum período de prestação disponível"
+      description="Cadastre ou selecione um período para lançar pagamentos e receitas."
+    />
+
+    <template v-else>
+      <!-- Navegação em Abas (Cotas das Unidades / Receitas Extras) -->
+      <div
+        role="tablist"
+        aria-label="Lançamentos do período"
+        class="flex overflow-x-auto border-b border-surface-border"
       >
-        <span>Cotas do Mês ({{ totalCotasPagantesCount }} a Cobrar)</span>
-        <span class="text-xs px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-normal">
-          {{ cotasPagasCount }} pagas
-        </span>
-        <span v-if="cotasPendentesCount > 0" class="text-xs px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 font-medium">
-          {{ cotasPendentesCount }} pendente{{ cotasPendentesCount > 1 ? 's' : '' }}
-        </span>
-        <span v-if="cotasIsentasCount > 0" class="text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold">
-          {{ cotasIsentasCount }} isenta{{ cotasIsentasCount > 1 ? 's' : '' }}
-        </span>
-      </button>
-
-      <button
-        @click="activeTab = 'extras'"
-        class="py-3 px-4 sm:px-6 text-sm font-bold border-b-2 transition flex items-center gap-2 shrink-0 whitespace-nowrap"
-        :class="activeTab === 'extras' ? 'border-emerald-600 text-emerald-700' : 'border-transparent text-slate-500 hover:text-slate-700'"
-      >
-        <span>Receitas Extras & Atrasos ({{ receitasExtras.length }})</span>
-        <span class="text-xs px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold">
-          R$ {{ formatMoney(totalExtrasCalculado) }}
-        </span>
-      </button>
-    </div>
-
-    <!-- ================= ABA 1: COTAS REGULARES ================= -->
-    <div v-if="activeTab === 'cotas'" class="space-y-4">
-      <!-- Barra de Ferramentas / Marcação em Massa e Filtros -->
-      <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <!-- Filtros -->
-        <div class="flex flex-col sm:flex-row sm:items-center gap-2 w-full md:w-auto">
-          <input
-            type="text"
-            v-model="searchQuery"
-            placeholder="Buscar por unidade..."
-            class="text-xs border rounded-lg px-3 py-1.5 w-full sm:w-44 focus:ring-1 focus:ring-blue-500"
-          />
-
-          <select
-            v-model="filterStatus"
-            class="text-xs border rounded-lg px-3 py-1.5 w-full sm:w-auto focus:ring-1 focus:ring-blue-500 font-medium"
-          >
-            <option value="ALL">Todas as Cotas</option>
-            <option value="PAGO">Somente Pagas</option>
-            <option value="PENDENTE">Somente Pendentes</option>
-            <option value="ISENTO">Somente Isentas</option>
-          </select>
-        </div>
-
-        <!-- Ação em massa com botão de Dar Baixa e Remover Baixa -->
-        <div v-if="currentPeriodo?.status === 'ABERTO'" class="flex flex-wrap items-center gap-2">
-          <span class="text-xs text-slate-500 font-medium">
-            Selecionadas: <strong>{{ selectedCotaIds.length }}</strong>
+        <button
+          id="tab-cotas"
+          type="button"
+          role="tab"
+          :aria-selected="activeTab === 'cotas'"
+          aria-controls="panel-cotas"
+          :tabindex="activeTab === 'cotas' ? 0 : -1"
+          class="flex shrink-0 items-center gap-2 whitespace-nowrap border-b-2 px-4 py-3 text-sm font-bold transition sm:px-6"
+          :class="activeTab === 'cotas' ? 'border-emerald-600 text-emerald-700' : 'border-transparent text-ink-muted hover:text-ink-primary'"
+          @click="activeTab = 'cotas'"
+          @keydown.right.prevent="ativarAba('extras')"
+          @keydown.left.prevent="ativarAba('extras')"
+        >
+          <span>Cotas do Mês ({{ totalCotasPagantesCount }} a Cobrar)</span>
+          <span class="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-normal text-ink-body">
+            {{ cotasPagasCount }} pagas
           </span>
-          <input
-            type="date"
-            v-model="batchDataPagamento"
-            class="text-xs border rounded-lg px-2 py-1.5"
-            title="Data aplicada na baixa em massa"
-          />
-          <button
-            @click="marcarEmMassa('BAIXAR')"
-            :disabled="selectedCotaIds.length === 0 || isUpdating"
-            class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold transition disabled:opacity-50 shadow-sm flex items-center gap-1"
-          >
-            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
-            </svg>
-            Baixar Selecionadas
-          </button>
-          <button
-            @click="marcarEmMassa('REMOVER_BAIXA')"
-            :disabled="selectedCotaIds.length === 0 || isUpdating"
-            class="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-semibold transition disabled:opacity-50 shadow-sm flex items-center gap-1"
-          >
-            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-            </svg>
-            Remover Baixa
-          </button>
-        </div>
-      </div>
-
-      <!-- Tabela Editável das Unidades -->
-      <div class="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
-        <div class="overflow-x-auto max-h-[600px] overflow-y-auto">
-          <table class="w-full text-left border-collapse text-xs">
-            <thead class="sticky top-0 bg-slate-900 text-white z-10">
-              <tr>
-                <th class="py-2.5 px-3 w-10 text-center">
-                  <input
-                    type="checkbox"
-                    :checked="allFilteredSelected"
-                    @change="toggleSelectAll"
-                    class="rounded text-blue-600 focus:ring-0"
-                  />
-                </th>
-                <th class="py-2.5 px-3 w-12 text-center">Nº</th>
-                <th class="py-2.5 px-3">Unidade</th>
-                <th class="py-2.5 px-3">Mês Ref.</th>
-                <th class="py-2.5 px-3">Vencimento</th>
-                <th class="py-2.5 px-3">Valor Título</th>
-                <th class="py-2.5 px-3">Data Pagto</th>
-                <th class="py-2.5 px-3">Cota (R$)</th>
-                <th class="py-2.5 px-3">Valor Pago (R$)</th>
-                <th class="py-2.5 px-3">Juros/Multa (R$)</th>
-                <th class="py-2.5 px-3">Observação</th>
-                <th class="py-2.5 px-3 text-center w-36">Ação de Baixa</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-slate-200">
-              <tr
-                v-for="cota in filteredCotas"
-                :key="cota.id"
-                class="hover:bg-slate-50 transition-colors"
-                :class="{
-                  'bg-amber-50/40': cota.isento,
-                  'bg-emerald-50/20': cota.data_pagamento && !cota.isento,
-                  'bg-white': !cota.data_pagamento && !cota.isento
-                }"
-              >
-                <!-- Checkbox -->
-                <td class="py-2 px-3 text-center">
-                  <input
-                    v-if="!cota.isento"
-                    type="checkbox"
-                    :value="cota.id"
-                    v-model="selectedCotaIds"
-                    class="rounded text-blue-600 focus:ring-0"
-                  />
-                  <span v-else class="text-amber-500 font-bold" title="Isento de condomínio">•</span>
-                </td>
-
-                <!-- Nº -->
-                <td class="py-2 px-3 text-center font-bold text-slate-700">
-                  {{ cota.numero_ordem }}
-                </td>
-
-                <!-- Identificador Unidade + Badge Isento -->
-                <td class="py-2 px-3 whitespace-nowrap">
-                  <div class="flex items-center gap-1.5">
-                    <span class="font-semibold text-slate-800">{{ cota.unidade_identificador }}</span>
-                    <span
-                      v-if="cota.isento"
-                      class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300"
-                      title="Isenção pelo mandato de gestão condominial"
-                    >
-                      ISENTO
-                    </span>
-                  </div>
-                </td>
-
-                <!-- Mês Ref -->
-                <td class="py-2 px-3 text-slate-500 whitespace-nowrap">
-                  {{ formatDate(cota.mes_referencia) }}
-                </td>
-
-                <!-- Vencimento -->
-                <td class="py-2 px-3 text-slate-500 whitespace-nowrap">
-                  {{ formatDate(cota.data_vencimento) }}
-                </td>
-
-                <!-- Valor Título -->
-                <td class="py-2 px-3 text-slate-700 font-medium whitespace-nowrap font-mono">
-                  R$ {{ formatMoney(cota.valor_titulo) }}
-                </td>
-
-                <!-- Data Pagamento -->
-                <td class="py-2 px-2">
-                  <input
-                    type="date"
-                    v-model="cota.data_pagamento"
-                    @change="onDataPagamentoChange(cota)"
-                    :disabled="currentPeriodo?.status !== 'ABERTO' || cota.isento"
-                    class="border rounded px-2 py-1 text-xs w-32 focus:ring-1 focus:ring-blue-500 disabled:bg-slate-100 disabled:text-slate-400"
-                  />
-                </td>
-
-                <!-- Cota Regular Base (com Máscara) -->
-                <td class="py-2 px-2">
-                  <div class="relative">
-                    <span class="absolute left-1.5 top-1/2 -translate-y-1/2 text-slate-400 text-[10px]">R$</span>
-                    <input
-                      type="text"
-                      :value="formatMoney(cota.cota)"
-                      @input="onMoneyInput($event, cota, 'cota')"
-                      @blur="recalculateRow(cota)"
-                      :disabled="currentPeriodo?.status !== 'ABERTO' || cota.isento"
-                      placeholder="0,00"
-                      class="border rounded pl-6 pr-2 py-1 text-xs w-24 text-right font-mono focus:ring-1 focus:ring-blue-500 disabled:bg-slate-100 disabled:text-slate-400"
-                    />
-                  </div>
-                </td>
-
-                <!-- Valor Pago Efetivo (com Máscara) -->
-                <td class="py-2 px-2">
-                  <div class="relative">
-                    <span class="absolute left-1.5 top-1/2 -translate-y-1/2 text-slate-400 text-[10px]">R$</span>
-                    <input
-                      type="text"
-                      :value="formatMoney(cota.valor_pago)"
-                      @input="onMoneyInput($event, cota, 'valor_pago')"
-                      @blur="recalculateRow(cota)"
-                      :disabled="currentPeriodo?.status !== 'ABERTO' || cota.isento"
-                      placeholder="0,00"
-                      class="border rounded pl-6 pr-2 py-1 text-xs w-24 text-right font-mono font-bold text-slate-800 focus:ring-1 focus:ring-blue-500 disabled:bg-slate-100 disabled:text-slate-400"
-                    />
-                  </div>
-                </td>
-
-                <!-- Juros / Multa -->
-                <td class="py-2 px-3 whitespace-nowrap font-mono text-right">
-                  <span
-                    class="font-semibold"
-                    :class="cota.juros_multa > 0 ? 'text-rose-600' : 'text-slate-400'"
-                  >
-                    R$ {{ formatMoney(cota.juros_multa) }}
-                  </span>
-                </td>
-
-                <!-- Observação -->
-                <td class="py-2 px-2">
-                  <input
-                    type="text"
-                    v-model="cota.observacao"
-                    @change="saveCota(cota)"
-                    :disabled="currentPeriodo?.status !== 'ABERTO' || cota.isento"
-                    placeholder="Obs..."
-                    class="border rounded px-2 py-1 text-xs w-full min-w-[140px] focus:ring-1 focus:ring-blue-500 disabled:bg-slate-100 disabled:text-slate-400"
-                  />
-                </td>
-
-                <!-- Coluna de Ação com Botões Explícitos -->
-                <td class="py-2 px-3 text-center whitespace-nowrap">
-                  <!-- Caso 1: Unidade Isenta -->
-                  <div v-if="cota.isento" class="text-center">
-                    <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold text-amber-800 bg-amber-100">
-                      Isento pelo Mandato
-                    </span>
-                  </div>
-
-                  <!-- Caso 2: Cota Paga -> Botão [ Remover Baixa ] -->
-                  <div v-else-if="cota.data_pagamento" class="flex items-center justify-center gap-1.5">
-                    <button
-                      v-if="currentPeriodo?.status === 'ABERTO'"
-                      @click="removerBaixa(cota)"
-                      class="inline-flex items-center px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 rounded-lg text-xs font-semibold transition shadow-xs"
-                      title="Estornar baixa de pagamento"
-                    >
-                      <svg class="w-3.5 h-3.5 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6" />
-                      </svg>
-                      Remover Baixa
-                    </button>
-                    <span v-else class="text-emerald-700 font-bold flex items-center gap-1">
-                      ✓ Pago
-                    </span>
-                  </div>
-
-                  <!-- Caso 3: Cota Pendente -> Botão [ Dar Baixa ] -->
-                  <div v-else class="flex items-center justify-center">
-                    <button
-                      v-if="currentPeriodo?.status === 'ABERTO'"
-                      @click="darBaixa(cota)"
-                      class="inline-flex items-center px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold transition shadow-sm"
-                      title="Dar baixa no pagamento da cota"
-                    >
-                      <svg class="w-3.5 h-3.5 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
-                      </svg>
-                      Dar Baixa
-                    </button>
-                    <span v-else class="text-slate-400 font-medium">
-                      Pendente
-                    </span>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        <!-- Rodapé com Totalizadores da Planilha -->
-        <div class="bg-slate-900 text-white p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
-          <div class="flex items-center gap-6 flex-wrap">
-            <div>
-              <span class="text-slate-400 block">Total Cotas Regulares:</span>
-              <strong class="text-base text-emerald-400 font-bold font-mono">
-                R$ {{ formatMoney(totalCotasCalculado) }}
-              </strong>
-            </div>
-            <div>
-              <span class="text-slate-400 block">Outras Receitas (Extras):</span>
-              <strong class="text-base text-amber-300 font-bold font-mono">
-                R$ {{ formatMoney(totalExtrasCalculado) }}
-              </strong>
-            </div>
-            <div>
-              <span class="text-slate-400 block">Total Geral das Receitas:</span>
-              <strong class="text-base text-white font-bold font-mono">
-                R$ {{ formatMoney(totalGeralReceitas) }}
-              </strong>
-            </div>
-          </div>
-
-          <div class="text-slate-400">
-            {{ cotasPagasCount }} de {{ totalCotasPagantesCount }} cotas quitadas
-            <span v-if="cotasIsentasCount > 0" class="text-amber-400 font-semibold ml-1">
-              ({{ cotasIsentasCount }} isenta{{ cotasIsentasCount > 1 ? 's' : '' }})
-            </span>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- ================= ABA 2: RECEITAS EXTRAS ================= -->
-    <div v-if="activeTab === 'extras'" class="space-y-4">
-      <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h3 class="font-bold text-slate-800 text-sm">Lançamento de Receitas Extras & Atrasos</h3>
-          <p class="text-xs text-slate-500">
-            Aluguel de vagas (R$ 100,00), rendimento CDB e juros de cotas anteriores recebidas em atraso.
-          </p>
-        </div>
+          <span v-if="cotasPendentesCount > 0" class="rounded-full bg-rose-100 px-2 py-0.5 text-xs font-medium text-rose-700">
+            {{ cotasPendentesCount }} pendente{{ cotasPendentesCount > 1 ? 's' : '' }}
+          </span>
+          <span v-if="cotasIsentasCount > 0" class="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-800">
+            {{ cotasIsentasCount }} isenta{{ cotasIsentasCount > 1 ? 's' : '' }}
+          </span>
+        </button>
 
         <button
-          v-if="currentPeriodo?.status === 'ABERTO'"
-          @click="openExtraModal()"
-          class="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold transition shadow-sm flex items-center gap-1"
+          id="tab-extras"
+          type="button"
+          role="tab"
+          :aria-selected="activeTab === 'extras'"
+          aria-controls="panel-extras"
+          :tabindex="activeTab === 'extras' ? 0 : -1"
+          class="flex shrink-0 items-center gap-2 whitespace-nowrap border-b-2 px-4 py-3 text-sm font-bold transition sm:px-6"
+          :class="activeTab === 'extras' ? 'border-emerald-600 text-emerald-700' : 'border-transparent text-ink-muted hover:text-ink-primary'"
+          @click="activeTab = 'extras'"
+          @keydown.right.prevent="ativarAba('cotas')"
+          @keydown.left.prevent="ativarAba('cotas')"
         >
-          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
-          </svg>
-          Nova Receita Extra
+          <span>Receitas Extras e Atrasos ({{ receitasExtras.length }})</span>
+          <span class="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700 tabular-nums-money">
+            R$ {{ formatMoney(totalExtrasCalculado) }}
+          </span>
         </button>
       </div>
 
-      <!-- Tabela de Extras -->
-      <div class="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
-        <div class="overflow-x-auto">
-          <table class="w-full text-left border-collapse text-xs">
-          <thead class="bg-slate-50 border-b border-slate-200 uppercase tracking-wider text-slate-500 font-semibold">
-            <tr>
-              <th class="py-3 px-4">Descrição da Entrada</th>
-              <th class="py-3 px-4">Tipo</th>
-              <th class="py-3 px-4">Unidade Relacionada</th>
-              <th class="py-3 px-4">Data</th>
-              <th class="py-3 px-4 text-right">Valor (R$)</th>
-              <th class="py-3 px-4 text-right" v-if="currentPeriodo?.status === 'ABERTO'">Ações</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-slate-200">
-            <tr v-if="receitasExtras.length === 0">
-              <td colspan="6" class="p-6 text-center text-slate-400">
-                Nenhuma receita extra lançada neste período.
-              </td>
-            </tr>
-            <tr v-for="extra in receitasExtras" :key="extra.id" class="hover:bg-slate-50">
-              <td class="py-3 px-4 font-bold text-slate-800">
-                {{ extra.descricao }}
-              </td>
-              <td class="py-3 px-4 text-slate-600">
-                <span class="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 text-slate-700">
-                  {{ extra.tipo_display || extra.tipo }}
-                </span>
-              </td>
-              <td class="py-3 px-4 text-slate-700">
-                {{ extra.unidade_identificador || '-' }}
-              </td>
-              <td class="py-3 px-4 text-slate-500">
-                {{ formatDate(extra.data) }}
-              </td>
-              <td class="py-3 px-4 font-bold text-emerald-700 font-mono text-right">
-                R$ {{ formatMoney(extra.valor) }}
-              </td>
-              <td class="py-3 px-4 text-right space-x-2" v-if="currentPeriodo?.status === 'ABERTO'">
-                <button @click="openExtraModal(extra)" class="text-blue-600 hover:underline font-semibold">Editar</button>
-                <button @click="deleteExtra(extra)" class="text-rose-600 hover:underline font-semibold">Excluir</button>
-              </td>
-            </tr>
-          </tbody>
-          <tfoot class="bg-slate-50 border-t border-slate-200 font-bold">
-            <tr>
-              <td colspan="4" class="py-3 px-4 text-slate-700 uppercase text-[11px]">TOTAL OUTRAS RECEITAS:</td>
-              <td class="py-3 px-4 text-emerald-700 font-mono text-right text-sm">R$ {{ formatMoney(totalExtrasCalculado) }}</td>
-              <td v-if="currentPeriodo?.status === 'ABERTO'"></td>
-            </tr>
-          </tfoot>
-          </table>
-        </div>
-      </div>
-    </div>
-
-    <!-- Modal Receita Extra com Máscara de Moeda -->
-    <div v-if="showExtraModal" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-      <div class="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 space-y-4 shadow-2xl border border-slate-200">
-        <h3 class="font-bold text-base text-slate-800">
-          {{ editingExtraId ? 'Editar Receita Extra' : 'Nova Receita Extra' }}
-        </h3>
-        <form @submit.prevent="saveExtra" class="space-y-3 text-xs">
-          <div>
-            <label class="block font-medium text-slate-700 mb-1">Descrição *</label>
+      <!-- ================= ABA 1: COTAS REGULARES ================= -->
+      <div
+        v-if="activeTab === 'cotas'"
+        id="panel-cotas"
+        role="tabpanel"
+        aria-labelledby="tab-cotas"
+        class="space-y-4"
+      >
+        <!-- Barra de Ferramentas / Marcação em Massa e Filtros -->
+        <section
+          aria-label="Filtros e ações em massa das cotas"
+          class="flex flex-col gap-3 rounded-2xl border border-surface-border bg-surface-card p-4 shadow-card md:flex-row md:items-center md:justify-between"
+        >
+          <div class="flex w-full flex-col gap-2 sm:flex-row sm:items-center md:w-auto">
+            <label for="lancamento-busca" class="sr-only">Buscar cota por unidade, observação ou número</label>
             <input
-              type="text"
-              v-model="extraForm.descricao"
-              required
-              placeholder="Ex: COTA REF. ALUGUEL - CASA 23"
-              class="w-full border rounded-xl p-2.5 focus:ring-1 focus:ring-blue-500"
+              id="lancamento-busca"
+              v-model="searchQuery"
+              type="search"
+              placeholder="Buscar por unidade..."
+              class="w-full rounded-xl border border-surface-border bg-white px-3 py-2 text-xs text-ink-primary placeholder:text-ink-subtle focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600 sm:w-48"
             />
-          </div>
 
-          <div>
-            <label class="block font-medium text-slate-700 mb-1">Tipo de Receita *</label>
-            <select v-model="extraForm.tipo" class="w-full border rounded-xl p-2.5 focus:ring-1 focus:ring-blue-500">
-              <option value="ALUGUEL_VAGA">Aluguel de Vaga de Estacionamento</option>
-              <option value="JUROS_MULTA">Juros e Multa de Atraso</option>
-              <option value="COTA_ATRASADA">Cota Atrasada de Mês Anterior</option>
-              <option value="RENDIMENTO_CDB">Rendimento Investimento CDB</option>
-              <option value="OUTRO">Outra Receita Extra</option>
+            <label for="lancamento-status" class="sr-only">Filtrar por status da cota</label>
+            <select
+              id="lancamento-status"
+              v-model="filterStatus"
+              class="w-full rounded-xl border border-surface-border bg-white px-3 py-2 text-xs font-medium text-ink-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600 sm:w-auto"
+            >
+              <option value="ALL">Todas as Cotas</option>
+              <option value="PAGO">Somente Pagas</option>
+              <option value="PENDENTE">Somente Pendentes</option>
+              <option value="ISENTO">Somente Isentas</option>
             </select>
           </div>
 
-          <div>
-            <label class="block font-medium text-slate-700 mb-1">Valor (R$) *</label>
-            <div class="relative">
-              <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 font-semibold text-xs">R$</span>
-              <input
-                type="text"
-                :value="formatMoney(extraForm.valor)"
-                @input="onMoneyInput($event, extraForm, 'valor')"
-                required
-                class="w-full pl-9 pr-3 py-2 border rounded-xl font-bold font-mono focus:ring-1 focus:ring-blue-500"
-              />
+          <div v-if="currentPeriodo?.status === 'ABERTO'" class="flex flex-wrap items-center gap-2">
+            <span class="text-xs font-medium text-ink-muted">
+              Selecionadas: <strong class="tabular-nums-money text-ink-primary">{{ selectedCotaIds.length }}</strong>
+            </span>
+            <label for="lancamento-data-baixa" class="sr-only">Data de pagamento para baixa em massa</label>
+            <input
+              id="lancamento-data-baixa"
+              v-model="batchDataPagamento"
+              type="date"
+              class="rounded-xl border border-surface-border bg-white px-2.5 py-2 text-xs tabular-nums-money text-ink-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600"
+            />
+            <BaseButton
+              variant="primary"
+              size="sm"
+              :disabled="selectedCotaIds.length === 0 || isUpdating"
+              :loading="isUpdating && batchAction === 'BAIXAR'"
+              @click="marcarEmMassa('BAIXAR')"
+            >
+              <template #icon-left><Check class="h-3.5 w-3.5" aria-hidden="true" /></template>
+              Baixar Selecionadas
+            </BaseButton>
+            <BaseButton
+              variant="secondary"
+              size="sm"
+              class="text-rose-700 hover:bg-rose-50 hover:text-rose-800"
+              :disabled="selectedCotaIds.length === 0 || isUpdating"
+              :loading="isUpdating && batchAction === 'REMOVER_BAIXA'"
+              @click="marcarEmMassa('REMOVER_BAIXA')"
+            >
+              <template #icon-left><X class="h-3.5 w-3.5" aria-hidden="true" /></template>
+              Remover Baixa
+            </BaseButton>
+          </div>
+        </section>
+
+        <!-- Tabela Editável das Unidades -->
+        <section
+          class="overflow-hidden rounded-2xl border border-surface-border bg-surface-card shadow-card"
+          aria-label="Cotas regulares do período"
+        >
+          <EmptyErrorState
+            v-if="filteredCotas.length === 0"
+            type="empty"
+            title="Nenhuma cota localizada"
+            :description="cotas.length === 0
+              ? 'Ainda não há cotas geradas para este período.'
+              : 'Nenhuma cota combina com a busca ou o filtro de status selecionado.'"
+          />
+
+          <div v-else class="max-h-[600px] overflow-x-auto overflow-y-auto">
+            <table class="w-full border-collapse text-left text-xs">
+              <thead class="sticky top-0 z-10 bg-shell-900 text-white">
+                <tr>
+                  <th scope="col" class="w-10 px-3 py-2.5 text-center">
+                    <input
+                      type="checkbox"
+                      :checked="allFilteredSelected"
+                      :disabled="!filteredCotas.some(c => !c.isento)"
+                      aria-label="Selecionar todas as cotas não isentas exibidas"
+                      class="rounded border-slate-400 text-brand-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-400"
+                      @change="toggleSelectAll"
+                    />
+                  </th>
+                  <th scope="col" class="w-12 px-3 py-2.5 text-center">Nº</th>
+                  <th scope="col" class="px-3 py-2.5">Unidade</th>
+                  <th scope="col" class="px-3 py-2.5">Mês Ref.</th>
+                  <th scope="col" class="px-3 py-2.5">Vencimento</th>
+                  <th scope="col" class="px-3 py-2.5 text-right">Valor Título</th>
+                  <th scope="col" class="px-3 py-2.5">Data Pagto</th>
+                  <th scope="col" class="px-3 py-2.5 text-right">Cota (R$)</th>
+                  <th scope="col" class="px-3 py-2.5 text-right">Valor Pago (R$)</th>
+                  <th scope="col" class="px-3 py-2.5 text-right">Juros/Multa (R$)</th>
+                  <th scope="col" class="px-3 py-2.5">Observação</th>
+                  <th scope="col" class="w-44 px-3 py-2.5 text-center">Situação / Ação</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-surface-border">
+                <tr
+                  v-for="cota in filteredCotas"
+                  :key="cota.id"
+                  class="transition-colors hover:bg-surface-subtle/70"
+                  :class="{
+                    'bg-amber-50/40': cota.isento,
+                    'bg-emerald-50/20': cota.data_pagamento && !cota.isento,
+                    'bg-white': !cota.data_pagamento && !cota.isento
+                  }"
+                >
+                  <td class="px-3 py-2 text-center">
+                    <input
+                      v-if="!cota.isento"
+                      type="checkbox"
+                      :value="cota.id"
+                      v-model="selectedCotaIds"
+                      :aria-label="`Selecionar cota da unidade ${cota.unidade_identificador}`"
+                      class="rounded border-slate-400 text-brand-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
+                    />
+                    <span v-else class="font-bold text-amber-600" title="Isento de condomínio" aria-label="Isento de condomínio">•</span>
+                  </td>
+
+                  <td class="px-3 py-2 text-center font-bold tabular-nums-money text-ink-body">
+                    {{ cota.numero_ordem }}
+                  </td>
+
+                  <td class="whitespace-nowrap px-3 py-2">
+                    <div class="flex items-center gap-1.5">
+                      <span class="font-semibold text-ink-primary">{{ cota.unidade_identificador }}</span>
+                      <StatusBadge v-if="cota.isento" label="Isento" variant="warning" :show-dot="false" />
+                    </div>
+                  </td>
+
+                  <td class="whitespace-nowrap px-3 py-2 tabular-nums-money text-ink-muted">
+                    {{ formatDate(cota.mes_referencia) }}
+                  </td>
+
+                  <td class="whitespace-nowrap px-3 py-2 tabular-nums-money text-ink-muted">
+                    {{ formatDate(cota.data_vencimento) }}
+                  </td>
+
+                  <td class="whitespace-nowrap px-3 py-2 text-right font-medium tabular-nums-money text-ink-body">
+                    R$ {{ formatMoney(cota.valor_titulo) }}
+                  </td>
+
+                  <td class="px-2 py-2">
+                    <input
+                      type="date"
+                      v-model="cota.data_pagamento"
+                      :aria-label="`Data de pagamento da unidade ${cota.unidade_identificador}`"
+                      :disabled="currentPeriodo?.status !== 'ABERTO' || cota.isento"
+                      class="w-32 rounded-lg border border-surface-border bg-white px-2 py-1 text-xs tabular-nums-money text-ink-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600 disabled:bg-surface-subtle disabled:text-ink-muted"
+                      @change="onDataPagamentoChange(cota)"
+                    />
+                  </td>
+
+                  <td class="px-2 py-2">
+                    <div class="relative">
+                      <span class="pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 text-[10px] text-ink-muted">R$</span>
+                      <input
+                        type="text"
+                        inputmode="numeric"
+                        :value="formatMoney(cota.cota)"
+                        :aria-label="`Cota base da unidade ${cota.unidade_identificador}`"
+                        :disabled="currentPeriodo?.status !== 'ABERTO' || cota.isento"
+                        placeholder="0,00"
+                        class="w-24 rounded-lg border border-surface-border bg-white py-1 pl-6 pr-2 text-right text-xs tabular-nums-money text-ink-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600 disabled:bg-surface-subtle disabled:text-ink-muted"
+                        @input="onMoneyInput($event, cota, 'cota')"
+                        @blur="recalculateRow(cota)"
+                      />
+                    </div>
+                  </td>
+
+                  <td class="px-2 py-2">
+                    <div class="relative">
+                      <span class="pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 text-[10px] text-ink-muted">R$</span>
+                      <input
+                        type="text"
+                        inputmode="numeric"
+                        :value="formatMoney(cota.valor_pago)"
+                        :aria-label="`Valor pago da unidade ${cota.unidade_identificador}`"
+                        :disabled="currentPeriodo?.status !== 'ABERTO' || cota.isento"
+                        placeholder="0,00"
+                        class="w-24 rounded-lg border border-surface-border bg-white py-1 pl-6 pr-2 text-right text-xs font-bold tabular-nums-money text-ink-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600 disabled:bg-surface-subtle disabled:text-ink-muted"
+                        @input="onMoneyInput($event, cota, 'valor_pago')"
+                        @blur="recalculateRow(cota)"
+                      />
+                    </div>
+                  </td>
+
+                  <td
+                    class="whitespace-nowrap px-3 py-2 text-right font-semibold tabular-nums-money"
+                    :class="cota.juros_multa > 0 ? 'text-rose-700' : 'text-ink-muted'"
+                  >
+                    R$ {{ formatMoney(cota.juros_multa) }}
+                  </td>
+
+                  <td class="px-2 py-2">
+                    <input
+                      type="text"
+                      v-model="cota.observacao"
+                      :aria-label="`Observação da unidade ${cota.unidade_identificador}`"
+                      :disabled="currentPeriodo?.status !== 'ABERTO' || cota.isento"
+                      placeholder="Obs..."
+                      class="w-full min-w-[140px] rounded-lg border border-surface-border bg-white px-2 py-1 text-xs text-ink-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600 disabled:bg-surface-subtle disabled:text-ink-muted"
+                      @change="saveCota(cota)"
+                    />
+                  </td>
+
+                  <td class="whitespace-nowrap px-3 py-2 text-center">
+                    <div v-if="cota.isento" class="flex items-center justify-center">
+                      <span title="Isenção pelo mandato de gestão condominial">
+                        <StatusBadge label="Isento" variant="warning" :show-dot="false" />
+                      </span>
+                    </div>
+
+                    <div v-else-if="cota.data_pagamento" class="flex flex-wrap items-center justify-center gap-1.5">
+                      <StatusBadge label="Pago" variant="success" :show-dot="false" />
+                      <BaseButton
+                        v-if="currentPeriodo?.status === 'ABERTO'"
+                        variant="ghost"
+                        size="xs"
+                        class="text-rose-700 hover:bg-rose-50 hover:text-rose-800"
+                        title="Estornar baixa de pagamento"
+                        @click="removerBaixa(cota)"
+                      >
+                        <template #icon-left><RotateCcw class="h-3.5 w-3.5" aria-hidden="true" /></template>
+                        Remover Baixa
+                      </BaseButton>
+                    </div>
+
+                    <div v-else class="flex flex-wrap items-center justify-center gap-1.5">
+                      <StatusBadge label="Pendente" variant="warning" :show-dot="false" />
+                      <BaseButton
+                        v-if="currentPeriodo?.status === 'ABERTO'"
+                        variant="primary"
+                        size="xs"
+                        title="Dar baixa no pagamento da cota"
+                        @click="darBaixa(cota)"
+                      >
+                        <template #icon-left><Check class="h-3.5 w-3.5" aria-hidden="true" /></template>
+                        Dar Baixa
+                      </BaseButton>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Rodapé com Totalizadores da Planilha -->
+          <div class="flex flex-col gap-3 bg-shell-900 p-4 text-xs text-white md:flex-row md:items-center md:justify-between">
+            <div class="flex flex-wrap items-center gap-6">
+              <div>
+                <span class="block text-slate-300">Total Cotas Regulares:</span>
+                <strong class="text-base font-bold tabular-nums-money text-emerald-400">
+                  R$ {{ formatMoney(totalCotasCalculado) }}
+                </strong>
+              </div>
+              <div>
+                <span class="block text-slate-300">Outras Receitas (Extras):</span>
+                <strong class="text-base font-bold tabular-nums-money text-amber-300">
+                  R$ {{ formatMoney(totalExtrasCalculado) }}
+                </strong>
+              </div>
+              <div>
+                <span class="block text-slate-300">Total Geral das Receitas:</span>
+                <strong class="text-base font-bold tabular-nums-money text-white">
+                  R$ {{ formatMoney(totalGeralReceitas) }}
+                </strong>
+              </div>
+            </div>
+
+            <div class="text-slate-300">
+              {{ cotasPagasCount }} de {{ totalCotasPagantesCount }} cotas quitadas
+              <span v-if="cotasIsentasCount > 0" class="ml-1 font-semibold text-amber-300">
+                ({{ cotasIsentasCount }} isenta{{ cotasIsentasCount > 1 ? 's' : '' }})
+              </span>
             </div>
           </div>
-
-          <div>
-            <label class="block font-medium text-slate-700 mb-1">Data do Recebimento *</label>
-            <input
-              type="date"
-              v-model="extraForm.data"
-              required
-              class="w-full border rounded-xl p-2.5 focus:ring-1 focus:ring-blue-500"
-            />
-          </div>
-
-          <div class="pt-3 flex justify-end gap-2 border-t">
-            <button
-              type="button"
-              @click="showExtraModal = false"
-              class="px-4 py-2 border rounded-xl text-slate-600 hover:bg-slate-50 transition"
-            >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              class="px-5 py-2 bg-blue-600 text-white rounded-xl font-semibold hover:bg-blue-700 transition shadow"
-            >
-              Salvar Entrada
-            </button>
-          </div>
-        </form>
+        </section>
       </div>
-    </div>
+
+      <!-- ================= ABA 2: RECEITAS EXTRAS ================= -->
+      <div
+        v-else
+        id="panel-extras"
+        role="tabpanel"
+        aria-labelledby="tab-extras"
+        class="space-y-4"
+      >
+        <section
+          class="flex flex-col gap-3 rounded-2xl border border-surface-border bg-surface-card p-4 shadow-card sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div>
+            <h2 class="text-sm font-bold text-ink-primary">Lançamento de Receitas Extras e Atrasos</h2>
+            <p class="mt-0.5 text-xs text-ink-muted">
+              Aluguel de vagas (R$ 100,00), rendimento CDB e juros de cotas anteriores recebidas em atraso.
+            </p>
+          </div>
+
+          <BaseButton
+            v-if="currentPeriodo?.status === 'ABERTO'"
+            variant="primary"
+            size="sm"
+            class="self-start sm:self-auto"
+            @click="openExtraModal()"
+          >
+            <template #icon-left><Plus class="h-4 w-4" aria-hidden="true" /></template>
+            Nova Receita Extra
+          </BaseButton>
+        </section>
+
+        <section
+          class="overflow-hidden rounded-2xl border border-surface-border bg-surface-card shadow-card"
+          aria-label="Receitas extras do período"
+        >
+          <EmptyErrorState
+            v-if="receitasExtras.length === 0"
+            type="empty"
+            title="Nenhuma receita extra lançada"
+            description="Nenhuma receita extra foi registrada neste período. Use Nova Receita Extra para adicionar aluguéis de vaga, juros ou rendimentos."
+          />
+
+          <div v-else class="overflow-x-auto">
+            <table class="w-full border-collapse text-left text-xs">
+              <thead class="border-b border-surface-border bg-surface-subtle uppercase tracking-wider text-ink-muted">
+                <tr>
+                  <th scope="col" class="px-4 py-3 font-semibold">Descrição da Entrada</th>
+                  <th scope="col" class="px-4 py-3 font-semibold">Tipo</th>
+                  <th scope="col" class="px-4 py-3 font-semibold">Unidade Relacionada</th>
+                  <th scope="col" class="px-4 py-3 font-semibold">Data</th>
+                  <th scope="col" class="px-4 py-3 text-right font-semibold">Valor (R$)</th>
+                  <th v-if="currentPeriodo?.status === 'ABERTO'" scope="col" class="px-4 py-3 text-right font-semibold">Ações</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-surface-border">
+                <tr
+                  v-for="extra in receitasExtras"
+                  :key="extra.id"
+                  class="transition-colors hover:bg-surface-subtle/70"
+                >
+                  <td class="px-4 py-3 font-semibold text-ink-primary">
+                    {{ extra.descricao }}
+                  </td>
+                  <td class="whitespace-nowrap px-4 py-3">
+                    <StatusBadge :label="extra.tipo_display || extra.tipo" variant="neutral" :show-dot="false" />
+                  </td>
+                  <td class="whitespace-nowrap px-4 py-3 text-ink-body">
+                    {{ extra.unidade_identificador || '-' }}
+                  </td>
+                  <td class="whitespace-nowrap px-4 py-3 tabular-nums-money text-ink-muted">
+                    {{ formatDate(extra.data) }}
+                  </td>
+                  <td class="whitespace-nowrap px-4 py-3 text-right font-bold tabular-nums-money text-emerald-700">
+                    R$ {{ formatMoney(extra.valor) }}
+                  </td>
+                  <td v-if="currentPeriodo?.status === 'ABERTO'" class="whitespace-nowrap px-4 py-3">
+                    <div class="flex items-center justify-end gap-1">
+                      <BaseButton variant="ghost" size="xs" @click="openExtraModal(extra)">
+                        <template #icon-left><Pencil class="h-3.5 w-3.5" aria-hidden="true" /></template>
+                        Editar
+                      </BaseButton>
+                      <BaseButton
+                        variant="ghost"
+                        size="xs"
+                        class="text-rose-700 hover:bg-rose-50 hover:text-rose-800"
+                        @click="deleteExtra(extra)"
+                      >
+                        <template #icon-left><Trash2 class="h-3.5 w-3.5" aria-hidden="true" /></template>
+                        Excluir
+                      </BaseButton>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+              <tfoot class="border-t border-surface-border bg-surface-subtle font-bold">
+                <tr>
+                  <td colspan="4" class="px-4 py-3 text-[11px] uppercase text-ink-muted">TOTAL OUTRAS RECEITAS:</td>
+                  <td class="whitespace-nowrap px-4 py-3 text-right text-sm tabular-nums-money text-emerald-700">
+                    R$ {{ formatMoney(totalExtrasCalculado) }}
+                  </td>
+                  <td v-if="currentPeriodo?.status === 'ABERTO'"></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </section>
+      </div>
+    </template>
+
+    <!-- Modal Nova / Editar Receita Extra -->
+    <ReceitaExtraModal
+      v-model="showExtraModal"
+      :periodo-id="selectedPeriodoId"
+      :receita="extraEmEdicao"
+      @saved="loadData"
+    />
+
+    <!-- Confirmação: remover baixa individual -->
+    <ConfirmDialog
+      v-model="confirmRemoverBaixa"
+      title="Remover Baixa"
+      :message="removerBaixaMensagem"
+      confirm-label="Remover Baixa"
+      tone="warning"
+      :loading="actionLoading"
+      @confirm="confirmarRemoverBaixa"
+      @cancel="cotaParaRemover = null"
+    />
+
+    <!-- Confirmação: remover baixa em massa -->
+    <ConfirmDialog
+      v-model="confirmRemoverMassa"
+      title="Remover Baixa em Massa"
+      :message="removerMassaMensagem"
+      confirm-label="Remover Baixa"
+      tone="warning"
+      :loading="isUpdating"
+      @confirm="confirmarRemoverEmMassa"
+    />
+
+    <!-- Confirmação: excluir receita extra -->
+    <ConfirmDialog
+      v-model="confirmExcluirExtra"
+      title="Excluir Receita Extra"
+      :message="excluirExtraMensagem"
+      confirm-label="Excluir"
+      tone="danger"
+      :loading="deletingExtra"
+      @confirm="confirmarExcluirExtra"
+      @cancel="extraParaExcluir = null"
+    />
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted, computed } from "vue"
+import { ref, onMounted, computed, watch, nextTick } from "vue"
 import { useRoute, useRouter } from "vue-router"
+import { Plus, Pencil, Trash2, Check, X, RotateCcw, Lock, ArrowUpRight } from "lucide-vue-next"
 import financeiroApi from "@/api/financeiro"
+import { useToast } from "@/composables/useToast"
+import PageHeader from "@/components/ui/PageHeader.vue"
+import EmptyErrorState from "@/components/ui/EmptyErrorState.vue"
+import StatusBadge from "@/components/ui/StatusBadge.vue"
+import BaseButton from "@/components/ui/BaseButton.vue"
+import ConfirmDialog from "@/components/ui/ConfirmDialog.vue"
+import ReceitaExtraModal from "@/components/prestacao/ReceitaExtraModal.vue"
 
 const route = useRoute()
 const router = useRouter()
+const toast = useToast()
 
 const loading = ref(true)
+const loadError = ref("")
 const isUpdating = ref(false)
+const batchAction = ref("")
 const periodos = ref([])
 const selectedPeriodoId = ref(null)
 const currentPeriodo = ref(null)
 const activeTab = ref("cotas")
 
+const totaisOficiais = ref(null)
 const cotas = ref([])
 const receitasExtras = ref([])
 const selectedCotaIds = ref([])
@@ -550,14 +603,16 @@ const filterStatus = ref("ALL")
 
 // Receita Extra Modal
 const showExtraModal = ref(false)
-const editingExtraId = ref(null)
-const extraForm = ref({
-  descricao: "",
-  tipo: "ALUGUEL_VAGA",
-  valor: 100.00,
-  data: new Date().toISOString().substring(0, 10),
-  unidade: null,
-})
+const extraEmEdicao = ref(null)
+
+// Confirmações e carregamento das ações
+const actionLoading = ref(false)
+const confirmRemoverBaixa = ref(false)
+const cotaParaRemover = ref(null)
+const confirmRemoverMassa = ref(false)
+const deletingExtra = ref(false)
+const confirmExcluirExtra = ref(false)
+const extraParaExcluir = ref(null)
 
 function formatDate(val) {
   if (!val) return "-"
@@ -580,6 +635,13 @@ function onMoneyInput(e, targetObj, key) {
   let num = parseInt(val, 10) / 100
   targetObj[key] = num
   e.target.value = num.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+}
+
+function ativarAba(aba) {
+  activeTab.value = aba
+  nextTick(() => {
+    document.getElementById(aba === "cotas" ? "tab-cotas" : "tab-extras")?.focus()
+  })
 }
 
 const filteredCotas = computed(() => {
@@ -631,58 +693,115 @@ const totalCotasPagantesCount = computed(() => {
 
 // Exclui completamente as cotas isentas do somatório regular
 const totalCotasCalculado = computed(() => {
+  if (totaisOficiais.value) return Number(totaisOficiais.value.total_cotas_regulares ?? 0)
   return cotas.value.reduce((acc, c) => {
     if (c.data_pagamento && !c.isento) {
-      return acc + (Number(c.cota) || Number(c.valor_titulo) || 0)
+      const valor = c.cota !== null && c.cota !== undefined && c.cota !== "" ? c.cota : c.valor_titulo
+      return acc + (Number(valor) || 0)
     }
     return acc
   }, 0)
 })
 
 const totalExtrasCalculado = computed(() => {
+  if (totaisOficiais.value) return Number(totaisOficiais.value.total_receitas_extras ?? 0)
   return receitasExtras.value.reduce((acc, e) => acc + (Number(e.valor) || 0), 0)
 })
 
 const totalGeralReceitas = computed(() => {
-  return totalCotasCalculado.value + totalExtrasCalculado.value
+  return totaisOficiais.value ? Number(totaisOficiais.value.total_receitas ?? 0) : totalCotasCalculado.value + totalExtrasCalculado.value
+})
+
+const removerBaixaMensagem = computed(() => {
+  const cota = cotaParaRemover.value
+  return cota ? `Deseja remover a baixa da unidade ${cota.unidade_identificador}?` : ""
+})
+
+const removerMassaMensagem = computed(() => {
+  return `Deseja remover a baixa de ${selectedCotaIds.value.length} cota(s) selecionada(s)?`
+})
+
+const excluirExtraMensagem = computed(() => {
+  const extra = extraParaExcluir.value
+  return extra ? `Deseja remover "${extra.descricao}"?\n\nEsta ação não pode ser desfeita.` : ""
 })
 
 async function loadPeriodos() {
-  const res = await financeiroApi.getPeriodos()
-  periodos.value = res.data.results || res.data
-  const pIdParam = route.params.periodoId
-  if (pIdParam) {
-    selectedPeriodoId.value = Number(pIdParam)
-  } else if (periodos.value.length > 0) {
-    selectedPeriodoId.value = periodos.value[0].id
+  try {
+    const res = await financeiroApi.getPeriodos()
+    periodos.value = res.data.results || res.data
+    const pIdParam = route.params.periodoId
+    if (pIdParam) {
+      selectedPeriodoId.value = Number(pIdParam)
+    } else if (periodos.value.length > 0) {
+      selectedPeriodoId.value = periodos.value[0].id
+    }
+  } catch (err) {
+    console.error("Erro ao carregar períodos:", err)
+    loadError.value = err.response?.data?.detail || err.response?.data?.error || "Não foi possível carregar os períodos."
   }
 }
 
 async function loadData() {
-  if (!selectedPeriodoId.value) return
+  if (!selectedPeriodoId.value) {
+    currentPeriodo.value = null
+    loading.value = false
+    return
+  }
   loading.value = true
+  loadError.value = ""
   try {
-    currentPeriodo.value = periodos.value.find(p => p.id === selectedPeriodoId.value)
+    currentPeriodo.value = periodos.value.find(p => p.id === selectedPeriodoId.value) || null
 
-    const [cotasRes, extrasRes] = await Promise.all([
+    const [cotasRes, extrasRes, totaisRes] = await Promise.all([
       financeiroApi.getCotas({ periodo: selectedPeriodoId.value }),
       financeiroApi.getReceitasExtras({ periodo: selectedPeriodoId.value }),
+      financeiroApi.getTotais(selectedPeriodoId.value),
     ])
     cotas.value = cotasRes.data.results || cotasRes.data
     receitasExtras.value = extrasRes.data.results || extrasRes.data
+    totaisOficiais.value = totaisRes.data
   } catch (err) {
     console.error("Erro ao carregar pagamentos:", err)
+    loadError.value = err.response?.data?.detail || err.response?.data?.error || "Não foi possível carregar os pagamentos e receitas do período."
   } finally {
     loading.value = false
   }
 }
 
-function changePeriodo() {
-  router.push(`/prestacao/pagamentos/${selectedPeriodoId.value}`)
-  loadData()
+async function reloadAll() {
+  loadError.value = ""
+  loading.value = true
+  await loadPeriodos()
+  if (loadError.value) {
+    loading.value = false
+    return
+  }
+  await loadData()
 }
 
-// Ação explícita de Dar Baixa com confirmação/data padrão
+function changePeriodo() {
+  if (!selectedPeriodoId.value) return
+  if (Number(route.params.periodoId) !== Number(selectedPeriodoId.value)) {
+    router.push(`/prestacao/pagamentos/${selectedPeriodoId.value}`)
+  } else {
+    loadData()
+  }
+}
+
+watch(
+  () => route.params.periodoId,
+  (newId) => {
+    if (newId) {
+      selectedPeriodoId.value = Number(newId)
+    } else if (periodos.value.length > 0) {
+      selectedPeriodoId.value = periodos.value[0].id
+    }
+    loadData()
+  }
+)
+
+// Ação explícita de Dar Baixa com data padrão
 async function darBaixa(cota) {
   if (cota.isento) return
   const dataPgto = batchDataPagamento.value || new Date().toISOString().substring(0, 10)
@@ -693,19 +812,44 @@ async function darBaixa(cota) {
       cota: cota.valor_titulo,
     })
     Object.assign(cota, res.data)
+    toast.success(`Baixa registrada para a unidade ${cota.unidade_identificador}.`)
   } catch (err) {
-    alert(err.response?.data?.error || "Erro ao dar baixa na cota.")
+    if (err.response?.status === 409) {
+      toast.warning(err.response?.data?.detail || err.response?.data?.error || "Esta cota já foi alterada por outra requisição.")
+      await loadData()
+    } else {
+      toast.error(err.response?.data?.error || err.response?.data?.detail || "Erro ao dar baixa na cota.")
+    }
   }
 }
 
 // Ação explícita de Remover Baixa
-async function removerBaixa(cota) {
-  if (!confirm(`Deseja remover a baixa da unidade ${cota.unidade_identificador}?`)) return
+function removerBaixa(cota) {
+  cotaParaRemover.value = cota
+  confirmRemoverBaixa.value = true
+}
+
+async function confirmarRemoverBaixa() {
+  const cota = cotaParaRemover.value
+  if (!cota) return
+  actionLoading.value = true
   try {
     const res = await financeiroApi.removerBaixaCota(cota.id)
     Object.assign(cota, res.data)
+    toast.success(`Baixa removida da unidade ${cota.unidade_identificador}.`)
+    confirmRemoverBaixa.value = false
+    cotaParaRemover.value = null
   } catch (err) {
-    alert(err.response?.data?.error || "Erro ao remover baixa da cota.")
+    if (err.response?.status === 409) {
+      toast.warning(err.response?.data?.detail || err.response?.data?.error || "Esta cota já foi alterada por outra requisição.")
+      confirmRemoverBaixa.value = false
+      cotaParaRemover.value = null
+      await loadData()
+    } else {
+      toast.error(err.response?.data?.error || err.response?.data?.detail || "Erro ao remover baixa da cota.")
+    }
+  } finally {
+    actionLoading.value = false
   }
 }
 
@@ -752,16 +896,27 @@ async function saveCota(cota) {
   }
 }
 
-async function marcarEmMassa(acao = "BAIXAR") {
-  if (acao === "BAIXAR" && !batchDataPagamento.value) {
-    alert("Selecione a data de pagamento para a baixa em massa.")
+function marcarEmMassa(acao = "BAIXAR") {
+  if (acao === "BAIXAR") {
+    if (!batchDataPagamento.value) {
+      toast.warning("Selecione a data de pagamento para a baixa em massa.")
+      return
+    }
+    executarMassa("BAIXAR")
     return
   }
-  if (acao === "REMOVER_BAIXA" && !confirm(`Deseja remover a baixa de ${selectedCotaIds.value.length} cota(s) selecionada(s)?`)) {
-    return
+  if (acao === "REMOVER_BAIXA" && selectedCotaIds.value.length > 0) {
+    confirmRemoverMassa.value = true
   }
+}
 
+async function confirmarRemoverEmMassa() {
+  await executarMassa("REMOVER_BAIXA")
+}
+
+async function executarMassa(acao) {
   isUpdating.value = true
+  batchAction.value = acao
   try {
     const res = await financeiroApi.marcarCotasEmMassa({
       cota_ids: selectedCotaIds.value,
@@ -769,56 +924,48 @@ async function marcarEmMassa(acao = "BAIXAR") {
       acao: acao,
     })
     selectedCotaIds.value = []
-    alert(res.data.message)
+    confirmRemoverMassa.value = false
+    toast.success(res.data.message || "Cotas atualizadas com sucesso.")
     await loadData()
   } catch (err) {
-    alert(err.response?.data?.error || "Erro ao processar cotas em massa.")
+    if (err.response?.status === 409) {
+      toast.warning(err.response?.data?.detail || err.response?.data?.error || "Esta cota já foi alterada por outra requisição.")
+      confirmRemoverMassa.value = false
+      await loadData()
+    } else {
+      toast.error(err.response?.data?.error || err.response?.data?.detail || "Erro ao processar cotas em massa.")
+    }
   } finally {
     isUpdating.value = false
+    batchAction.value = ""
   }
 }
 
-// Receitas Extras Modal handlers
+// Receitas Extras
 function openExtraModal(extra = null) {
-  if (extra) {
-    editingExtraId.value = extra.id
-    extraForm.value = { ...extra }
-  } else {
-    editingExtraId.value = null
-    extraForm.value = {
-      periodo: selectedPeriodoId.value,
-      descricao: "",
-      tipo: "ALUGUEL_VAGA",
-      valor: 100.00,
-      data: new Date().toISOString().substring(0, 10),
-      unidade: null,
-    }
-  }
+  extraEmEdicao.value = extra
   showExtraModal.value = true
 }
 
-async function saveExtra() {
-  try {
-    extraForm.value.periodo = selectedPeriodoId.value
-    if (editingExtraId.value) {
-      await financeiroApi.updateReceitaExtra(editingExtraId.value, extraForm.value)
-    } else {
-      await financeiroApi.createReceitaExtra(extraForm.value)
-    }
-    showExtraModal.value = false
-    await loadData()
-  } catch (err) {
-    alert("Erro ao salvar receita extra.")
-  }
+function deleteExtra(extra) {
+  extraParaExcluir.value = extra
+  confirmExcluirExtra.value = true
 }
 
-async function deleteExtra(extra) {
-  if (!confirm(`Deseja remover "${extra.descricao}"?`)) return
+async function confirmarExcluirExtra() {
+  const extra = extraParaExcluir.value
+  if (!extra) return
+  deletingExtra.value = true
   try {
     await financeiroApi.deleteReceitaExtra(extra.id)
+    toast.success("Receita extra excluída com sucesso.")
+    confirmExcluirExtra.value = false
+    extraParaExcluir.value = null
     await loadData()
   } catch (err) {
-    alert("Erro ao excluir receita extra.")
+    toast.error(err.response?.data?.detail || err.response?.data?.error || "Erro ao excluir receita extra.")
+  } finally {
+    deletingExtra.value = false
   }
 }
 

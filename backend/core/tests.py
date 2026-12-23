@@ -4,6 +4,13 @@ from rest_framework.test import APIClient
 from rest_framework import status
 from decimal import Decimal
 from datetime import date, timedelta
+import tempfile
+from pathlib import Path
+from unittest.mock import patch, Mock
+import socket
+
+from django.conf import settings
+from config import db_switcher
 
 from .models import (
     Perfil,
@@ -20,6 +27,102 @@ from .models import (
 )
 
 Usuario = get_user_model()
+
+
+class Onda0SecurityHardeningTests(TestCase):
+    """Regressões de segurança para SMTP, seleção de condomínio e RBAC."""
+
+    def test_smtp_rejeita_destinos_privados_metadata_e_portas_nao_permitidas(self):
+        from core.email_utils import validate_smtp_target
+
+        for host, address in (
+            ("smtp.example.test", "127.0.0.1"),
+            ("smtp.example.test", "169.254.169.254"),
+            ("smtp.example.test", "10.0.0.1"),
+        ):
+            with self.subTest(address=address), patch(
+                "core.email_utils.socket.getaddrinfo",
+                return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 587))],
+            ), self.assertRaises(ValueError):
+                validate_smtp_target(host, 587)
+        for port in (22, 6379):
+            with self.subTest(port=port), self.assertRaises(ValueError):
+                validate_smtp_target("smtp.example.test", port)
+
+    def test_criptografia_smtp_roundtrip_e_normaliza_app_password(self):
+        from core.crypto import encrypt_secret, decrypt_secret, is_encrypted_secret
+        from core.email_utils import enviar_email_teste_smtp
+
+        encrypted = encrypt_secret("abcd efgh ijkl mnop")
+        self.assertTrue(is_encrypted_secret(encrypted))
+        self.assertEqual(decrypt_secret(encrypted), "abcd efgh ijkl mnop")
+        condo = Condominio.objects.create(nome="SMTP Test", endereco="Rua A")
+        cfg = ConfiguracaoSMTP(condominio=condo, host="smtp.gmail.com", porta=587)
+        cfg.set_senha_smtp("abcd efgh ijkl mnop")
+        self.assertTrue(is_encrypted_secret(cfg.senha_smtp))
+        self.assertEqual(cfg.get_senha_smtp_plain(), "abcd efgh ijkl mnop")
+        cfg.save()
+        cfg.refresh_from_db()
+        self.assertEqual(cfg.get_senha_smtp_plain(), "abcd efgh ijkl mnop")
+
+        connection = Mock()
+        connection.send_messages.return_value = 1
+        with patch("core.email_utils.socket.getaddrinfo", return_value=[
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 587))
+        ]), patch("core.email_utils.get_connection", return_value=connection) as get_connection:
+            enviar_email_teste_smtp(
+                host="smtp.gmail.com", porta=587, usuario_smtp="user@gmail.com",
+                senha_smtp=encrypted, destinatario_teste="dest@example.com",
+            )
+        self.assertEqual(get_connection.call_args.kwargs["password"], "abcdefghijklmnop")
+
+    def test_superuser_sem_header_de_condominio_recebe_400(self):
+        admin = Usuario.objects.create_superuser("onda0-admin", "admin@example.com", "pw")
+        client = APIClient()
+        client.force_authenticate(admin)
+        for headers in ({}, {"HTTP_X_CONDOMINIO_ID": "not-an-id"}):
+            response = client.post("/api/configuracoes-smtp/atual/", {}, format="json", **headers)
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_active_role_forjado_nao_expoe_prestacao_nao_publicada(self):
+        from financeiro.models import PeriodoPrestacao
+        condo = Condominio.objects.create(nome="RBAC", endereco="Rua B")
+        profile, _ = Perfil.objects.get_or_create(codigo="CONDOMINO", defaults={"nome": "Condômino"})
+        user = Usuario.objects.create_user("onda0-morador", password="pw")
+        UsuarioCondominio.objects.create(usuario=user, condominio=condo, perfil=profile)
+        PeriodoPrestacao.objects.create(
+            condominio=condo, mes_referencia=date(2026, 10, 1), mes_referencia_rotulo="OUT/2026",
+            data_vencimento=date(2026, 10, 5), data_inicio_prestacao=date(2026, 10, 1),
+            data_fim_prestacao=date(2026, 10, 31), status=PeriodoPrestacao.StatusPeriodo.ABERTO,
+        )
+        client = APIClient()
+        client.force_authenticate(user)
+        for forged in ("SUBSINDICO", "SINDICO"):
+            response = client.get("/api/dashboard/stats/", HTTP_X_CONDOMINIO_ID=str(condo.id), HTTP_X_ACTIVE_ROLE=forged)
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            self.assertIsNone(response.data.get("ultima_prestacao"))
+
+        sindico_profile, _ = Perfil.objects.get_or_create(codigo="SINDICO", defaults={"nome": "Síndico"})
+        sindico = Usuario.objects.create_user("onda0-dashboard-sindico", password="pw")
+        UsuarioCondominio.objects.create(usuario=sindico, condominio=condo, perfil=sindico_profile)
+        client.force_authenticate(sindico)
+        response = client.get("/api/dashboard/stats/", HTTP_X_CONDOMINIO_ID=str(condo.id))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIsNotNone(response.data["ultima_prestacao"])
+
+    def test_subsindico_sem_acesso_total_nao_gerencia_usuarios_ou_promove_cargo(self):
+        condo = Condominio.objects.create(nome="RBAC Subs", endereco="Rua C")
+        perfil_sub, _ = Perfil.objects.get_or_create(codigo="SUBSINDICO", defaults={"nome": "Subsindico"})
+        pessoa = Pessoa.objects.create(nome="Sub", cpf="12345678901")
+        sub = Usuario.objects.create_user("onda0-sub", password="pw", pessoa=pessoa)
+        UsuarioCondominio.objects.create(usuario=sub, condominio=condo, perfil=perfil_sub, acesso_total_sindico=False)
+        target = Usuario.objects.create_user("onda0-alvo", password="pw")
+        client = APIClient()
+        client.force_authenticate(sub)
+        headers = {"HTTP_X_CONDOMINIO_ID": str(condo.id)}
+        self.assertEqual(client.post("/api/usuarios/", {"username": "novo", "password": "pw", "condominio_id": condo.id}, format="json", **headers).status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(client.patch(f"/api/usuarios/{target.id}/", {"first_name": "Tentativa"}, format="json", **headers).status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(client.post("/api/usuarios-condominios/", {"usuario": target.id, "condominio": condo.id, "perfil": "SUBSINDICO", "acesso_total_sindico": True}, format="json", **headers).status_code, status.HTTP_403_FORBIDDEN)
 
 
 class CondominioAPITestCase(TestCase):
@@ -313,7 +416,10 @@ class CondominioAPITestCase(TestCase):
         self.assertEqual(resp_conta.status_code, status.HTTP_403_FORBIDDEN)
 
     def test_configuracao_smtp_sindico_subsindico_e_envio(self):
+        import socket
+        from unittest.mock import patch
         from django.core import mail
+        from core.crypto import is_encrypted_secret
 
         perfil_sub, _ = Perfil.objects.get_or_create(
             codigo=Perfil.CodigoPerfil.SUBSINDICO,
@@ -350,41 +456,50 @@ class CondominioAPITestCase(TestCase):
 
         # 2. Subsíndico PODE criar e editar a configuração SMTP do seu condomínio
         self.client.force_authenticate(user=user_sub)
-        resp_save = self.client.post("/api/configuracoes-smtp/atual/", {
-            "nome_exibicao_remetente": "Gestão Condomínio Teste",
-            "email_remetente": "contato@condominioteste.com.br",
-            "email_resposta": "sindico@condominioteste.com.br",
-            "host": "smtp.provedor.com.br",
-            "porta": 587,
-            "usuario_smtp": "contato@condominioteste.com.br",
-            "senha_smtp": "minha_senha_secreta_123",
-            "usar_tls": True,
-            "usar_ssl": False,
-            "timeout": 20,
-            "ativo": True,
-        })
-        self.assertEqual(resp_save.status_code, status.HTTP_201_CREATED)
-        self.assertTrue(resp_save.data["configurado"])
-        self.assertTrue(resp_save.data["dados"]["possui_senha"])
-        self.assertNotIn("senha_smtp", resp_save.data["dados"])
+        with patch(
+            "core.email_utils.socket.getaddrinfo",
+            return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 587))],
+        ):
+            resp_save = self.client.post("/api/configuracoes-smtp/atual/", {
+                "nome_exibicao_remetente": "Gestão Condomínio Teste",
+                "email_remetente": "contato@condominioteste.com.br",
+                "email_resposta": "sindico@condominioteste.com.br",
+                "host": "smtp.provedor.com.br",
+                "porta": 587,
+                "usuario_smtp": "contato@condominioteste.com.br",
+                "senha_smtp": "minha_senha_secreta_123",
+                "usar_tls": True,
+                "usar_ssl": False,
+                "timeout": 20,
+                "ativo": True,
+            })
+            self.assertEqual(resp_save.status_code, status.HTTP_201_CREATED)
+            self.assertTrue(resp_save.data["configurado"])
+            self.assertTrue(resp_save.data["dados"]["possui_senha"])
+            self.assertNotIn("senha_smtp", resp_save.data["dados"])
 
-        # 3. Atualização sem enviar senha preserva a senha salva anteriormente
-        resp_update = self.client.post("/api/configuracoes-smtp/atual/", {
-            "nome_exibicao_remetente": "Gestão Atualizada",
-            "host": "smtp.provedor.com.br",
-            "porta": 587,
-            "usuario_smtp": "contato@condominioteste.com.br",
-        })
-        self.assertEqual(resp_update.status_code, status.HTTP_200_OK)
-        cfg = ConfiguracaoSMTP.objects.get(condominio=self.condominio)
-        self.assertEqual(cfg.senha_smtp, "minha_senha_secreta_123")
-        self.assertEqual(cfg.nome_exibicao_remetente, "Gestão Atualizada")
+            # 3. Atualização sem enviar senha preserva a senha salva anteriormente
+            resp_update = self.client.post("/api/configuracoes-smtp/atual/", {
+                "nome_exibicao_remetente": "Gestão Atualizada",
+                "host": "smtp.provedor.com.br",
+                "porta": 587,
+                "usuario_smtp": "contato@condominioteste.com.br",
+            })
+            self.assertEqual(resp_update.status_code, status.HTTP_200_OK)
+            cfg = ConfiguracaoSMTP.objects.get(condominio=self.condominio)
+            self.assertTrue(is_encrypted_secret(cfg.senha_smtp))
+            self.assertEqual(cfg.get_senha_smtp_plain(), "minha_senha_secreta_123")
+            self.assertEqual(cfg.nome_exibicao_remetente, "Gestão Atualizada")
 
         # 4. Disparo de teste usa os dados configurados
         mail.outbox.clear()
-        resp_test = self.client.post("/api/configuracoes-smtp/testar/", {
-            "destinatario_teste": "verificacao@teste.com"
-        })
+        with patch(
+            "core.email_utils.socket.getaddrinfo",
+            return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 587))],
+        ):
+            resp_test = self.client.post("/api/configuracoes-smtp/testar/", {
+                "destinatario_teste": "verificacao@teste.com"
+            })
         self.assertEqual(resp_test.status_code, status.HTTP_200_OK)
         self.assertEqual(len(mail.outbox), 1)
         self.assertIn("Gestão Atualizada <contato@condominioteste.com.br>", mail.outbox[0].from_email)
@@ -439,6 +554,7 @@ class CondominioAPITestCase(TestCase):
 
         self.assertEqual(resp_req.status_code, status.HTTP_200_OK)
         self.assertTrue(resp_req.data["success"])
+        self.assertNotIn("email_mascarado", resp_req.data)
         self.assertEqual(len(mail.outbox), 1)
 
         msg = mail.outbox[0]
@@ -455,7 +571,7 @@ class CondominioAPITestCase(TestCase):
         resp_check = self.client.get("/api/auth/password-reset-confirm/", {"uid": uid, "token": token})
         self.assertEqual(resp_check.status_code, status.HTTP_200_OK)
         self.assertTrue(resp_check.data["valid"])
-        self.assertEqual(resp_check.data["cpf"], "321.654.987-00")
+        self.assertEqual(resp_check.data["cpf"], "***.***.***-00")
 
         # 4. Redefine a senha via POST
         resp_confirm = self.client.post("/api/auth/password-reset-confirm/", {
@@ -723,7 +839,7 @@ class CondominioAPITestCase(TestCase):
             {
                 "username": "morador_criado_pelo_sub",
                 "email": "m_sub@condo.com",
-                "password": "password123",
+                "password": "SenhaForte#2026",
                 "condominio_id": self.condominio.id,
                 "perfil": "CONDOMINO",
             },
@@ -803,7 +919,18 @@ class CondominioAPITestCase(TestCase):
         resp = self.client.get("/api/usuarios/", {"no_page": "true"}, HTTP_X_CONDOMINIO_ID=str(self.condominio.id))
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
 
-        dados = resp.data if isinstance(resp.data, list) else resp.data["results"]
+        resp_page_size = self.client.get(
+            "/api/usuarios/", {"page_size": "999"},
+            HTTP_X_CONDOMINIO_ID=str(self.condominio.id),
+        )
+        self.assertEqual(resp_page_size.status_code, status.HTTP_200_OK)
+        self.assertIsInstance(resp_page_size.data, dict)
+        self.assertEqual(set(resp_page_size.data), {"count", "next", "previous", "results"})
+        self.assertLessEqual(len(resp_page_size.data["results"]), 200)
+
+        self.assertIsInstance(resp.data, dict)
+        self.assertEqual(set(resp.data), {"count", "next", "previous", "results"})
+        dados = resp.data["results"]
         usernames = [u["username"] for u in dados]
         self.assertIn("sindico_test", usernames)
         self.assertIn("sindico_nao_super", usernames)
@@ -914,5 +1041,688 @@ class CondominioAPITestCase(TestCase):
         )
         self.assertEqual(resp_cria_reserva.status_code, status.HTTP_201_CREATED)
         self.assertEqual(resp_cria_reserva.data["status"], "CONFIRMADA")
+
+
+class TestIsolationAntiTursoTests(TestCase):
+    """Garante a trava P0-01: os testes nunca tocam o Turso remoto, o db.sqlite3 nem backend/media."""
+
+    def test_is_testing_flag_ativo(self):
+        self.assertTrue(settings.IS_TESTING)
+
+    def test_nenhum_alias_usa_libsql_turso_ou_banco_em_disco(self):
+        db_em_disco = (Path(settings.BASE_DIR) / "db.sqlite3").resolve()
+        for alias, config in settings.DATABASES.items():
+            with self.subTest(alias=alias):
+                engine = str(config.get("ENGINE", ""))
+                nome = str(config.get("NAME", ""))
+                self.assertNotIn("libsql", engine.lower())
+                self.assertNotEqual(alias.strip().lower(), "turso")
+                self.assertNotIn("turso", nome.lower())
+                self.assertFalse(nome.lower().startswith(("libsql://", "https://", "http://")))
+                if nome not in ("", ":memory:") and "mode=memory" not in nome:
+                    self.assertNotEqual(Path(nome).resolve(), db_em_disco)
+                # Reforco: durante os testes todo alias precisa usar banco em memoria.
+                self.assertTrue(
+                    nome == ":memory:" or "memorydb" in nome or "mode=memory" in nome,
+                    f"Alias {alias} deveria usar banco em memoria, mas usa {nome!r}",
+                )
+
+    def test_media_root_aponta_para_diretorio_temporario(self):
+        media_root = Path(settings.MEDIA_ROOT).resolve()
+        temp_root = Path(tempfile.gettempdir()).resolve()
+        media_projeto = (Path(settings.BASE_DIR) / "media").resolve()
+        self.assertNotEqual(media_root, media_projeto)
+        self.assertFalse(media_root.is_relative_to(Path(settings.BASE_DIR).resolve()))
+        self.assertTrue(
+            media_root.is_relative_to(temp_root),
+            f"MEDIA_ROOT deveria estar no diretorio temporario, mas aponta para {media_root}",
+        )
+
+    def test_acesso_ao_turso_bloqueado_durante_testes(self):
+        with self.assertRaises(RuntimeError):
+            db_switcher.get_effective_turso_credentials()
+        with self.assertRaises(RuntimeError):
+            db_switcher.sync_turso_connection_settings()
+        with self.assertRaises(RuntimeError):
+            db_switcher.resolve_alias_for_target("turso")
+
+    def test_bloqueio_nao_registra_alias_turso_nas_configuracoes(self):
+        antes = {alias: dict(config) for alias, config in settings.DATABASES.items()}
+        with self.assertRaises(RuntimeError):
+            db_switcher.sync_turso_connection_settings()
+        self.assertEqual(set(settings.DATABASES.keys()), set(antes.keys()))
+        self.assertNotIn("turso", settings.DATABASES)
+        for alias, config in antes.items():
+            self.assertEqual(settings.DATABASES[alias].get("ENGINE"), config.get("ENGINE"))
+            self.assertEqual(settings.DATABASES[alias].get("NAME"), config.get("NAME"))
+
+    def test_roteamento_local_continua_apontando_para_default(self):
+        self.assertEqual(db_switcher.resolve_alias_for_target("local"), "default")
+        self.assertEqual(db_switcher.get_active_db_alias(), "default")
+
+
+class PessoaPIIRegressionTests(TestCase):
+    def test_resident_scope_and_council_pii_masking_and_search(self):
+        condo = Condominio.objects.create(nome="PII Condo", endereco="Rua PII")
+        unit = Unidade.objects.create(condominio=condo, identificador="101")
+        owner = Pessoa.objects.create(
+            nome="Owner Person", cpf="111.222.333-44", email="owner@example.com",
+            telefone="11999990000", data_nascimento=date(1980, 1, 2),
+        )
+        other = Pessoa.objects.create(
+            nome="Other Person", cpf="555.666.777-88", email="other@example.com",
+            telefone="11888880000", data_nascimento=date(1985, 2, 3),
+        )
+        VinculoPessoaUnidade.objects.create(
+            pessoa=owner, unidade=unit, data_inicio=date.today(), responsavel=True,
+        )
+        VinculoPessoaUnidade.objects.create(
+            pessoa=other, unidade=unit, data_inicio=date.today(),
+        )
+        resident_profile, _ = Perfil.objects.get_or_create(
+            codigo="CONDOMINO", defaults={"nome": "Condomino"},
+        )
+        council_profile, _ = Perfil.objects.get_or_create(
+            codigo="CONSELHEIRO", defaults={"nome": "Conselheiro"},
+        )
+        resident = Usuario.objects.create_user(
+            username="pii-resident", password="pw", pessoa=owner,
+        )
+        UsuarioCondominio.objects.create(
+            usuario=resident, condominio=condo, perfil=resident_profile,
+        )
+        council = Usuario.objects.create_user(username="pii-council", password="pw")
+        UsuarioCondominio.objects.create(
+            usuario=council, condominio=condo, perfil=council_profile,
+        )
+
+        client = APIClient()
+        client.force_authenticate(resident)
+        response = client.get("/api/pessoas/", {"condominio": condo.id})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        resident_rows = response.data.get("results", response.data)
+        self.assertEqual([row["id"] for row in resident_rows], [owner.id])
+
+        client.force_authenticate(council)
+        response = client.get("/api/pessoas/", {"condominio": condo.id})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        rows = response.data.get("results", response.data)
+        other_row = next(row for row in rows if row["id"] == other.id)
+        self.assertEqual(other_row["cpf"], "***.***.***-**")
+        self.assertIsNone(other_row["telefone"])
+        self.assertIsNone(other_row["data_nascimento"])
+        self.assertEqual(other_row["email"], "o***@example.com")
+
+        response = client.get(
+            "/api/pessoas/", {"condominio": condo.id, "search": "555.666.777-88"}
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data.get("results", response.data), [])
+
+
+class PDFMagicBytesValidationTests(TestCase):
+    def test_pdf_bytes_valid_fake_empty_and_size_limit(self):
+        from django.core.exceptions import ValidationError
+        from core.validators import validate_pdf_bytes
+
+        self.assertIsNone(validate_pdf_bytes(b"%PDF-1.7 body", "receipt.PDF"))
+        for content, filename, limit in (
+            (b"<html>fake</html>", "fake.pdf", 100),
+            (b"", "empty.pdf", 100),
+            (b"%PDF-1.7 too large", "large.pdf", 5),
+        ):
+            with self.subTest(filename=filename), self.assertRaises(ValidationError):
+                validate_pdf_bytes(content, filename, max_bytes=limit)
+
+    def test_uploaded_pdf_and_comprovantes_preserve_cursor_and_validate_signatures(self):
+        from django.core.exceptions import ValidationError
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from core.validators import validate_pdf_uploaded_file, validate_comprovante_file
+
+        pdf = SimpleUploadedFile("receipt.pdf", b"%PDF-1.7 payload")
+        pdf.seek(8)
+        validate_pdf_uploaded_file(pdf)
+        self.assertEqual(pdf.tell(), 8)
+
+        valid_files = (
+            ("receipt.pdf", b"%PDF-1.7 payload"),
+            ("image.png", b"\x89PNG\r\n\x1a\n" + b"data"),
+            ("image.jpg", b"\xff\xd8\xff" + b"data"),
+            ("image.webp", b"RIFFxxxxWEBPdata"),
+        )
+        for filename, content in valid_files:
+            with self.subTest(filename=filename):
+                uploaded = SimpleUploadedFile(filename, content)
+                uploaded.seek(min(2, len(content)))
+                old_position = uploaded.tell()
+                validate_comprovante_file(uploaded)
+                self.assertEqual(uploaded.tell(), old_position)
+
+        invalid = SimpleUploadedFile("script.pdf", b"<script>alert(1)</script>")
+        with self.assertRaises(ValidationError):
+            validate_comprovante_file(invalid)
+        with self.assertRaises(ValidationError):
+            validate_pdf_uploaded_file(SimpleUploadedFile("fake.pdf", b"<html>fake</html>"))
+        with self.assertRaises(ValidationError):
+            validate_comprovante_file(SimpleUploadedFile("too-big.png", b"\x89PNG\r\n\x1a\n" + b"x" * 8), max_bytes=8)
+
+
+class P102AuthSecurityTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.user = Usuario.objects.create_user(
+            username="p102-user",
+            email="p102@example.test",
+            password="SenhaInicial#2026",
+        )
+
+    def test_password_reset_request_is_generic_for_missing_email_and_smtp_error(self):
+        from core.views import GENERIC_RESET_RESPONSE
+
+        missing = self.client.post("/api/auth/password-reset/", {"cpf": "98765432100"})
+        self.assertEqual(missing.status_code, status.HTTP_200_OK)
+        self.assertEqual(missing.data, GENERIC_RESET_RESPONSE)
+
+        pessoa_sem_email = Pessoa.objects.create(nome="Sem Email", cpf="123.456.789-01")
+        Usuario.objects.create_user(username="12345678901", password="SenhaInicial#2026", pessoa=pessoa_sem_email)
+        no_email = self.client.post("/api/auth/password-reset/", {"cpf": "12345678901"})
+        self.assertEqual(no_email.status_code, status.HTTP_200_OK)
+        self.assertEqual(no_email.data, GENERIC_RESET_RESPONSE)
+
+        pessoa_com_email = Pessoa.objects.create(
+            nome="Com Email", cpf="234.567.890-12", email="secret@example.test"
+        )
+        Usuario.objects.create_user(
+            username="23456789012", email=pessoa_com_email.email,
+            password="SenhaInicial#2026", pessoa=pessoa_com_email,
+        )
+        with patch("core.views.obter_conexao_email_condominio", side_effect=RuntimeError("smtp secret")):
+            smtp_error = self.client.post("/api/auth/password-reset/", {"cpf": "23456789012"})
+        self.assertEqual(smtp_error.status_code, status.HTTP_200_OK)
+        self.assertEqual(smtp_error.data, GENERIC_RESET_RESPONSE)
+        self.assertNotIn("smtp secret", str(smtp_error.data))
+        self.assertNotIn("email_mascarado", smtp_error.data)
+
+    def test_weak_passwords_are_rejected_in_registration_and_reset(self):
+        from django.contrib.auth.tokens import default_token_generator
+        from django.test import override_settings
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+
+        with override_settings(ALLOW_FIRST_ACCESS_REGISTRATION=True):
+            pessoa = Pessoa.objects.create(nome="Novo Morador", cpf="345.678.901-23", email="new@example.test")
+            register = self.client.post("/api/auth/register-condomino/", {
+                "cpf": "34567890123", "password": "abc", "email": "new@example.test",
+            })
+            self.assertEqual(register.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertIn("errors", register.data)
+
+        uid = urlsafe_base64_encode(force_bytes(self.user.pk))
+        token = default_token_generator.make_token(self.user)
+        reset = self.client.post("/api/auth/password-reset-confirm/", {
+            "uid": uid, "token": token, "password": "abc",
+        })
+        self.assertEqual(reset.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("errors", reset.data)
+
+    def test_logout_revokes_own_token_blocks_other_users_and_is_idempotent(self):
+        from rest_framework_simplejwt.tokens import RefreshToken
+
+        self.client.force_authenticate(self.user)
+        missing = self.client.post("/api/auth/logout/", {})
+        self.assertEqual(missing.status_code, status.HTTP_400_BAD_REQUEST)
+
+        other = Usuario.objects.create_user(username="p102-other", password="SenhaInicial#2026")
+        other_token = str(RefreshToken.for_user(other))
+        denied = self.client.post("/api/auth/logout/", {"refresh": other_token})
+        self.assertEqual(denied.status_code, status.HTTP_403_FORBIDDEN)
+
+        own_token = str(RefreshToken.for_user(self.user))
+        logout = self.client.post("/api/auth/logout/", {"refresh": own_token})
+        self.assertEqual(logout.status_code, status.HTTP_204_NO_CONTENT)
+        repeated = self.client.post("/api/auth/logout/", {"refresh": own_token})
+        self.assertEqual(repeated.status_code, status.HTTP_204_NO_CONTENT)
+
+        self.client.force_authenticate(user=None)
+        refresh = self.client.post("/api/token/refresh/", {"refresh": own_token})
+        self.assertEqual(refresh.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_refresh_rotation_blacklists_old_token(self):
+        from rest_framework_simplejwt.tokens import RefreshToken
+
+        old_token = str(RefreshToken.for_user(self.user))
+        rotated = self.client.post("/api/token/refresh/", {"refresh": old_token})
+        self.assertEqual(rotated.status_code, status.HTTP_200_OK)
+        self.assertIn("refresh", rotated.data)
+        reused = self.client.post("/api/token/refresh/", {"refresh": old_token})
+        self.assertEqual(reused.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_auth_password_reset_throttle_can_be_enabled_in_tests(self):
+        from django.core.cache import cache
+        from django.test import override_settings
+
+        cache.clear()
+        try:
+            with override_settings(ENABLE_THROTTLING_IN_TESTS=True):
+                responses = [
+                    self.client.post("/api/auth/password-reset/", {"cpf": "98765432100"})
+                    for _ in range(6)
+                ]
+            self.assertTrue(all(response.status_code == status.HTTP_200_OK for response in responses[:5]))
+            self.assertEqual(responses[5].status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+        finally:
+            cache.clear()
+
+
+class ObservabilityTests(TestCase):
+    def test_health_check_ok_returns_200_with_no_store_and_no_secrets(self):
+        response = APIClient().get("/api/health/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["status"], "ok")
+        self.assertEqual(response.data["database"], "ok")
+        self.assertIsInstance(response.data["latency_ms"], (int, float))
+        self.assertRegex(
+            response.data["timestamp"],
+            r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$",
+        )
+        self.assertEqual(response["Cache-Control"], "no-store")
+
+        body = response.content.decode("utf-8")
+        for secret in (settings.SECRET_KEY, "DATABASE_URL", "db.sqlite3", "password", "Traceback"):
+            self.assertNotIn(secret, body)
+
+    def test_health_check_database_failure_returns_503_without_leaking_details(self):
+        with patch("core.health_views.connection") as mock_connection:
+            mock_connection.cursor.side_effect = RuntimeError(
+                "FATAL: password authentication failed postgres://user:secret@db/db.sqlite3\nTraceback"
+            )
+            with self.assertLogs("core.health", level="ERROR") as captured:
+                response = APIClient().get("/api/health/")
+
+        self.assertEqual(response.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        self.assertEqual(response.data["status"], "degraded")
+        self.assertEqual(response.data["database"], "unavailable")
+        self.assertRegex(
+            response.data["timestamp"],
+            r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$",
+        )
+        self.assertEqual(response["Cache-Control"], "no-store")
+        self.assertNotIn("latency_ms", response.data)
+
+        body = response.content.decode("utf-8")
+        for leak in ("postgres://", "password", "secret", "db.sqlite3", "Traceback", "RuntimeError"):
+            self.assertNotIn(leak, body)
+        self.assertIn("Health check failed: database unavailable", captured.output[0])
+
+    def test_json_formatter_and_sensitive_filter_redact_secrets(self):
+        import json as json_lib
+        import logging as logging_lib
+        from io import StringIO
+        from config.logging_utils import JsonLogFormatter, SensitiveDataFilter
+
+        stream = StringIO()
+        handler = logging_lib.StreamHandler(stream)
+        handler.setFormatter(JsonLogFormatter())
+        handler.addFilter(SensitiveDataFilter())
+
+        logger = logging_lib.Logger("core.tests.observability", level=logging_lib.INFO)
+        logger.addHandler(handler)
+
+        logger.info(
+            "Login recebido: %s",
+            {
+                "password": "SenhaSecreta123",
+                "token": "jwt-secreto",
+                "cpf": "12345678901",
+                "nome": "Ana",
+            },
+        )
+        line = stream.getvalue().strip()
+        self.assertEqual(len(line.splitlines()), 1)
+        payload = json_lib.loads(line)
+        self.assertTrue(payload["timestamp"].endswith("Z"))
+        self.assertEqual(payload["level"], "INFO")
+        self.assertEqual(payload["logger"], "core.tests.observability")
+        self.assertEqual(payload["module"], "tests")
+        self.assertIsInstance(payload["lineno"], int)
+        self.assertIn("exception", payload)
+        self.assertIsNone(payload["exception"])
+        self.assertIn("Ana", payload["message"])
+        self.assertIn("'password': '***'", payload["message"])
+        self.assertIn("'token': '***'", payload["message"])
+        self.assertIn("'cpf': '***'", payload["message"])
+        for secret in ("SenhaSecreta123", "jwt-secreto", "12345678901"):
+            self.assertNotIn(secret, line)
+
+        extra_record = logger.makeRecord(
+            logger.name,
+            logging_lib.INFO,
+            __file__,
+            1,
+            "Contexto",
+            (),
+            None,
+            extra={
+                "authorization": "Bearer segredo",
+                "contexto": {"api_key": "chave-secreta", "senha": "outra-senha", "ok": "visivel"},
+            },
+        )
+        self.assertTrue(SensitiveDataFilter().filter(extra_record))
+        self.assertEqual(extra_record.authorization, "***")
+        self.assertEqual(
+            extra_record.contexto,
+            {"api_key": "***", "senha": "***", "ok": "visivel"},
+        )
+
+        try:
+            raise ValueError("falha controlada")
+        except ValueError:
+            logger.exception("Erro controlado: %s", {"token": "mais-um-segredo"})
+        lines = stream.getvalue().strip().splitlines()
+        self.assertEqual(len(lines), 2)
+        error_payload = json_lib.loads(lines[1])
+        self.assertIn("ValueError: falha controlada", error_payload["exception"])
+        self.assertNotIn("mais-um-segredo", lines[1])
+
+
+class Onda2APerformanceO1Tests(TestCase):
+    """Metas de queries O(1) da Onda 2A (Seção 1.5) comparando N=5 e N=25."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.perfil_sindico, _ = Perfil.objects.get_or_create(
+            codigo=Perfil.CodigoPerfil.SINDICO, defaults={"nome": "Síndico"},
+        )
+        self.perfil_conselheiro, _ = Perfil.objects.get_or_create(
+            codigo=Perfil.CodigoPerfil.CONSELHEIRO, defaults={"nome": "Conselheiro"},
+        )
+        self.condominio = Condominio.objects.create(nome="Perf Condo", endereco="Rua Perf")
+        self.unidade = Unidade.objects.create(condominio=self.condominio, identificador="101")
+        self.sindico = Usuario.objects.create_user("perf-sindico", password="pw")
+        UsuarioCondominio.objects.create(
+            usuario=self.sindico, condominio=self.condominio,
+            perfil=self.perfil_sindico, ativo=True,
+        )
+        self.conselheiro = Usuario.objects.create_user("perf-conselheiro", password="pw")
+        UsuarioCondominio.objects.create(
+            usuario=self.conselheiro, condominio=self.condominio,
+            perfil=self.perfil_conselheiro, ativo=True,
+        )
+
+    def _contar_queries(self, url, usuario):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        self.client.force_authenticate(usuario)
+        with CaptureQueriesContext(connection) as capturadas:
+            resposta = self.client.get(url)
+        self.assertEqual(
+            resposta.status_code, status.HTTP_200_OK,
+            f"{url} retornou {resposta.status_code}: {getattr(resposta, 'data', None)}",
+        )
+        return len(capturadas.captured_queries), [q["sql"] for q in capturadas.captured_queries]
+
+    def _assert_o1(self, url, usuario, teto, criar_registros):
+        n5, sql5 = self._contar_queries(url, usuario)
+        criar_registros(20)
+        n25, sql25 = self._contar_queries(url, usuario)
+        self.assertLessEqual(n5, teto, f"{url} N=5 usou {n5} queries (teto {teto}): {sql5}")
+        self.assertLessEqual(n25, teto, f"{url} N=25 usou {n25} queries (teto {teto}): {sql25}")
+        self.assertEqual(n5, n25, f"{url} não é O(1): N=5 -> {n5}, N=25 -> {n25}\nN=5: {sql5}\nN=25: {sql25}")
+
+    def test_condominios_listagem_mantem_queries_constantes(self):
+        def criar(quantidade):
+            for i in range(quantidade):
+                Condominio.objects.create(nome=f"Condomínio Extra {i:02d}", endereco="Rua Perf")
+
+        criar(5)
+        self._assert_o1("/api/condominios/", self.sindico, 4, criar)
+
+    def test_unidades_listagem_mantem_queries_constantes_com_moradores(self):
+        criados = {"n": 0}
+
+        def criar(quantidade):
+            for _ in range(quantidade):
+                i = criados["n"]
+                criados["n"] += 1
+                unidade = Unidade.objects.create(
+                    condominio=self.condominio, identificador=f"20{i:02d}",
+                )
+                pessoa = Pessoa.objects.create(nome=f"Morador Extra {i:02d}")
+                VinculoPessoaUnidade.objects.create(
+                    pessoa=pessoa, unidade=unidade, data_inicio=date.today(),
+                )
+
+        criar(5)
+        self._assert_o1("/api/unidades/", self.sindico, 5, criar)
+
+    def test_pessoas_listagem_mantem_queries_constantes_sindico_e_conselheiro(self):
+        def criar(quantidade):
+            for i in range(quantidade):
+                pessoa = Pessoa.objects.create(nome=f"Pessoa Extra {i:02d}")
+                VinculoPessoaUnidade.objects.create(
+                    pessoa=pessoa, unidade=self.unidade, data_inicio=date.today(),
+                )
+
+        criar(5)
+        resultado_n5 = {
+            rotulo: self._contar_queries("/api/pessoas/", usuario)
+            for usuario, rotulo in ((self.sindico, "síndico"), (self.conselheiro, "conselheiro"))
+        }
+        criar(20)
+        resultado_n25 = {
+            rotulo: self._contar_queries("/api/pessoas/", usuario)
+            for usuario, rotulo in ((self.sindico, "síndico"), (self.conselheiro, "conselheiro"))
+        }
+        for rotulo in ("síndico", "conselheiro"):
+            n5, sql5 = resultado_n5[rotulo]
+            n25, sql25 = resultado_n25[rotulo]
+            self.assertLessEqual(n5, 7, f"/api/pessoas/ como {rotulo} N=5 usou {n5} queries: {sql5}")
+            self.assertLessEqual(n25, 7, f"/api/pessoas/ como {rotulo} N=25 usou {n25} queries: {sql25}")
+            self.assertEqual(
+                n5, n25,
+                f"/api/pessoas/ como {rotulo} não é O(1): N=5 -> {n5}, N=25 -> {n25}\n"
+                f"N=5: {sql5}\nN=25: {sql25}",
+            )
+
+
+class Onda2AAuditoriaHelperTests(TestCase):
+    """Redação de segredos, normalização e IP do helper core/audit.py (Seção 2.3)."""
+
+    @staticmethod
+    def _request(**meta):
+        from django.test import RequestFactory
+
+        return RequestFactory().post("/api/teste/", **meta)
+
+    def _registrar(self, request=None, dados_anteriores=None, dados_novos=None):
+        from core.audit import registrar_auditoria
+
+        return registrar_auditoria(
+            entidade="TesteAuditoria",
+            registro_id=1,
+            acao="CREATE",
+            request=request,
+            dados_anteriores=dados_anteriores,
+            dados_novos=dados_novos,
+        )
+
+    def test_redige_segredos_recursivamente_e_normaliza_decimal_e_data(self):
+        request = self._request(HTTP_X_FORWARDED_FOR="203.0.113.7, 10.0.0.1")
+        log = self._registrar(
+            request=request,
+            dados_anteriores={"password": "antiga", "nested": [{"senha": "s1", "ok": 1}]},
+            dados_novos={
+                "token": "t",
+                "secret": "s",
+                "refresh": "r",
+                "access": "a",
+                "valor": Decimal("10.50"),
+                "data": date(2026, 1, 2),
+                "interno": {"SenhaSmtp": "z", "mantido": "visível"},
+            },
+        )
+        self.assertEqual(log.ip_address, "203.0.113.7")
+        self.assertEqual(log.dados_anteriores["password"], "[REDACTED]")
+        self.assertEqual(log.dados_anteriores["nested"][0]["senha"], "[REDACTED]")
+        self.assertEqual(log.dados_anteriores["nested"][0]["ok"], 1)
+        for chave in ("token", "secret", "refresh", "access"):
+            self.assertEqual(log.dados_novos[chave], "[REDACTED]", chave)
+        self.assertEqual(log.dados_novos["interno"]["SenhaSmtp"], "[REDACTED]")
+        self.assertEqual(log.dados_novos["interno"]["mantido"], "visível")
+        self.assertEqual(log.dados_novos["valor"], "10.50")
+        self.assertEqual(log.dados_novos["data"], "2026-01-02")
+
+    def test_ip_invalido_grava_none(self):
+        request = self._request(HTTP_X_FORWARDED_FOR="não-e-um-ip")
+        self.assertIsNone(self._registrar(request=request).ip_address)
+
+    def test_usa_remote_addr_quando_sem_forwarded_for(self):
+        request = self._request(REMOTE_ADDR="198.51.100.9")
+        self.assertEqual(self._registrar(request=request).ip_address, "198.51.100.9")
+
+    def test_sem_request_nao_grava_ip(self):
+        self.assertIsNone(self._registrar().ip_address)
+
+
+class Onda2AAuditoriaViewSetsTests(TestCase):
+    """Mutação dos ViewSets administrativos grava AuditLog sem segredos (Seção 2.3)."""
+
+    def setUp(self):
+        from financeiro.models import AuditLog
+
+        self.AuditLog = AuditLog
+        self.client = APIClient()
+        self.perfil_sindico, _ = Perfil.objects.get_or_create(
+            codigo=Perfil.CodigoPerfil.SINDICO, defaults={"nome": "Síndico"},
+        )
+        self.perfil_condomino, _ = Perfil.objects.get_or_create(
+            codigo=Perfil.CodigoPerfil.CONDOMINO, defaults={"nome": "Condômino"},
+        )
+        self.condominio = Condominio.objects.create(nome="Audit Condo", endereco="Rua Audit")
+        self.pessoa = Pessoa.objects.create(nome="Audit Pessoa", cpf="123.456.789-09")
+        self.admin = Usuario.objects.create_superuser("audit-admin", "audit@example.com", "pw")
+        self.client.force_authenticate(self.admin)
+        self.headers = {"HTTP_X_CONDOMINIO_ID": str(self.condominio.id)}
+
+    def _assert_sem_segredos(self, log):
+        import json
+
+        bruto = json.dumps(
+            {"anteriores": log.dados_anteriores, "novos": log.dados_novos}, ensure_ascii=False,
+        ).lower()
+        for proibido in ("password", "senha_smtp"):
+            self.assertNotIn(proibido, bruto, f"Segredo {proibido} exposto no AuditLog {log.id}")
+
+    def test_usuario_create_update_e_delete_auditados_sem_password(self):
+        resposta = self.client.post(
+            "/api/usuarios/",
+            {
+                "username": "audit-criado",
+                "email": "criado@example.com",
+                "password": "SenhaForte#2026",
+                "condominio_id": self.condominio.id,
+                "perfil": "CONDOMINO",
+            },
+            format="json",
+            **self.headers,
+        )
+        self.assertEqual(resposta.status_code, status.HTTP_201_CREATED, resposta.data)
+        usuario_id = resposta.data["id"]
+        log = self.AuditLog.objects.get(entidade="Usuario", registro_id=str(usuario_id), acao="CREATE")
+        self._assert_sem_segredos(log)
+
+        resposta = self.client.patch(
+            f"/api/usuarios/{usuario_id}/", {"password": "OutraSenha#2026"}, format="json", **self.headers,
+        )
+        self.assertEqual(resposta.status_code, status.HTTP_200_OK, resposta.data)
+        log = self.AuditLog.objects.get(entidade="Usuario", registro_id=str(usuario_id), acao="UPDATE")
+        self._assert_sem_segredos(log)
+
+        resposta = self.client.delete(f"/api/usuarios/{usuario_id}/", **self.headers)
+        self.assertEqual(resposta.status_code, status.HTTP_204_NO_CONTENT)
+        log = self.AuditLog.objects.get(entidade="Usuario", registro_id=str(usuario_id), acao="DELETE")
+        self._assert_sem_segredos(log)
+
+    def test_usuario_condominio_create_auditado(self):
+        alvo = Usuario.objects.create_user("audit-vinculo", password="pw")
+        resposta = self.client.post(
+            "/api/usuarios-condominios/",
+            {"usuario": alvo.id, "condominio": self.condominio.id, "perfil": "CONDOMINO"},
+            format="json",
+            **self.headers,
+        )
+        self.assertEqual(resposta.status_code, status.HTTP_201_CREATED, resposta.data)
+        log = self.AuditLog.objects.get(entidade="UsuarioCondominio", acao="CREATE", registro_id=str(resposta.data["id"]))
+        self._assert_sem_segredos(log)
+
+    def test_cargo_condominial_create_auditado(self):
+        resposta = self.client.post(
+            "/api/cargos-condominiais/",
+            {
+                "condominio": self.condominio.id,
+                "pessoa": self.pessoa.id,
+                "cargo": "CONSELHEIRO_FISCAL",
+                "data_inicio": date.today().isoformat(),
+                "ativo": True,
+            },
+            format="json",
+            **self.headers,
+        )
+        self.assertEqual(resposta.status_code, status.HTTP_201_CREATED, resposta.data)
+        log = self.AuditLog.objects.get(entidade="CargoCondominial", acao="CREATE", registro_id=str(resposta.data["id"]))
+        self._assert_sem_segredos(log)
+
+    def test_configuracao_smtp_atual_create_e_update_auditados_sem_senha(self):
+        payload = {
+            "nome_exibicao_remetente": "Audit SMTP",
+            "email_remetente": "smtp@example.com",
+            "email_resposta": "resposta@example.com",
+            "host": "smtp.example.test",
+            "porta": 587,
+            "usuario_smtp": "smtp@example.com",
+            "senha_smtp": "senha-super-secreta",
+            "usar_tls": True,
+            "usar_ssl": False,
+            "timeout": 15,
+            "ativo": True,
+        }
+        with patch(
+            "core.email_utils.socket.getaddrinfo",
+            return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 587))],
+        ):
+            resposta = self.client.post("/api/configuracoes-smtp/atual/", payload, format="json", **self.headers)
+            self.assertEqual(resposta.status_code, status.HTTP_201_CREATED, resposta.data)
+            cfg_id = resposta.data["dados"]["id"]
+            log = self.AuditLog.objects.get(entidade="ConfiguracaoSMTP", acao="CREATE", registro_id=str(cfg_id))
+            self._assert_sem_segredos(log)
+
+            payload["nome_exibicao_remetente"] = "Audit SMTP Atualizado"
+            payload.pop("senha_smtp")
+            resposta = self.client.post("/api/configuracoes-smtp/atual/", payload, format="json", **self.headers)
+            self.assertEqual(resposta.status_code, status.HTTP_200_OK, resposta.data)
+        log = self.AuditLog.objects.filter(entidade="ConfiguracaoSMTP", acao="UPDATE", registro_id=str(cfg_id)).latest("created_at")
+        self._assert_sem_segredos(log)
+
+
+class Onda2AOpenAPIAcessoTests(TestCase):
+    """Controle de acesso do schema OpenAPI (Seção 3.1)."""
+
+    def test_schema_exige_autenticacao_e_superuser(self):
+        anonimo = APIClient()
+        self.assertEqual(anonimo.get("/api/schema/").status_code, status.HTTP_401_UNAUTHORIZED)
+
+        comum = Usuario.objects.create_user("schema-comum", password="pw")
+        cliente = APIClient()
+        cliente.force_authenticate(comum)
+        self.assertEqual(cliente.get("/api/schema/").status_code, status.HTTP_403_FORBIDDEN)
+
+        admin = Usuario.objects.create_superuser("schema-admin", "schema@example.com", "pw")
+        cliente.force_authenticate(admin)
+        resposta = cliente.get("/api/schema/")
+        self.assertEqual(resposta.status_code, status.HTTP_200_OK)
+        conteudo = b"".join(resposta.streaming_content) if resposta.streaming else resposta.content
+        self.assertIn(b"openapi", conteudo.lower())
 
 

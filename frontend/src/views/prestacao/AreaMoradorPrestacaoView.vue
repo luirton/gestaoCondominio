@@ -1,246 +1,73 @@
 <template>
   <div class="space-y-6">
-    <!-- Header -->
-    <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
-      <div>
-        <h1 class="text-2xl font-bold text-slate-800 tracking-tight flex items-center gap-2">
-          <span class="p-2 bg-emerald-100 text-emerald-700 rounded-lg">
-            <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
-            </svg>
-          </span>
-          Prestações de Contas Publicadas
-        </h1>
-        <p class="text-sm text-slate-500 mt-1">
-          Transparência condominial e acesso aos balancetes oficiais publicados da administração.
-        </p>
+    <PageHeader
+      variant="clean"
+      title="Prestações de Contas Publicadas"
+      subtitle="Transparência condominial e acesso aos balancetes oficiais publicados pela administração."
+    />
+
+    <AreaMoradorPrestacaoEstados
+      :loading="loading"
+      :load-error="loadError"
+      :is-empty="prestacoesPublicadas.length === 0"
+      @retry="loadData"
+    />
+
+    <section
+      v-if="!loading && !loadError && prestacoesPublicadas.length > 0"
+      class="overflow-hidden rounded-2xl border border-surface-border bg-white shadow-card"
+      aria-labelledby="prestacoes-publicadas-titulo"
+    >
+      <AreaMoradorPrestacaoHeader
+        v-model:selected-id="selectedPrestacaoId"
+        :prestacoes="prestacoesPublicadas"
+      />
+
+      <div v-if="currentPrestacao" class="space-y-6 p-4 sm:p-6">
+        <AreaMoradorPrestacaoSpotlight
+          :prestacao="currentPrestacao"
+          :downloading="downloadingId === currentPrestacao.id"
+          @ver-relatorio="verRelatorio"
+          @baixar-pdf="downloadPdf"
+        />
+
+        <AreaMoradorPrestacaoKpis
+          :prestacao="currentPrestacao"
+          :percentual-cotas-pagas="percentualCotasPagas"
+          :cotas-resumo="cotasResumo"
+        />
       </div>
-    </div>
 
-    <!-- Loading -->
-    <div v-if="loading" class="p-12 text-center text-slate-500">
-      <div class="inline-block animate-spin w-8 h-8 border-4 border-emerald-600 border-t-transparent rounded-full mb-3"></div>
-      <p>Carregando prestações publicadas do condomínio...</p>
-    </div>
-
-    <div v-else class="space-y-8">
-      <!-- Seção Principal: Prestações de Contas Publicadas do Condomínio com Select -->
-      <div class="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-        <!-- Top bar com Select de Prestações Publicadas -->
-        <div class="p-5 border-b border-slate-200 bg-slate-50/80 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <h2 class="font-bold text-slate-900 text-base flex items-center gap-2">
-              <span>📋</span> Balancetes e Prestações Oficiais Publicadas
-            </h2>
-            <p class="text-xs text-slate-500 mt-0.5">
-              Selecione o mês para visualizar o balancete aprovado e baixar o relatório assinado em PDF.
-            </p>
-          </div>
-
-          <!-- Select com as prestações publicadas -->
-          <div class="flex flex-col sm:flex-row sm:items-center gap-2 w-full md:w-auto">
-            <label class="text-xs font-bold text-slate-700 whitespace-nowrap">
-              Prestação Publicada:
-            </label>
-            <select
-              v-model="selectedPrestacaoId"
-              class="bg-white border border-slate-300 rounded-xl px-3.5 py-2 text-xs font-bold text-slate-800 shadow-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none w-full sm:w-auto sm:min-w-[240px]"
-            >
-              <option v-for="p in prestacoesPublicadas" :key="p.id" :value="p.id">
-                {{ p.mes_referencia_rotulo }} • {{ p.condominio_nome || 'Condomínio' }}
-              </option>
-            </select>
-          </div>
-        </div>
-
-        <div v-if="prestacoesPublicadas.length === 0" class="p-10 text-center text-slate-400 text-sm">
-          <div class="w-12 h-12 rounded-full bg-slate-100 flex items-center justify-center mx-auto mb-2 text-xl">
-            📭
-          </div>
-          <p class="font-semibold text-slate-600">Nenhuma prestação publicada disponível para este condomínio.</p>
-          <p class="text-xs text-slate-400 mt-1">
-            As prestações de contas aparecem aqui assim que forem fechadas e publicadas pela administração.
-          </p>
-        </div>
-
-        <!-- Spotlight da Prestação Selecionada no Select -->
-        <div v-else-if="currentPrestacao" class="p-4 sm:p-6 space-y-6">
-          <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-emerald-50/50 border border-emerald-200/80 rounded-2xl p-4 sm:p-5">
-            <div class="flex items-start gap-4">
-              <div class="w-14 h-14 rounded-2xl bg-emerald-600 text-white flex items-center justify-center font-black text-xl shadow-md shrink-0">
-                📄
-              </div>
-              <div>
-                <div class="flex items-center gap-2">
-                  <span class="px-2.5 py-0.5 bg-emerald-100 text-emerald-800 text-[11px] font-bold rounded-full border border-emerald-300">
-                    PUBLICADO OFICIAL
-                  </span>
-                  <span class="text-xs font-bold text-slate-700">
-                    {{ currentPrestacao.condominio_nome }}
-                  </span>
-                </div>
-                <h3 class="text-xl font-extrabold text-slate-900 mt-1">
-                  Prestação de Contas • {{ currentPrestacao.mes_referencia_rotulo }}
-                </h3>
-                <p class="text-xs text-slate-600 mt-0.5">
-                  Vigência: <strong>{{ formatDate(currentPrestacao.data_inicio) }}</strong> a <strong>{{ formatDate(currentPrestacao.data_fim) }}</strong> •
-                  Síndico Responsável: <strong>{{ currentPrestacao.sindico_nome }}</strong>
-                </p>
-              </div>
-            </div>
-
-            <div class="flex flex-wrap items-center gap-2">
-              <router-link
-                :to="`/prestacao/relatorio/${currentPrestacao.id}`"
-                class="inline-flex items-center px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold shadow-sm transition"
-              >
-                Visualizar Balancete Completo →
-              </router-link>
-
-              <button
-                @click="downloadPdf(currentPrestacao)"
-                class="inline-flex items-center px-4 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-semibold transition shadow-sm"
-              >
-                <svg class="w-4 h-4 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                </svg>
-                Baixar PDF Assinado
-              </button>
-            </div>
-          </div>
-
-          <!-- Cards dos Resultados Consolidados do Período Selecionado -->
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
-              <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">Total Receitas</span>
-              <div class="text-2xl font-bold text-emerald-700 mt-1">
-                R$ {{ formatMoney(currentPrestacao.total_receitas) }}
-              </div>
-              <p class="text-[11px] text-slate-500 mt-1">
-                Cotas + Receitas Extras
-              </p>
-            </div>
-
-            <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
-              <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">Total Despesas</span>
-              <div class="text-2xl font-bold text-rose-700 mt-1">
-                R$ {{ formatMoney(currentPrestacao.total_despesas) }}
-              </div>
-              <p class="text-[11px] text-slate-500 mt-1">
-                Fixas: R$ {{ formatMoney(currentPrestacao.total_despesas_fixas) }} | Var: R$ {{ formatMoney(currentPrestacao.total_despesas_variaveis) }}
-              </p>
-            </div>
-
-            <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
-              <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">Saldo do Mês</span>
-              <div class="text-2xl font-bold text-blue-700 mt-1">
-                R$ {{ formatMoney(currentPrestacao.saldo_mes) }}
-              </div>
-              <p class="text-[11px] text-slate-500 mt-1">
-                Resultado operacional líquido
-              </p>
-            </div>
-
-            <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
-              <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">Cotas Pagas</span>
-              <div class="text-2xl font-bold text-slate-800 mt-1 flex items-baseline gap-1">
-                <span class="text-emerald-700">{{ currentPrestacao.cotas_pagas }}</span>
-                <span class="text-xs text-slate-400 font-normal">/ {{ currentPrestacao.cotas_total }}</span>
-              </div>
-              <p class="text-[11px] text-slate-500 mt-1">
-                <span class="text-emerald-700 font-semibold">{{ currentPrestacao.cotas_pagas }} quitadas</span>
-                <span v-if="currentPrestacao.cotas_pendentes > 0" class="text-rose-600 font-semibold ml-1">
-                  • {{ currentPrestacao.cotas_pendentes }} pendente{{ currentPrestacao.cotas_pendentes > 1 ? 's' : '' }}
-                </span>
-                <span v-if="currentPrestacao.cotas_isentas > 0" class="text-amber-700 font-medium ml-1">
-                  ({{ currentPrestacao.cotas_isentas }} isenta{{ currentPrestacao.cotas_isentas > 1 ? 's' : '' }})
-                </span>
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <!-- Tabela com histórico de todas as prestações publicadas do condomínio -->
-        <div v-if="prestacoesPublicadas.length > 0" class="border-t border-slate-200">
-          <div class="p-4 bg-slate-50 border-b border-slate-200">
-            <h4 class="text-xs font-bold uppercase tracking-wider text-slate-700">
-              Histórico de Prestações Publicadas do Condomínio
-            </h4>
-          </div>
-
-          <div class="overflow-x-auto">
-            <table class="w-full text-left border-collapse text-xs">
-            <thead class="bg-slate-100 text-slate-600 uppercase font-semibold">
-              <tr>
-                <th class="py-3 px-4">Referência</th>
-                <th class="py-3 px-4">Condomínio</th>
-                <th class="py-3 px-4">Vigência</th>
-                <th class="py-3 px-4 text-right">Receitas (R$)</th>
-                <th class="py-3 px-4 text-right">Despesas (R$)</th>
-                <th class="py-3 px-4 text-right">Saldo Mês (R$)</th>
-                <th class="py-3 px-4 text-right">Ações</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-slate-200">
-              <tr
-                v-for="p in prestacoesPublicadas"
-                :key="p.id"
-                class="hover:bg-slate-50 transition-colors"
-                :class="{ 'bg-emerald-50/40': selectedPrestacaoId === p.id }"
-              >
-                <td class="py-3 px-4 font-bold text-slate-900">
-                  {{ p.mes_referencia_rotulo }}
-                </td>
-                <td class="py-3 px-4 text-slate-600 font-medium">
-                  {{ p.condominio_nome }}
-                </td>
-                <td class="py-3 px-4 text-slate-500">
-                  {{ formatDate(p.data_inicio) }} a {{ formatDate(p.data_fim) }}
-                </td>
-                <td class="py-3 px-4 text-right font-medium text-emerald-700">
-                  R$ {{ formatMoney(p.total_receitas) }}
-                </td>
-                <td class="py-3 px-4 text-right font-medium text-rose-700">
-                  R$ {{ formatMoney(p.total_despesas) }}
-                </td>
-                <td class="py-3 px-4 text-right font-bold text-blue-700">
-                  R$ {{ formatMoney(p.saldo_mes) }}
-                </td>
-                <td class="py-3 px-4 text-right whitespace-nowrap space-x-2">
-                  <button
-                    @click="selectedPrestacaoId = p.id"
-                    class="text-blue-600 hover:underline font-semibold"
-                  >
-                    Selecionar
-                  </button>
-                  <router-link
-                    :to="`/prestacao/relatorio/${p.id}`"
-                    class="text-slate-700 hover:underline"
-                  >
-                    Ver Detalhes
-                  </router-link>
-                  <button
-                    @click="downloadPdf(p)"
-                    class="text-rose-600 hover:underline font-semibold"
-                  >
-                    PDF
-                  </button>
-                </td>
-              </tr>
-            </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    </div>
+      <AreaMoradorPrestacaoTabela
+        :prestacoes="prestacoesPublicadas"
+        :selected-id="selectedPrestacaoId"
+        :downloading-id="downloadingId"
+        @selecionar="selectedPrestacaoId = $event"
+        @ver-relatorio="verRelatorio"
+        @baixar-pdf="downloadPdf"
+      />
+    </section>
   </div>
 </template>
 
 <script setup>
 import { ref, computed, onMounted } from "vue"
+import { useRouter } from "vue-router"
 import financeiroApi from "@/api/financeiro"
+import { useToast } from "@/composables/useToast"
+import PageHeader from "@/components/ui/PageHeader.vue"
+import AreaMoradorPrestacaoEstados from "@/components/prestacao/AreaMoradorPrestacaoEstados.vue"
+import AreaMoradorPrestacaoHeader from "@/components/prestacao/AreaMoradorPrestacaoHeader.vue"
+import AreaMoradorPrestacaoSpotlight from "@/components/prestacao/AreaMoradorPrestacaoSpotlight.vue"
+import AreaMoradorPrestacaoKpis from "@/components/prestacao/AreaMoradorPrestacaoKpis.vue"
+import AreaMoradorPrestacaoTabela from "@/components/prestacao/AreaMoradorPrestacaoTabela.vue"
+
+const router = useRouter()
+const toast = useToast()
 
 const loading = ref(true)
+const loadError = ref("")
+const downloadingId = ref(null)
 const prestacoesPublicadas = ref([])
 const selectedPrestacaoId = ref(null)
 
@@ -249,43 +76,69 @@ const currentPrestacao = computed(() => {
   return prestacoesPublicadas.value.find(p => p.id === selectedPrestacaoId.value) || prestacoesPublicadas.value[0] || null
 })
 
-function formatDate(val) {
-  if (!val) return "-"
-  const d = new Date(val + "T00:00:00")
-  return d.toLocaleDateString("pt-BR")
-}
+const percentualCotasPagas = computed(() => {
+  const prestacao = currentPrestacao.value
+  const total = Number(prestacao?.cotas_total) || 0
+  const pagas = Number(prestacao?.cotas_pagas) || 0
+  if (total <= 0) return 0
+  return Math.min(100, Math.max(0, Math.round((pagas / total) * 100)))
+})
 
-function formatMoney(val) {
-  if (val === undefined || val === null || val === "") return "0,00"
-  return Number(val).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const cotasResumo = computed(() => {
+  const prestacao = currentPrestacao.value
+  if (!prestacao) return ""
+  return `Quitadas: ${prestacao.cotas_pagas ?? 0} | Pendentes: ${prestacao.cotas_pendentes ?? 0} | Isentas: ${prestacao.cotas_isentas ?? 0}`
+})
+
+function verRelatorio(prestacao) {
+  if (!prestacao?.id) return
+  router.push(`/prestacao/relatorio/${prestacao.id}`)
 }
 
 async function loadData() {
   loading.value = true
+  loadError.value = ""
   try {
     const activeCondId = localStorage.getItem("active_condominio_id")
     const res = await financeiroApi.getAreaMorador(activeCondId ? { condominio: activeCondId } : {})
     prestacoesPublicadas.value = res.data.prestacoes_publicadas || []
     if (prestacoesPublicadas.value.length > 0) {
       selectedPrestacaoId.value = prestacoesPublicadas.value[0].id
+    } else {
+      selectedPrestacaoId.value = null
     }
   } catch (err) {
     console.error("Erro ao carregar área do morador:", err)
+    prestacoesPublicadas.value = []
+    selectedPrestacaoId.value = null
+    loadError.value = err.response?.data?.detail || err.response?.data?.error || "Não foi possível carregar as prestações publicadas."
   } finally {
     loading.value = false
   }
 }
 
 async function downloadPdf(prestacao) {
+  if (!prestacao?.id) return
+  downloadingId.value = prestacao.id
   try {
     const res = await financeiroApi.exportarPdf(prestacao.id)
     const blob = new Blob([res.data], { type: "application/pdf" })
+    const url = URL.createObjectURL(blob)
     const link = document.createElement("a")
-    link.href = URL.createObjectURL(blob)
+    link.href = url
     link.download = `Prestacao_Contas_${(prestacao.mes_referencia_rotulo || 'periodo').replace('/', '_')}.pdf`
-    link.click()
+    document.body.appendChild(link)
+    try {
+      link.click()
+    } finally {
+      link.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    }
   } catch (err) {
-    alert("Erro ao baixar PDF da prestação.")
+    console.error("Erro ao baixar PDF da prestação:", err)
+    toast.error(err.response?.data?.detail || "Erro ao baixar PDF da prestação.")
+  } finally {
+    if (downloadingId.value === prestacao.id) downloadingId.value = null
   }
 }
 

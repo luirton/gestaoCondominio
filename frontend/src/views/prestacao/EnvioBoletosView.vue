@@ -1,736 +1,152 @@
 <template>
   <div class="space-y-6">
-    <!-- Cabeçalho -->
-    <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-      <div>
-        <h1 class="text-2xl font-bold text-slate-800">Envio de Boletos & Cobrança Mensal</h1>
-        <p class="text-slate-500 text-sm">
-          Selecione a pasta de boletos do mês para vincular automaticamente pelo número da unidade, agrupar proprietários com múltiplas unidades e anexar avisos de inadimplência quando houver.
-        </p>
-      </div>
-
-      <div class="flex flex-wrap items-center gap-2.5">
-        <button
-          v-if="prontosParaDisparoLote.length > 0"
-          @click="abrirModalLote"
-          class="inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-semibold shadow-sm transition"
-        >
-          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-          </svg>
-          {{ gruposSelecionadosIds.length > 0 ? `Enviar Selecionados (${prontosParaDisparoLote.length})` : `Enviar Todos os Boletos (${prontosParaDisparoLote.length})` }}
-        </button>
-
-        <button
-          @click="carregarDestinatarios"
-          class="inline-flex items-center gap-2 px-3.5 py-2.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-xl text-sm font-medium shadow-sm transition"
-        >
-          <svg class="w-4 h-4" :class="{ 'animate-spin': carregando }" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-          </svg>
-          Atualizar
-        </button>
-      </div>
-    </div>
-
-    <!-- Painel 1: Competência + Seleção da Pasta de Boletos -->
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-      <!-- Competência e Vencimento -->
-      <div class="lg:col-span-5 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3.5">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500">1. Competência e Vencimento</h3>
-          <select
-            v-if="periodos.length > 0"
-            v-model="periodoSelecionadoId"
-            @change="onPeriodoChange"
-            class="text-xs border border-slate-300 rounded-lg px-2.5 py-1 bg-slate-50 text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+    <PageHeader
+      title="Envio de Boletos"
+      subtitle="Selecione a pasta de boletos do mês para vincular automaticamente pelo número da unidade, agrupar proprietários com múltiplas unidades e anexar avisos de inadimplência quando houver."
+    >
+      <template #actions>
+        <div class="flex flex-wrap items-center gap-2.5">
+          <BaseButton
+            v-if="prontosParaDisparoLote.length > 0"
+            variant="dark"
+            @click="abrirModalLote"
           >
-            <option v-for="p in periodos" :key="p.id" :value="p.id">
-              Período: {{ p.mes_referencia_rotulo }}
-            </option>
-          </select>
+            <template #icon-left><Mail class="h-4 w-4" aria-hidden="true" /></template>
+            {{ gruposSelecionadosIds.length > 0 ? `Enviar Selecionados (${prontosParaDisparoLote.length})` : `Enviar Todos os Boletos (${prontosParaDisparoLote.length})` }}
+          </BaseButton>
+
+          <BaseButton variant="secondary" @click="carregarDestinatarios">
+            <template #icon-left><RefreshCw class="h-4 w-4" aria-hidden="true" /></template>
+            Atualizar
+          </BaseButton>
         </div>
-
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-          <div>
-            <label class="block font-semibold text-slate-700 mb-1">Mês de Referência *</label>
-            <input
-              v-model="mesReferencia"
-              type="text"
-              placeholder="Ex: SETEMBRO/2026"
-              class="w-full px-3 py-2 border border-slate-300 rounded-xl text-slate-800 font-semibold uppercase focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-          </div>
-          <div>
-            <label class="block font-semibold text-slate-700 mb-1">Data de Vencimento *</label>
-            <input
-              v-model="dataVencimentoTexto"
-              type="text"
-              placeholder="Ex: 05/10/2026"
-              class="w-full px-3 py-2 border border-slate-300 rounded-xl text-slate-800 font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-          </div>
-        </div>
-
-        <label class="flex items-start gap-2.5 pt-1 cursor-pointer select-none">
-          <input
-            v-model="anexarInadimplenciaGlobal"
-            type="checkbox"
-            class="mt-0.5 w-4 h-4 rounded border-slate-300 text-rose-600 focus:ring-rose-500"
-          />
-          <span class="text-xs text-slate-700 leading-snug">
-            <strong class="text-slate-900">Anexar Aviso de Débito se houver inadimplência</strong>
-            <span class="block text-[11px] text-slate-500">
-              Gera e anexa 1 PDF separado para cada unidade do proprietário que estiver em atraso.
-            </span>
-          </span>
-        </label>
-      </div>
-
-      <!-- Seleção da Pasta de Boletos do Mês -->
-      <div class="lg:col-span-7 bg-white p-5 rounded-2xl border-2 border-dashed" :class="totalBoletosVinculados > 0 ? 'border-emerald-300 bg-emerald-50/20' : 'border-blue-300 bg-blue-50/20'">
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 h-full">
-          <div class="space-y-1.5">
-            <div class="flex items-center gap-2">
-              <span class="text-xs font-bold uppercase tracking-wider" :class="totalBoletosVinculados > 0 ? 'text-emerald-700' : 'text-blue-700'">
-                2. Pasta com os Boletos em PDF
-              </span>
-              <span v-if="nomePastaSelecionada" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                📁 {{ nomePastaSelecionada }}
-              </span>
-            </div>
-
-            <p class="text-xs text-slate-600 leading-relaxed">
-              Padrão reconhecido automaticamente pelo número inicial do arquivo:<br />
-              <code class="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[11px] text-slate-800">42_LUIRTON_...pdf → CASA 42</code>
-              &nbsp;e&nbsp;
-              <code class="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[11px] text-slate-800">01_NOME.pdf / 1_NOME.pdf → CASA 01</code>
-            </p>
-
-            <div v-if="arquivosNaoReconhecidos.length > 0" class="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 mt-2">
-              ⚠️ <b>{{ arquivosNaoReconhecidos.length }}</b> PDF(s) na pasta sem unidade correspondente:
-              <span class="font-mono">{{ arquivosNaoReconhecidos.slice(0, 4).join(", ") }}{{ arquivosNaoReconhecidos.length > 4 ? '...' : '' }}</span>
-            </div>
-
-            <div v-if="sincronizandoLinksWhatsApp" class="text-[11px] text-blue-800 bg-blue-50 border border-blue-200 rounded-lg px-2.5 py-1.5 mt-2 inline-flex items-center gap-1.5">
-              <svg class="w-3.5 h-3.5 animate-spin text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-              </svg>
-              <span>Gerando links seguros temporários (15 dias) para disparo via WhatsApp...</span>
-            </div>
-            <div v-else-if="totalLinksWhatsAppGerados > 0" class="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5 mt-2">
-              ✅ <b>{{ totalLinksWhatsAppGerados }}</b> link(s) seguro(s) de boleto pronto(s) p/ WhatsApp (válidos por 15 dias sem login).
-            </div>
-            <div v-else-if="erroLinksWhatsApp" class="text-[11px] text-rose-800 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5 mt-2">
-              ⚠️ {{ erroLinksWhatsApp }}
-            </div>
-          </div>
-
-          <div class="flex flex-col gap-2 shrink-0">
-            <!-- Input oculto de pasta (webkitdirectory) -->
-            <input
-              ref="inputPastaRef"
-              type="file"
-              webkitdirectory
-              directory
-              multiple
-              accept=".pdf,application/pdf"
-              class="hidden"
-              @change="processarArquivosSelecionados"
-            />
-            <!-- Input oculto de múltiplos PDFs avulsos -->
-            <input
-              ref="inputArquivosRef"
-              type="file"
-              multiple
-              accept=".pdf,application/pdf"
-              class="hidden"
-              @change="processarArquivosSelecionados"
-            />
-
-            <button
-              type="button"
-              @click="abrirSeletorPasta"
-              class="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-sm transition inline-flex items-center justify-center gap-2"
-            >
-              <span>📁</span>
-              <span>{{ nomePastaSelecionada ? 'Trocar Pasta de Boletos' : 'Selecionar Pasta de Boletos' }}</span>
-            </button>
-
-            <div class="flex items-center gap-2">
-              <button
-                type="button"
-                @click="abrirSeletorArquivos"
-                class="flex-1 px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-[11px] font-semibold rounded-xl transition"
-              >
-                Selecionar PDFs Avulsos
-              </button>
-              <button
-                v-if="totalBoletosVinculados > 0"
-                type="button"
-                @click="limparPastaBoletos"
-                class="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-semibold rounded-xl transition"
-                title="Limpar boletos carregados"
-              >
-                Limpar
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
+      </template>
+    </PageHeader>
 
     <!-- Cards de Resumo -->
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
-        <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Proprietários / Grupos</span>
-        <div class="mt-1.5 flex items-baseline justify-between">
-          <span class="text-2xl font-bold text-slate-900">{{ destinatarios.length }}</span>
-          <span class="text-xs text-slate-500">{{ totalUnidades }} unidades</span>
-        </div>
-      </div>
+    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <KpiCard label="Proprietários / Grupos" :value="String(destinatarios.length)" :subtitle="`${totalUnidades} unidades`" tone="brand">
+        <template #icon><Users class="h-5 w-5" aria-hidden="true" /></template>
+      </KpiCard>
 
-      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
-        <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Boletos Vinculados</span>
-        <div class="mt-1.5 flex items-baseline justify-between">
-          <span class="text-2xl font-bold text-blue-700">{{ totalBoletosVinculados }}</span>
-          <span class="text-xs text-slate-500">em {{ gruposComBoletoCount }} grupo(s)</span>
-        </div>
-      </div>
+      <KpiCard label="Boletos Vinculados" :value="String(totalBoletosVinculados)" :subtitle="`em ${gruposComBoletoCount} grupo(s)`" tone="brand">
+        <template #icon><Paperclip class="h-5 w-5" aria-hidden="true" /></template>
+      </KpiCard>
 
-      <div class="bg-white p-4 rounded-xl border border-emerald-200 bg-emerald-50/30 shadow-sm">
-        <span class="text-xs font-semibold text-emerald-700 uppercase tracking-wider">Prontos p/ E-mail</span>
-        <div class="mt-1.5 flex items-baseline justify-between">
-          <span class="text-2xl font-bold text-emerald-700">{{ gruposProntosCount }}</span>
-          <span class="text-xs text-emerald-700">boleto + e-mail ok</span>
-        </div>
-      </div>
+      <KpiCard label="Prontos p/ E-mail" :value="String(gruposProntosCount)" :subtitle="`boleto + e-mail ok • ${gruposInadimplentesCount} c/ inadimplência`" tone="success">
+        <template #icon><CheckCircle2 class="h-5 w-5" aria-hidden="true" /></template>
+      </KpiCard>
 
-      <div class="bg-white p-4 rounded-xl border border-rose-200 bg-rose-50/30 shadow-sm">
-        <span class="text-xs font-semibold text-rose-700 uppercase tracking-wider">Com Inadimplência</span>
-        <div class="mt-1.5 flex items-baseline justify-between">
-          <span class="text-2xl font-bold text-rose-700">{{ gruposInadimplentesCount }}</span>
-          <span class="text-xs text-rose-600">
-            {{ anexarInadimplenciaGlobal ? '+ PDF(s) de aviso anexo' : 'aviso desativado' }}
-          </span>
-        </div>
-      </div>
+      <KpiCard label="Enviados / Abertos" :value="String(disparadosCount)" subtitle="nesta sessão" tone="danger">
+        <template #icon><AlertTriangle class="h-5 w-5" aria-hidden="true" /></template>
+      </KpiCard>
     </div>
 
-    <!-- Barra de Busca e Filtros -->
-    <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col md:flex-row gap-4 items-center justify-between">
-      <div class="flex flex-1 flex-wrap items-center gap-3 w-full md:w-auto">
-        <div class="relative flex-1 min-w-[200px] w-full sm:max-w-sm">
-          <input
-            v-model="filtroTexto"
-            type="text"
-            placeholder="Buscar por unidade, proprietário ou e-mail..."
-            class="w-full pl-9 pr-4 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-          />
-          <svg class="w-4 h-4 text-slate-400 absolute left-3 top-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-          </svg>
-        </div>
+    <!-- Stepper: Competência, Pasta de Boletos e Revisão -->
+    <BoletosStepper
+      v-model:etapa-ativa="etapaAtiva"
+      :periodos="periodos"
+      v-model:periodo-selecionado-id="periodoSelecionadoId"
+      v-model:mes-referencia="mesReferencia"
+      v-model:data-vencimento-texto="dataVencimentoTexto"
+      v-model:anexar-inadimplencia-global="anexarInadimplenciaGlobal"
+      :nome-pasta-selecionada="nomePastaSelecionada"
+      :total-boletos-vinculados="totalBoletosVinculados"
+      :arquivos-nao-reconhecidos="arquivosNaoReconhecidos"
+      :sincronizando-links-whats-app="sincronizandoLinksWhatsApp"
+      :total-links-whats-app-gerados="totalLinksWhatsAppGerados"
+      :erro-links-whats-app="erroLinksWhatsApp"
+      :grupos-prontos-count="gruposProntosCount"
+      @periodo-change="onPeriodoChange"
+      @arquivos-selecionados="processarArquivosSelecionadosList"
+      @limpar-pasta="limparPastaBoletos"
+    />
 
-        <select
-          v-model="filtroStatus"
-          class="w-full sm:w-auto border border-slate-300 rounded-lg text-sm px-3 py-2 bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
-        >
-          <option value="TODOS">Todos os Proprietários</option>
-          <option value="PRONTOS">Prontos para Envio (Com Boleto + E-mail)</option>
-          <option value="PRONTOS_WHATSAPP">Prontos para WhatsApp (Com Boleto + Telefone)</option>
-          <option value="COM_INADIMPLENCIA">Com Inadimplência em Aberto</option>
-          <option value="SEM_BOLETO">Sem Boleto na Pasta</option>
-          <option value="SEM_EMAIL">Sem E-mail Cadastrado</option>
-          <option value="SEM_TELEFONE">Sem Telefone / WhatsApp</option>
-        </select>
-      </div>
+    <!-- Tabela de Destinatários, Busca e Filtros -->
+    <TabelaDestinatarios
+      :destinatarios="destinatarios"
+      :total-destinatarios="destinatarios.length"
+      :carregando="carregando"
+      v-model:filtro-texto="filtroTexto"
+      v-model:filtro-status="filtroStatus"
+      v-model:grupos-selecionados-ids="gruposSelecionadosIds"
+      :todos-filtrados-selecionados="todosFiltradosSelecionados"
+      :anexar-inadimplencia-global="anexarInadimplenciaGlobal"
+      :total-boletos-vinculados="totalBoletosVinculados"
+      :status-envio-por-grupo="statusEnvioPorGrupo"
+      :whatsapp-aberto-por-grupo="whatsappAbertoPorGrupo"
+      :gerando-link-grupo-id="gerandoLinkGrupoId"
+      :boletos-por-grupo-fn="obterBoletosDoGrupo"
+      :emails-por-grupo-fn="obterEmailsGrupo"
+      :telefone-por-grupo-fn="obterTelefoneGrupo"
+      :pode-whats-app-fn="grupoPodeEnviarWhatsApp"
+      :tooltip-whats-app-fn="obterTooltipWhatsAppGrupo"
+      :tem-whats-app-valido-fn="grupoPossuiWhatsAppValido"
+      @toggle-todos="toggleSelecionarTodosFiltrados"
+      @enviar-whatsapp="enviarWhatsAppGrupo"
+      @abrir-individual="abrirModalIndividual"
+    />
 
-      <div class="flex items-center gap-3 text-xs text-slate-500">
-        <span v-if="gruposSelecionadosIds.length > 0" class="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
-          {{ gruposSelecionadosIds.length }} selecionado(s)
-          <button @click="gruposSelecionadosIds = []" class="ml-1 font-bold hover:underline">&times;</button>
-        </span>
-        <span>Exibindo <b>{{ destinatariosFiltrados.length }}</b> de <b>{{ destinatarios.length }}</b></span>
-      </div>
-    </div>
+    <!-- Modal 1: Envio Individual / Separado para um Proprietário -->
+    <BoletoIndividualModal
+      v-model="modalIndividualAberto"
+      :grupo="grupoIndividual"
+      :form="formIndividual"
+      :boletos="boletosModalIndividual"
+      :arquivos-extras="arquivosExtrasIndividual"
+      :enviando="enviandoIndividual"
+      :erro="erroIndividual"
+      :format-moeda="formatMoeda"
+      @submit="dispararIndividual"
+      @toggle-inadimplencia="onToggleInadimplenciaIndividual"
+      @adicionar-extras="adicionarArquivosExtrasIndividual"
+      @remover-extra="removerExtraIndividual"
+    />
 
-    <!-- Tabela Principal Agrupada por Proprietário -->
-    <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-      <div v-if="carregando" class="p-12 text-center text-slate-500 text-sm">
-        Carregando unidades e proprietários do condomínio...
-      </div>
-
-      <div v-else-if="destinatariosFiltrados.length === 0" class="p-12 text-center text-slate-500 text-sm">
-        Nenhum proprietário/unidade encontrado para o filtro selecionado.
-      </div>
-
-      <div v-else class="overflow-x-auto">
-        <table class="w-full text-left border-collapse text-xs">
-          <thead>
-            <tr class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold uppercase tracking-wider">
-              <th class="p-3.5 w-10 text-center">
-                <input
-                  type="checkbox"
-                  :checked="todosFiltradosSelecionados"
-                  @change="toggleSelecionarTodosFiltrados"
-                  class="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
-                />
-              </th>
-              <th class="p-3.5">Unidade(s)</th>
-              <th class="p-3.5">Proprietário / Contato</th>
-              <th class="p-3.5">Boleto(s) Vinculado(s)</th>
-              <th class="p-3.5">Inadimplência Anexa</th>
-              <th class="p-3.5 text-center">Status</th>
-              <th class="p-3.5 text-center">Ação</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-slate-100">
-            <tr
-              v-for="grupo in destinatariosFiltrados"
-              :key="grupo.grupo_id"
-              class="hover:bg-slate-50/80 transition-colors"
-              :class="{ 'bg-emerald-50/30': gruposSelecionadosIds.includes(grupo.grupo_id) }"
-            >
-              <td class="p-3.5 text-center">
-                <input
-                  type="checkbox"
-                  v-model="gruposSelecionadosIds"
-                  :value="grupo.grupo_id"
-                  class="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
-                />
-              </td>
-
-              <!-- Unidades do Proprietário -->
-              <td class="p-3.5">
-                <div class="font-bold text-slate-900 text-xs">{{ grupo.unidades_rotulo }}</div>
-                <div class="flex flex-wrap gap-1 mt-1">
-                  <span
-                    v-for="u in grupo.unidades"
-                    :key="u.id"
-                    class="px-1.5 py-0.5 rounded text-[10px] font-semibold border"
-                    :class="u.isento ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-slate-100 text-slate-600 border-slate-200'"
-                  >
-                    {{ u.identificador }}{{ u.isento ? ' (Isento)' : '' }}
-                  </span>
-                </div>
-              </td>
-
-              <!-- Proprietário & E-mail / Telefone -->
-              <td class="p-3.5">
-                <div class="font-semibold text-slate-800" :class="{ 'italic text-slate-400': grupo.sem_vinculo }">
-                  {{ grupo.responsavel.nome }}
-                </div>
-                <div v-if="obterEmailsGrupo(grupo)" class="text-[11px] text-slate-500 mt-0.5">
-                  ✉️ {{ obterEmailsGrupo(grupo) }}
-                </div>
-                <div v-else class="text-[11px] text-amber-600 font-semibold mt-0.5">
-                  Sem e-mail cadastrado
-                </div>
-                <div v-if="obterTelefoneGrupo(grupo)" class="text-[11px] text-emerald-700 font-medium mt-0.5">
-                  📱 {{ formatarTelefoneExibicao(obterTelefoneGrupo(grupo)) }}
-                </div>
-                <div v-else class="text-[10px] text-slate-400 mt-0.5">
-                  Sem telefone p/ WhatsApp
-                </div>
-              </td>
-
-              <!-- Boletos encontrados na pasta para as unidades deste grupo -->
-              <td class="p-3.5">
-                <div v-if="obterBoletosDoGrupo(grupo).length > 0" class="space-y-1">
-                  <div
-                    v-for="(itemArq, idx) in obterBoletosDoGrupo(grupo)"
-                    :key="idx"
-                    class="inline-flex items-center gap-1 mr-1.5 px-2 py-0.5 rounded-md bg-blue-50 text-blue-800 border border-blue-200 text-[11px] font-medium max-w-[250px] truncate"
-                    :title="`${itemArq.unidadeIdent}: ${itemArq.file.name}`"
-                  >
-                    <span>📎</span>
-                    <span class="truncate">{{ itemArq.file.name }}</span>
-                  </div>
-                </div>
-                <span v-else-if="grupo.todos_isentos" class="text-[11px] text-amber-700 font-medium">
-                  Unidade isenta de cota
-                </span>
-                <span v-else class="text-[11px] text-slate-400 italic">
-                  {{ totalBoletosVinculados > 0 ? 'Não encontrado na pasta' : 'Selecione a pasta acima' }}
-                </span>
-              </td>
-
-              <!-- Inadimplência -->
-              <td class="p-3.5">
-                <div v-if="grupo.possui_inadimplencia" class="space-y-1">
-                  <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-200 text-[10px] font-bold">
-                    ⚠️ {{ grupo.qtd_unidades_inadimplentes }} unid. em atraso ({{ formatMoeda(grupo.total_inadimplencia) }})
-                  </span>
-                  <div v-if="anexarInadimplenciaGlobal" class="text-[10px] text-rose-700 font-medium">
-                    + {{ grupo.qtd_unidades_inadimplentes }} PDF(s) Aviso: {{ grupo.unidades_inadimplentes_rotulo }}
-                  </div>
-                </div>
-                <span v-else class="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold">
-                  ✓ Em dia
-                </span>
-              </td>
-
-              <!-- Status do Disparo na Sessão -->
-              <td class="p-3.5 text-center">
-                <div class="flex flex-col items-center gap-1">
-                  <span
-                    v-if="statusEnvioPorGrupo[grupo.grupo_id]?.status === 'ENVIADO'"
-                    class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]"
-                  >
-                    ✓ E-mail Enviado
-                  </span>
-                  <span
-                    v-else-if="statusEnvioPorGrupo[grupo.grupo_id]?.status === 'FALHA'"
-                    :title="statusEnvioPorGrupo[grupo.grupo_id]?.erro"
-                    class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 font-bold text-[10px] cursor-help"
-                  >
-                    Falha E-mail
-                  </span>
-                  <span
-                    v-if="whatsappAbertoPorGrupo[grupo.grupo_id]"
-                    class="px-2 py-0.5 rounded-full bg-green-100 text-green-800 border border-green-200 font-bold text-[10px]"
-                  >
-                    ✓ WhatsApp Aberto
-                  </span>
-                  <span
-                    v-if="!statusEnvioPorGrupo[grupo.grupo_id]?.status && !whatsappAbertoPorGrupo[grupo.grupo_id]"
-                    class="text-[11px] text-slate-400"
-                  >
-                    Pendente
-                  </span>
-                </div>
-              </td>
-
-              <!-- Botões de Disparo (WhatsApp Direto 1-Clique + E-mail Individual) -->
-              <td class="p-3.5 text-center">
-                <div class="flex flex-wrap items-center justify-center gap-1.5">
-                  <button
-                    type="button"
-                    @click="enviarWhatsAppGrupo(grupo)"
-                    :disabled="!grupoPodeEnviarWhatsApp(grupo) || gerandoLinkGrupoId === grupo.grupo_id"
-                    class="px-2.5 py-1.5 rounded-lg bg-green-600 hover:bg-green-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-semibold text-[11px] transition inline-flex items-center gap-1.5 shadow-sm"
-                    :title="obterTooltipWhatsAppGrupo(grupo)"
-                  >
-                    <svg v-if="gerandoLinkGrupoId === grupo.grupo_id" class="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                    </svg>
-                    <svg v-else class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24">
-                      <path d="M12.031 6.172c-3.181 0-5.767 2.586-5.768 5.766-.001 1.298.38 2.27 1.019 3.287l-.582 2.128 2.182-.573c.978.58 1.911.928 3.145.929 3.178 0 5.767-2.587 5.768-5.766.001-3.187-2.575-5.77-5.764-5.771zm3.392 8.244c-.144.405-.837.774-1.17.824-.299.045-.677.063-1.092-.069-.252-.08-.575-.187-.988-.365-1.739-.751-2.874-2.502-2.961-2.617-.087-.116-.708-.94-.708-1.793s.448-1.273.607-1.446c.159-.173.346-.217.462-.217l.332.006c.106.005.249-.04.39.298.144.347.491 1.2.534 1.287.043.087.072.188.014.304-.058.116-.087.188-.173.289l-.26.304c-.087.086-.177.18-.076.354.101.174.449.741.964 1.201.662.591 1.221.774 1.394.86s.274.072.376-.043c.101-.116.433-.506.549-.68.116-.173.231-.145.39-.087s1.011.477 1.184.564.289.13.332.202c.045.072.045.419-.1.824zm-3.423-14.416c-6.627 0-12 5.373-12 12 0 2.125.554 4.189 1.604 6.007l-1.704 6.223 6.371-1.671c1.76.961 3.743 1.469 5.729 1.469 6.627 0 12-5.373 12-12s-5.373-11.999-12-11.999z"/>
-                    </svg>
-                    Enviar WhatsApp
-                  </button>
-
-                  <button
-                    type="button"
-                    @click="abrirModalIndividual(grupo)"
-                    class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-blue-600 text-slate-700 hover:text-white font-semibold text-[11px] transition inline-flex items-center gap-1.5"
-                    title="Revisar, editar mensagem ou anexar boleto e enviar por E-mail para este proprietário"
-                  >
-                    <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-                    </svg>
-                    E-mail
-                  </button>
-                </div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <!-- MODAL 1: ENVIO INDIVIDUAL / SEPARADO PARA UM PROPRIETÁRIO -->
-    <div
-      v-if="modalIndividualAberto && grupoIndividual"
-      class="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4"
-    >
-      <div class="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[92vh] flex flex-col overflow-hidden">
-        <div class="p-4 sm:p-5 bg-slate-900 text-white flex items-center justify-between">
-          <div>
-            <h2 class="text-base font-bold">Enviar Boleto — {{ grupoIndividual.unidades_rotulo }}</h2>
-            <p class="text-xs text-slate-400">{{ grupoIndividual.responsavel.nome }}</p>
-          </div>
-          <button @click="modalIndividualAberto = false" class="text-slate-400 hover:text-white text-xl font-bold">&times;</button>
-        </div>
-
-        <form @submit.prevent="dispararIndividual" class="p-4 sm:p-6 overflow-y-auto space-y-4 text-xs">
-          <div>
-            <label class="block font-semibold text-slate-700 uppercase tracking-wider mb-1">Destinatário(s) *</label>
-            <input
-              v-model="formIndividual.email"
-              required
-              type="text"
-              placeholder="morador@email.com (separe múltiplos por vírgula)"
-              class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-          </div>
-
-          <div>
-            <label class="block font-semibold text-slate-700 uppercase tracking-wider mb-1">Assunto do E-mail *</label>
-            <input
-              v-model="formIndividual.assunto"
-              required
-              type="text"
-              class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-          </div>
-
-          <div>
-            <label class="block font-semibold text-slate-700 uppercase tracking-wider mb-1">Mensagem do E-mail *</label>
-            <textarea
-              v-model="formIndividual.mensagem"
-              rows="7"
-              required
-              class="w-full p-3 border border-slate-300 rounded-xl text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-500"
-            ></textarea>
-          </div>
-
-          <!-- Resumo dos Boletos e Upload Avulso Extra -->
-          <div class="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
-            <div class="flex items-center justify-between">
-              <span class="font-bold text-slate-800">Anexos de Boleto ({{ boletosModalIndividual.length }})</span>
-              <label class="cursor-pointer text-blue-600 hover:underline font-semibold">
-                + Adicionar PDF avulso
-                <input type="file" multiple accept=".pdf,application/pdf" class="hidden" @change="adicionarArquivoExtraIndividual" />
-              </label>
-            </div>
-
-            <div v-if="boletosModalIndividual.length > 0" class="flex flex-wrap gap-1.5">
-              <span
-                v-for="(arq, idx) in boletosModalIndividual"
-                :key="idx"
-                class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 font-medium"
-              >
-                <span>📎 {{ arq.name }}</span>
-                <button v-if="arq._extra" type="button" @click="removerExtraIndividual(arq._extraIndex)" class="text-rose-600 font-bold">&times;</button>
-              </span>
-            </div>
-            <p v-else class="text-amber-700">
-              Nenhum boleto vinculado da pasta para {{ grupoIndividual.unidades_rotulo }}. Clique em "+ Adicionar PDF avulso" acima para anexar o boleto.
-            </p>
-          </div>
-
-          <!-- Opção de anexar Aviso(s) de Débito separado(s) por unidade em atraso -->
-          <div v-if="grupoIndividual.possui_inadimplencia" class="p-3.5 bg-rose-50/70 border border-rose-200 rounded-xl">
-            <label class="flex items-start gap-2.5 cursor-pointer">
-              <input
-                v-model="formIndividual.anexar_inadimplencia"
-                @change="atualizarTextoIndividualPorInadimplencia"
-                type="checkbox"
-                class="mt-0.5 w-4 h-4 rounded border-rose-300 text-rose-600 focus:ring-rose-500"
-              />
-              <div>
-                <span class="font-bold text-rose-900">
-                  Anexar PDF(s) de Aviso de Débito ({{ grupoIndividual.unidades_inadimplentes_rotulo }})
-                </span>
-                <span class="block text-[11px] text-rose-700 mt-0.5">
-                  Será anexado 1 PDF separado de Aviso de Débito para cada unidade inadimplente deste proprietário (Total: {{ formatMoeda(grupoIndividual.total_inadimplencia) }}).
-                </span>
-              </div>
-            </label>
-          </div>
-
-          <div v-if="erroIndividual" class="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl">
-            {{ erroIndividual }}
-          </div>
-
-          <div class="flex justify-end gap-3 pt-2">
-            <button
-              type="button"
-              @click="modalIndividualAberto = false"
-              class="px-4 py-2 border border-slate-300 rounded-xl text-sm font-medium text-slate-700 hover:bg-slate-50"
-            >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              :disabled="enviandoIndividual || (boletosModalIndividual.length === 0 && !formIndividual.anexar_inadimplencia)"
-              class="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-sm font-semibold shadow-sm transition"
-            >
-              {{ enviandoIndividual ? 'Enviando E-mail...' : 'Confirmar e Enviar' }}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
-
-    <!-- MODAL 2: ENVIO EM LOTE (TODOS DE UMA SÓ VEZ) -->
-    <div
-      v-if="modalLoteAberto"
-      class="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4"
-    >
-      <div class="bg-white rounded-2xl shadow-2xl max-w-3xl w-full max-h-[92vh] flex flex-col overflow-hidden">
-        <div class="p-4 sm:p-5 bg-slate-900 text-white flex items-center justify-between">
-          <div>
-            <h2 class="text-lg font-bold">Disparar Boletos em Lote ({{ prontosParaDisparoLote.length }} proprietários)</h2>
-            <p class="text-xs text-slate-400">
-              Competência {{ mesReferencia }} • Vencimento {{ dataVencimentoTexto }}
-            </p>
-          </div>
-          <button @click="modalLoteAberto = false" :disabled="enviandoLote" class="text-slate-400 hover:text-white text-xl font-bold">&times;</button>
-        </div>
-
-        <div class="p-4 sm:p-6 overflow-y-auto space-y-4 text-xs">
-          <!-- Barra de Progresso ao enviar -->
-          <div v-if="enviandoLote || resultadoLote" class="space-y-3">
-            <div class="p-4 rounded-xl border" :class="enviandoLote ? 'bg-blue-50 border-blue-200 text-blue-900' : 'bg-emerald-50 border-emerald-200 text-emerald-900'">
-              <div class="flex items-center justify-between font-bold text-sm mb-1.5">
-                <span>{{ enviandoLote ? 'Disparando e-mails e anexando PDFs...' : 'Disparo em lote finalizado!' }}</span>
-                <span>{{ progressoLote.processados }} / {{ progressoLote.total }}</span>
-              </div>
-              <div class="w-full bg-white/80 rounded-full h-2.5 overflow-hidden border border-slate-200">
-                <div
-                  class="h-full bg-emerald-600 transition-all duration-300"
-                  :style="{ width: `${progressoLote.total ? Math.round((progressoLote.processados / progressoLote.total) * 100) : 0}%` }"
-                ></div>
-              </div>
-              <div v-if="resultadoLote" class="mt-2 text-xs">
-                Enviados com sucesso: <b>{{ resultadoLote.enviados }}</b> &nbsp;|&nbsp;
-                Falhas: <b>{{ resultadoLote.falhas }}</b>
-              </div>
-            </div>
-
-            <div v-if="erroLote" class="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl">
-              {{ erroLote }}
-            </div>
-
-            <div v-if="resultadoLote?.detalhes?.length" class="border border-slate-200 rounded-xl overflow-hidden max-h-64 overflow-y-auto">
-              <div class="overflow-x-auto">
-                <table class="w-full text-left text-xs border-collapse">
-                <thead class="bg-slate-50 border-b text-slate-600 font-semibold sticky top-0">
-                  <tr>
-                    <th class="p-2.5">Unidade(s)</th>
-                    <th class="p-2.5">Proprietário</th>
-                    <th class="p-2.5">Anexos</th>
-                    <th class="p-2.5 text-center">Status</th>
-                  </tr>
-                </thead>
-                <tbody class="divide-y divide-slate-100">
-                  <tr v-for="d in resultadoLote.detalhes" :key="d.grupo_id">
-                    <td class="p-2.5 font-bold text-slate-800">{{ d.unidades }}</td>
-                    <td class="p-2.5 text-slate-700">{{ d.responsavel }}</td>
-                    <td class="p-2.5 text-slate-500">
-                      {{ d.qtd_boletos_anexados }} boleto(s)
-                      <span v-if="d.qtd_avisos_inadimplencia_anexados > 0" class="text-rose-700 font-semibold">
-                        + {{ d.qtd_avisos_inadimplencia_anexados }} aviso(s) débito
-                      </span>
-                    </td>
-                    <td class="p-2.5 text-center">
-                      <span v-if="d.status === 'ENVIADO'" class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]">
-                        Enviado
-                      </span>
-                      <span v-else :title="d.erro" class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 font-bold text-[10px]">
-                        Falha
-                      </span>
-                    </td>
-                  </tr>
-                </tbody>
-                </table>
-              </div>
-            </div>
-          </div>
-
-          <!-- Configuração dos Templates do Lote antes de iniciar -->
-          <div v-else class="space-y-4">
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
-                <span class="text-[10px] font-bold uppercase text-emerald-700">Receberão Agora</span>
-                <div class="text-lg font-bold text-emerald-800">{{ prontosParaDisparoLote.length }} e-mail(s)</div>
-              </div>
-              <div class="p-3 rounded-xl bg-blue-50 border border-blue-200">
-                <span class="text-[10px] font-bold uppercase text-blue-700">Em Dia (Só Boleto)</span>
-                <div class="text-lg font-bold text-blue-800">
-                  {{ prontosParaDisparoLote.filter(g => !g.possui_inadimplencia || !anexarInadimplenciaGlobal).length }}
-                </div>
-              </div>
-              <div class="p-3 rounded-xl bg-rose-50 border border-rose-200">
-                <span class="text-[10px] font-bold uppercase text-rose-700">Boleto + Aviso Débito</span>
-                <div class="text-lg font-bold text-rose-800">
-                  {{ anexarInadimplenciaGlobal ? prontosParaDisparoLote.filter(g => g.possui_inadimplencia).length : 0 }}
-                </div>
-              </div>
-            </div>
-
-            <div>
-              <label class="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
-                Formato do Assunto (ex: BOLETO (CASA 04 E CASA 07) - CONDOMÍNIO - SETEMBRO/2026)
-              </label>
-              <input
-                v-model="templatesLote.assunto"
-                type="text"
-                class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
-            </div>
-
-            <div>
-              <label class="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
-                Mensagem — Proprietários em Dia (Somente Boleto)
-              </label>
-              <textarea
-                v-model="templatesLote.mensagem_adimplente"
-                rows="5"
-                class="w-full p-3 border border-slate-300 rounded-xl text-xs leading-relaxed focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              ></textarea>
-            </div>
-
-            <div v-if="anexarInadimplenciaGlobal">
-              <label class="block font-semibold text-rose-800 uppercase tracking-wider mb-1">
-                Mensagem — Proprietários com Inadimplência (Boleto + PDF(s) de Aviso de Débito)
-              </label>
-              <textarea
-                v-model="templatesLote.mensagem_inadimplente"
-                rows="6"
-                class="w-full p-3 border border-rose-300 bg-rose-50/20 rounded-xl text-xs leading-relaxed focus:outline-none focus:ring-2 focus:ring-rose-500"
-              ></textarea>
-            </div>
-
-            <p class="text-[11px] text-slate-400">
-              Variáveis automáticas:
-              <code>{nome}</code>, <code>{unidades}</code>, <code>{unidades_inadimplentes}</code>,
-              <code>{condominio}</code>, <code>{mes_referencia}</code>, <code>{data_vencimento}</code>, <code>{valor_inadimplencia}</code>.
-            </p>
-          </div>
-        </div>
-
-        <div class="p-4 bg-slate-50 border-t border-slate-200 flex justify-end gap-3">
-          <button
-            type="button"
-            @click="modalLoteAberto = false"
-            :disabled="enviandoLote"
-            class="px-4 py-2 border border-slate-300 rounded-xl text-sm font-medium text-slate-700 bg-white hover:bg-slate-100 disabled:opacity-50"
-          >
-            {{ resultadoLote ? 'Fechar' : 'Cancelar' }}
-          </button>
-          <button
-            v-if="!resultadoLote"
-            type="button"
-            @click="confirmarDisparoLote"
-            :disabled="enviandoLote || prontosParaDisparoLote.length === 0"
-            class="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-sm font-semibold shadow-sm transition"
-          >
-            {{ enviandoLote ? 'Enviando...' : `Confirmar e Disparar (${prontosParaDisparoLote.length})` }}
-          </button>
-        </div>
-      </div>
-    </div>
+    <!-- Modal 2: Envio em Lote (Todos de uma Só Vez) -->
+    <DisparoLoteModal
+      v-model="modalLoteAberto"
+      :prontos="prontosParaDisparoLote"
+      :mes-referencia="mesReferencia"
+      :data-vencimento-texto="dataVencimentoTexto"
+      :anexar-inadimplencia-global="anexarInadimplenciaGlobal"
+      :templates="templatesLote"
+      :enviando="enviandoLote"
+      :erro="erroLote"
+      :progresso="progressoLote"
+      :resultado="resultadoLote"
+      @confirmar="confirmarDisparoLote"
+    />
   </div>
 </template>
 
 <script setup>
 import { ref, computed, onMounted } from "vue"
+import { AlertTriangle, CheckCircle2, Mail, Paperclip, RefreshCw, Users } from "lucide-vue-next"
 import { financeiroApi } from "@/api/financeiro"
+import { useToast } from "@/composables/useToast"
 import {
   normalizarTelefoneWhatsApp,
   formatarTelefoneExibicao,
   primeiroNome,
   montarUrlWaMe,
 } from "@/utils/whatsapp"
+import PageHeader from "@/components/ui/PageHeader.vue"
+import BaseButton from "@/components/ui/BaseButton.vue"
+import KpiCard from "@/components/ui/KpiCard.vue"
+import BoletosStepper from "@/components/boletos/BoletosStepper.vue"
+import TabelaDestinatarios from "@/components/boletos/TabelaDestinatarios.vue"
+import BoletoIndividualModal from "@/components/boletos/BoletoIndividualModal.vue"
+import DisparoLoteModal from "@/components/boletos/DisparoLoteModal.vue"
+
+const toast = useToast()
 
 const carregando = ref(false)
 const condominioInfo = ref({ id: null, nome: "" })
 const periodos = ref([])
 const periodoSelecionadoId = ref(null)
+
+const etapaAtiva = ref(1)
 
 const mesReferencia = ref("")
 const dataVencimentoTexto = ref("")
@@ -740,8 +156,6 @@ const destinatarios = ref([])
 const totalUnidades = ref(0)
 
 // Pasta de boletos (mapa: numeroUnidade -> Array<File>)
-const inputPastaRef = ref(null)
-const inputArquivosRef = ref(null)
 const nomePastaSelecionada = ref("")
 const boletosPorNumeroMap = ref({})
 const arquivosNaoReconhecidos = ref([])
@@ -828,20 +242,6 @@ const numerosUnidadesExistentes = computed(() => {
   return s
 })
 
-const abrirSeletorPasta = () => {
-  if (inputPastaRef.value) {
-    inputPastaRef.value.value = ""
-    inputPastaRef.value.click()
-  }
-}
-
-const abrirSeletorArquivos = () => {
-  if (inputArquivosRef.value) {
-    inputArquivosRef.value.value = ""
-    inputArquivosRef.value.click()
-  }
-}
-
 const limparPastaBoletos = () => {
   boletosPorNumeroMap.value = {}
   arquivosNaoReconhecidos.value = []
@@ -913,8 +313,8 @@ const totalLinksWhatsAppGerados = computed(() => {
   return Object.values(linksBoletosPorUnidadeId.value).reduce((acc, arr) => acc + (arr?.length || 0), 0)
 })
 
-const processarArquivosSelecionados = async (event) => {
-  const files = Array.from(event.target.files || []).filter((f) =>
+const processarArquivosSelecionadosList = async (filesSelecionados) => {
+  const files = (filesSelecionados || []).filter((f) =>
     f.name.toLowerCase().endsWith(".pdf")
   )
   if (files.length === 0) return
@@ -1028,7 +428,7 @@ const enviarWhatsAppGrupo = async (grupo) => {
       }
     } catch (err) {
       if (winRef) winRef.close()
-      alert(err.response?.data?.detail || "Falha ao gerar o link seguro do boleto para WhatsApp.")
+      toast.error(err.response?.data?.detail || "Falha ao gerar o link seguro do boleto para WhatsApp.")
       gerandoLinkGrupoId.value = null
       return
     } finally {
@@ -1118,6 +518,12 @@ const gruposProntosCount = computed(() => {
 
 const gruposInadimplentesCount = computed(() => {
   return destinatarios.value.filter((g) => g.possui_inadimplencia).length
+})
+
+const disparadosCount = computed(() => {
+  return destinatarios.value.filter(
+    (g) => statusEnvioPorGrupo.value[g.grupo_id]?.status === "ENVIADO" || whatsappAbertoPorGrupo.value[g.grupo_id]
+  ).length
 })
 
 const destinatariosFiltrados = computed(() => {
@@ -1276,10 +682,13 @@ const abrirModalIndividual = (grupo) => {
   modalIndividualAberto.value = true
 }
 
-const adicionarArquivoExtraIndividual = (e) => {
-  const novos = Array.from(e.target.files || [])
-  arquivosExtrasIndividual.value.push(...novos)
-  e.target.value = ""
+const onToggleInadimplenciaIndividual = (checked) => {
+  formIndividual.value.anexar_inadimplencia = checked
+  atualizarTextoIndividualPorInadimplencia()
+}
+
+const adicionarArquivosExtrasIndividual = (files) => {
+  arquivosExtrasIndividual.value.push(...(files || []))
 }
 
 const removerExtraIndividual = (idx) => {
