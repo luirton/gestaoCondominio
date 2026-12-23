@@ -1,55 +1,87 @@
 <template>
   <div class="space-y-6">
     <PageHeader title="Dashboard Financeiro" variant="clean" subtitle="Visão executiva de receitas, despesas, conciliação e fechamento mensal.">
-      <template #actions><div class="flex flex-wrap gap-2"><router-link v-if="periodoAtual" :to="`/prestacao/relatorio/${periodoAtual.periodo_id}`" class="rounded-xl bg-shell-900 px-4 py-2 text-sm font-semibold text-white">Ver Prestação</router-link><router-link v-if="periodoAtual" :to="`/prestacao/pagamentos/${periodoAtual.periodo_id}`" class="rounded-xl border border-surface-border bg-white px-3 py-2 text-sm font-semibold text-ink-body">Lançar Pagamentos</router-link><router-link v-if="periodoAtual" :to="`/prestacao/despesas/${periodoAtual.periodo_id}`" class="rounded-xl border border-surface-border bg-white px-3 py-2 text-sm font-semibold text-ink-body">Lançar Despesas</router-link><router-link to="/prestacao/periodos" class="rounded-xl border border-surface-border bg-white px-3 py-2 text-sm font-semibold text-ink-body">Períodos</router-link></div></template>
-      <template #badge><StatusBadge v-if="periodoAtual" :label="periodoAtual.status" :variant="statusVariant(periodoAtual.status)" /></template>
+      <template #actions>
+        <div class="flex flex-wrap gap-2">
+          <router-link v-if="periodoAtual" :to="`/prestacao/relatorio/${periodoAtual.periodo_id}`" class="rounded-xl bg-shell-900 px-4 py-2 text-sm font-semibold text-white">Ver Prestação</router-link>
+          <router-link v-if="periodoAtual" :to="`/prestacao/pagamentos/${periodoAtual.periodo_id}`" class="rounded-xl border border-surface-border bg-white px-3 py-2 text-sm font-semibold text-ink-body">Lançar Pagamentos</router-link>
+          <router-link v-if="periodoAtual" :to="`/prestacao/despesas/${periodoAtual.periodo_id}`" class="rounded-xl border border-surface-border bg-white px-3 py-2 text-sm font-semibold text-ink-body">Lançar Despesas</router-link>
+          <router-link to="/prestacao/periodos" class="rounded-xl border border-surface-border bg-white px-3 py-2 text-sm font-semibold text-ink-body">Períodos</router-link>
+        </div>
+      </template>
+      <template #badge>
+        <StatusBadge v-if="periodoAtual" :label="periodoAtual.status" :variant="statusVariant(periodoAtual.status)" />
+      </template>
     </PageHeader>
+
     <EmptyErrorState v-if="loading" type="loading" title="Carregando dados financeiros…" />
     <EmptyErrorState v-else-if="error" type="error" title="Não foi possível carregar o dashboard" :description="error" action-label="Tentar novamente" @action="loadData" />
     <EmptyErrorState v-else-if="!periodoAtual" type="empty" title="Nenhum período de prestação cadastrado" description="Crie o primeiro período para iniciar o acompanhamento financeiro." />
+
     <div v-else class="space-y-6">
-      <section class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <KpiCard label="Saldo Bancário (Inter CC)" :value="money(periodoAtual.totais?.total_saldo_bancario)" variant="hero" tone="accent" :subtitle="Number(periodoAtual.totais?.diferenca_saldo || 0) === 0 ? '100% Conciliado' : `Diferença: ${money(periodoAtual.totais?.diferenca_saldo)}`" :sparkline="sparkSaldo"><template #icon><Landmark aria-hidden="true"/></template></KpiCard>
-        <KpiCard label="Total de Receitas" :value="money(periodoAtual.totais?.total_receitas)" tone="success" :subtitle="`Cotas ${money(periodoAtual.totais?.total_cotas_regulares)} · Extras ${money(periodoAtual.totais?.total_receitas_extras)}`" :sparkline="sparkReceitas"><template #icon><TrendingUp aria-hidden="true"/></template></KpiCard>
-        <KpiCard label="Total de Despesas" :value="money(periodoAtual.totais?.total_despesas)" tone="danger" :subtitle="`Fixas ${money(periodoAtual.totais?.total_despesas_fixas)} · Variáveis ${money(periodoAtual.totais?.total_despesas_variaveis)}`" :sparkline="sparkDespesas"><template #icon><TrendingDown aria-hidden="true"/></template></KpiCard>
-        <KpiCard label="Saldo do Mês" :value="money(periodoAtual.totais?.saldo_mes)" tone="brand" :subtitle="`Subtotal ${money(periodoAtual.totais?.subtotal)}`" :progress="progress" :progress-label="progressLabel"><template #icon><Wallet aria-hidden="true"/></template></KpiCard>
-      </section>
+      <FinanceiroDashboardKpis
+        :periodo-atual="periodoAtual"
+        :spark-saldo="sparkSaldo"
+        :spark-receitas="sparkReceitas"
+        :spark-despesas="sparkDespesas"
+        :progress="progress"
+        :progress-label="progressLabel"
+      />
+
       <section class="grid gap-6 xl:grid-cols-12">
-        <article class="rounded-2xl border border-surface-border bg-white p-5 shadow-card xl:col-span-8"><div class="mb-4 flex flex-wrap items-center justify-between gap-3"><div><h2 class="font-bold text-ink-primary">Evolução Financeira</h2><p class="text-sm text-ink-muted">Últimos períodos registrados</p></div><div class="flex flex-wrap gap-1 rounded-xl bg-surface-subtle p-1"><button v-for="m in modes" :key="m" @click="chartMode=m" :class="chartMode===m?'bg-shell-900 text-white':'text-ink-body'" class="rounded-lg px-3 py-1.5 text-xs font-semibold">{{m}}</button></div></div>
-          <svg viewBox="0 0 640 240" role="img" aria-label="Gráfico de evolução financeira por período" class="w-full overflow-visible"><defs><linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2563eb" stop-opacity=".28"/><stop offset="1" stop-color="#2563eb" stop-opacity="0"/></linearGradient></defs><g v-for="(p,i) in plotted" :key="p.periodo_id"><template v-if="chartMode==='Comparativo'"><rect :x="x(i)-14" :y="y(p.receitas)" width="12" :height="Math.max(1,190-y(p.receitas))" rx="4" fill="#10b981"/><rect :x="x(i)" :y="y(p.despesas)" width="12" :height="Math.max(1,190-y(p.despesas))" rx="4" fill="#f43f5e"/><text :x="x(i)-1" y="220" text-anchor="middle" font-size="10" fill="#475569">{{p.rotulo}}</text></template><template v-else><path v-if="i===plotted.length-1" :d="areaPath" fill="url(#areaGrad)"/><circle :cx="x(i)" :cy="y(value(p))" r="5" fill="#2563eb" tabindex="0" :aria-label="`${p.rotulo}: ${money(value(p))}`" @focus="tip=p.rotulo" @blur="tip=''" @mouseenter="tip=p.rotulo" @mouseleave="tip=''"/><text :x="x(i)" y="220" text-anchor="middle" font-size="10" fill="#475569">{{p.rotulo}}</text></template></g><path v-if="chartMode!=='Comparativo' && plotted.length>1" :d="linePath" fill="none" stroke="#2563eb" stroke-width="3" stroke-linecap="round"/><g v-if="tip"><rect x="250" y="2" width="140" height="24" rx="7" fill="#0F172A"/><text x="320" y="18" text-anchor="middle" fill="#FFFFFF" font-size="12">{{tip}}</text></g></svg><p v-if="!historico.length" class="py-6 text-center text-sm text-ink-muted">Histórico insuficiente para gráficos.</p></article>
-        <article class="rounded-2xl border border-surface-border bg-white p-5 shadow-card xl:col-span-4"><div class="flex items-center justify-between"><div><h2 class="font-bold text-ink-primary">Composição do Período</h2><p class="text-sm text-ink-muted">Distribuição financeira</p></div><div class="flex gap-1"><button v-for="m in ['Despesas','Cotas']" :key="m" @click="composition=m" :class="composition===m?'bg-shell-900 text-white':'text-ink-body'" class="rounded-lg px-3 py-1.5 text-xs font-semibold">{{m}}</button></div></div><div class="flex flex-col items-center gap-4 py-4 sm:flex-row"><svg viewBox="0 0 180 180" class="h-40 w-40 shrink-0" role="img" aria-label="Gráfico de composição do período"><circle cx="90" cy="90" r="62" fill="none" stroke="#e2e8f0" stroke-width="24"/><circle cx="90" cy="90" r="62" fill="none" :stroke="composition==='Despesas'?'#2563eb':'#10b981'" stroke-width="24" :stroke-dasharray="`${donutPct*3.895} 389.5`" transform="rotate(-90 90 90)"/><text x="90" y="86" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a">{{composition==='Despesas'?money(periodoAtual.totais?.total_despesas):`${progress}%`}}</text><text x="90" y="105" text-anchor="middle" font-size="10" fill="#475569">{{composition==='Despesas'?'Total despesas':'Adimplência'}}</text></svg><div class="space-y-2 text-sm"><p v-for="row in compositionRows" :key="row.label" class="flex items-center gap-2"><i class="h-2.5 w-2.5 rounded-full" :style="{background:row.color}"/><span>{{row.label}}</span><strong class="tabular-nums-money ml-auto">{{composition === 'Cotas' ? `${Math.trunc(Number(row.value || 0))} cotas` : money(row.value)}}</strong></p></div></div></article>
+        <FinanceiroEvolucaoChart :historico="historico" />
+        <FinanceiroComposicaoCard :periodo-atual="periodoAtual" :progress="progress" />
       </section>
-      <section class="grid gap-6 xl:grid-cols-12"><article class="rounded-2xl border border-surface-border bg-white p-5 shadow-card xl:col-span-7"><h2 class="mb-4 font-bold">Histórico de Períodos</h2><div class="overflow-x-auto"><table class="w-full min-w-[620px] text-left text-sm"><thead class="bg-surface-subtle text-xs uppercase text-ink-muted"><tr><th scope="col" class="p-3">Período</th><th scope="col" class="p-3">Receitas</th><th scope="col" class="p-3">Despesas</th><th scope="col" class="p-3">Saldo Mês</th><th scope="col" class="p-3">Situação</th><th scope="col" class="p-3">Ação</th></tr></thead><tbody><tr v-for="p in historico" :key="p.periodo_id" class="border-t border-surface-border"><td class="p-3 font-semibold">{{p.rotulo}}</td><td class="p-3 tabular-nums-money">{{money(p.receitas)}}</td><td class="p-3 tabular-nums-money">{{money(p.despesas)}}</td><td class="p-3 tabular-nums-money">{{money(p.saldo_mes)}}</td><td class="p-3"><StatusBadge :label="p.status || (p.saldo_mes>=0?'Positivo':'Déficit')" :variant="statusVariant(p.status || (p.saldo_mes>=0?'Positivo':'Déficit'))"/></td><td class="p-3"><router-link class="font-semibold text-brand-700 underline" :to="`/prestacao/relatorio/${p.periodo_id}`">Abrir</router-link></td></tr></tbody></table></div></article><article class="space-y-4 rounded-2xl border border-surface-border bg-white p-5 shadow-card xl:col-span-5"><h2 class="font-bold">Alertas &amp; Auditoria</h2><div class="space-y-3"><div :class="Number(periodoAtual.cotas_pendentes || 0) === 0 ? 'flex gap-3 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900 p-3' : 'flex gap-3 rounded-xl border border-amber-200 bg-amber-50 text-amber-900 p-3'"><i :class="Number(periodoAtual.cotas_pendentes || 0) === 0 ? 'w-1 shrink-0 rounded bg-emerald-500' : 'w-1 shrink-0 rounded bg-amber-500'"/><AlertTriangle class="h-5 w-5 shrink-0" :class="Number(periodoAtual.cotas_pendentes || 0) === 0 ? 'text-emerald-700' : 'text-amber-700'" aria-hidden="true"/><div class="text-sm"><strong>Cotas em aberto</strong><p class="text-ink-body">{{periodoAtual.cotas_pendentes}} unidades aguardam confirmação.</p><router-link to="/inadimplencia" class="font-semibold text-brand-700 underline">Resolver pagamentos →</router-link></div></div><div :class="Number(periodoAtual.despesas_sem_comprovante || 0) === 0 ? 'flex gap-3 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900 p-3' : 'flex gap-3 rounded-xl border border-amber-200 bg-amber-50 text-amber-900 p-3'"><i :class="Number(periodoAtual.despesas_sem_comprovante || 0) === 0 ? 'w-1 shrink-0 rounded bg-emerald-500' : 'w-1 shrink-0 rounded bg-amber-500'"/><Paperclip class="h-5 w-5 shrink-0" :class="Number(periodoAtual.despesas_sem_comprovante || 0) === 0 ? 'text-emerald-700' : 'text-amber-700'" aria-hidden="true"/><div class="text-sm"><strong>Comprovantes</strong><p class="text-ink-body">{{periodoAtual.despesas_sem_comprovante}} despesas sem comprovante.</p><router-link :to="`/prestacao/despesas/${periodoAtual.periodo_id}`" class="font-semibold text-brand-700 underline">Anexar comprovantes →</router-link></div></div></div></article></section>
+
+      <FinanceiroHistoricoAuditoria :historico="historico" :periodo-atual="periodoAtual" />
     </div>
   </div>
 </template>
+
 <script setup>
-import { computed, onMounted, ref } from 'vue'
-import { Landmark, TrendingUp, TrendingDown, Wallet, AlertTriangle, Paperclip } from 'lucide-vue-next'
-import financeiroApi from '@/api/financeiro'
-import PageHeader from '@/components/ui/PageHeader.vue'
-import KpiCard from '@/components/ui/KpiCard.vue'
-import StatusBadge from '@/components/ui/StatusBadge.vue'
-import EmptyErrorState from '@/components/ui/EmptyErrorState.vue'
-const loading=ref(true), error=ref(''), periodoAtual=ref(null), historico=ref([]), chartMode=ref('Comparativo'), composition=ref('Despesas'), tip=ref('')
-const statusVariant = status => ({PUBLICADO:"success",FECHADO:"info",ABERTO:"warning",Positivo:"success",Déficit:"danger"}[status] || "neutral")
-const modes=['Comparativo','Receitas','Despesas','Saldo Mês']
-const money=v=>`R$ ${Number(v||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})}`
-const spark=(key)=>historico.value.map(p=>Number(p[key]||0))
-const sparkSaldo=computed(()=>spark('saldo_mes')), sparkReceitas=computed(()=>spark('receitas')), sparkDespesas=computed(()=>spark('despesas'))
-const progress=computed(()=>{const total=Number(periodoAtual.value?.cotas_total||0);return total?Math.round(Number(periodoAtual.value?.cotas_pagas||0)/total*100):0})
-const progressLabel=computed(()=>`${periodoAtual.value?.cotas_pagas||0}/${periodoAtual.value?.cotas_total||0} cotas`)
-const plotted=computed(()=>historico.value.slice(-8)); const x=i=>plotted.value.length<2?320:40+i*560/(plotted.value.length-1)
-const value=p=>chartMode.value==='Receitas'?Number(p.receitas||0):chartMode.value==='Despesas'?Number(p.despesas||0):Number(p.saldo_mes||0)
-const maxVal=computed(()=>Math.max(1,...plotted.value.flatMap(p=>[Number(p.receitas||0),Number(p.despesas||0),Math.abs(Number(p.saldo_mes||0))])))
-const y=v=>190-Math.max(0,Number(v||0))/maxVal.value*160
-const linePath=computed(()=>plotted.value.map((p,i)=>`${i?'L':'M'} ${x(i)} ${y(value(p))}`).join(' '))
-const areaPath=computed(()=>`${linePath.value} L ${x(plotted.value.length-1)} 190 L ${x(0)} 190 Z`)
-const compositionRows=computed(()=>composition.value==='Despesas'?[{label:'Fixas',value:periodoAtual.value?.totais?.total_despesas_fixas,color:'#2563eb'},{label:'Variáveis',value:periodoAtual.value?.totais?.total_despesas_variaveis,color:'#f59e0b'}]:[{label:'Pagas',value:periodoAtual.value?.cotas_pagas,color:'#10b981'},{label:'Pendentes',value:periodoAtual.value?.cotas_pendentes,color:'#e11d48'},{label:'Isentas',value:periodoAtual.value?.cotas_isentas,color:'#94a3b8'}])
-const donutPct=computed(()=>composition.value==='Despesas'?Math.min(100,Math.round(Number(periodoAtual.value?.totais?.total_despesas_fixas||0)/Math.max(1,Number(periodoAtual.value?.totais?.total_despesas||0))*100)):progress.value)
-async function loadData(){loading.value=true;error.value='';try{const res=await financeiroApi.getDashboard();periodoAtual.value=res.data.periodo_atual;historico.value=res.data.historico_grafico||[]}catch(e){console.error('Erro ao carregar dashboard financeiro:',e);error.value='Verifique sua conexão e tente novamente.'}finally{loading.value=false}}
+import { computed, onMounted, ref } from "vue"
+import financeiroApi from "@/api/financeiro"
+import PageHeader from "@/components/ui/PageHeader.vue"
+import StatusBadge from "@/components/ui/StatusBadge.vue"
+import EmptyErrorState from "@/components/ui/EmptyErrorState.vue"
+import FinanceiroDashboardKpis from "@/components/prestacao/FinanceiroDashboardKpis.vue"
+import FinanceiroEvolucaoChart from "@/components/prestacao/FinanceiroEvolucaoChart.vue"
+import FinanceiroComposicaoCard from "@/components/prestacao/FinanceiroComposicaoCard.vue"
+import FinanceiroHistoricoAuditoria from "@/components/prestacao/FinanceiroHistoricoAuditoria.vue"
+
+const loading = ref(true)
+const error = ref("")
+const periodoAtual = ref(null)
+const historico = ref([])
+
+const statusVariant = (status) =>
+  ({ PUBLICADO: "success", FECHADO: "info", ABERTO: "warning", Positivo: "success", Déficit: "danger" })[status] || "neutral"
+
+const spark = (key) => historico.value.map((p) => Number(p[key] || 0))
+const sparkSaldo = computed(() => spark("saldo_mes"))
+const sparkReceitas = computed(() => spark("receitas"))
+const sparkDespesas = computed(() => spark("despesas"))
+
+const progress = computed(() => {
+  const total = Number(periodoAtual.value?.cotas_total || 0)
+  return total ? Math.round((Number(periodoAtual.value?.cotas_pagas || 0) / total) * 100) : 0
+})
+const progressLabel = computed(() => `${periodoAtual.value?.cotas_pagas || 0}/${periodoAtual.value?.cotas_total || 0} cotas`)
+
+async function loadData() {
+  loading.value = true
+  error.value = ""
+  try {
+    const res = await financeiroApi.getDashboard()
+    periodoAtual.value = res.data.periodo_atual
+    historico.value = res.data.historico_grafico || []
+  } catch (e) {
+    console.error("Erro ao carregar dashboard financeiro:", e)
+    error.value = "Verifique sua conexão e tente novamente."
+  } finally {
+    loading.value = false
+  }
+}
+
 onMounted(loadData)
 </script>
-
-
-
