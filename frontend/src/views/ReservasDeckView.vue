@@ -2,20 +2,12 @@
   <div class="space-y-6">
     <!-- Cabeçalho Principal -->
     <PageHeader
-      variant="banner"
       :title="`Calendário de Reserva • ${espacoSelecionado?.nome || 'Deck'}`"
       :subtitle="espacoSelecionado?.descricao || 'Consulte a disponibilidade em tempo real, realize reservas, reagende ou cancele conforme as regras do condomínio.'"
     >
       <template #badge>
-        <span class="rounded-full border border-white/20 bg-white/15 px-2.5 py-0.5 text-xs font-semibold text-blue-100">
-          Áreas de Lazer &amp; Convivência
-        </span>
-        <span
-          v-if="isGestor"
-          class="rounded-full border border-amber-400/30 bg-amber-500/20 px-2.5 py-0.5 text-xs font-semibold text-amber-200"
-        >
-          Controle Geral (Síndico / Subsíndico)
-        </span>
+        <StatusBadge label="Áreas de Lazer &amp; Convivência" variant="info" />
+        <StatusBadge v-if="isGestor" label="Controle Geral (Síndico / Subsíndico)" variant="warning" />
       </template>
 
       <template #actions>
@@ -27,7 +19,7 @@
               id="reservas-espaco-select"
               v-model="espacoSelecionadoId"
               aria-label="Espaço reservável"
-              class="w-full rounded-xl border border-white/25 bg-white px-3 py-2 text-xs font-semibold text-ink-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600"
+              class="h-10 w-full rounded-xl border border-white/40 bg-white px-3 text-sm font-semibold text-ink-primary shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
               @change="recarregarTudo"
             >
               <option v-for="e in espacos" :key="e.id" :value="e.id">
@@ -36,17 +28,17 @@
             </select>
           </div>
 
-          <BaseButton v-if="podeReservar" variant="primary" @click="abrirModalNovaReserva()">
+          <BaseButton v-if="podeReservar" variant="on-banner" @click="abrirModalNovaReserva()">
             <template #icon-left><CalendarPlus class="h-4 w-4" aria-hidden="true" /></template>
             Nova Reserva
           </BaseButton>
 
-          <BaseButton v-if="isGestor" variant="secondary" @click="abrirModalBloqueio()">
+          <BaseButton v-if="isGestor" variant="on-banner-secondary" @click="abrirModalBloqueio()">
             <template #icon-left><Lock class="h-4 w-4" aria-hidden="true" /></template>
             Bloquear Data
           </BaseButton>
 
-          <BaseButton v-if="isGestor" variant="secondary" @click="abrirModalRegras()">
+          <BaseButton v-if="isGestor" variant="on-banner-secondary" @click="abrirModalRegras()">
             <template #icon-left><Settings class="h-4 w-4" aria-hidden="true" /></template>
             Regras do Espaço
           </BaseButton>

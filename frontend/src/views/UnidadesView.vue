@@ -1,7 +1,7 @@
 <template>
   <div class="space-y-6">
-    <PageHeader variant="clean" title="Unidades Habitacionais" subtitle="Casas, apartamentos, blocos e moradores vinculados.">
-      <template #actions><BaseButton v-if="authStore.canEdit" variant="dark" @click="openCreateModal"><Plus aria-hidden="true"/> Nova unidade</BaseButton></template>
+    <PageHeader title="Unidades Habitacionais" subtitle="Casas, apartamentos, blocos e moradores vinculados.">
+      <template #actions><BaseButton v-if="authStore.canEdit" variant="on-banner" @click="openCreateModal"><Plus aria-hidden="true"/> Nova unidade</BaseButton></template>
     </PageHeader>
     <div class="rounded-2xl border border-surface-border bg-surface-card p-4 shadow-card flex flex-col sm:flex-row gap-3 sm:items-center sm:justify-between">
       <div class="flex flex-wrap gap-3 w-full sm:w-auto"><div class="relative"><label for="unidades-busca" class="sr-only">Buscar unidades</label><Search aria-hidden="true" class="absolute left-3 top-2.5 h-4 w-4"/><input id="unidades-busca" v-model="searchQuery" @input="fetchUnidades" type="search" placeholder="Buscar unidade..." class="w-full sm:w-64 pl-9 pr-3 py-2 border rounded-xl"/></div>

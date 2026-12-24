@@ -10,7 +10,7 @@
           <select
             id="despesas-periodo"
             v-model="selectedPeriodoId"
-            class="rounded-xl border border-surface-border bg-white px-3 py-2 text-sm font-semibold text-ink-primary shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600"
+            class="h-10 rounded-xl border border-white/40 bg-white px-3 text-sm font-semibold text-ink-primary shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
             @change="changePeriodo"
           >
             <option v-for="p in periodos" :key="p.id" :value="p.id">
@@ -20,7 +20,7 @@
 
           <template v-if="currentPeriodo?.status === 'ABERTO'">
             <BaseButton
-              variant="secondary"
+              variant="on-banner-secondary"
               size="sm"
               :loading="gerandoFixas"
               title="Gera automaticamente as 16 despesas fixas padrão para este período"
@@ -30,7 +30,7 @@
               Gerar Despesas Fixas
             </BaseButton>
 
-            <BaseButton variant="primary" size="sm" @click="openModal()">
+            <BaseButton variant="on-banner" size="sm" @click="openModal()">
               <template #icon-left><Plus class="h-4 w-4" aria-hidden="true" /></template>
               Nova Despesa
             </BaseButton>

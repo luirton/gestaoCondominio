@@ -1,12 +1,12 @@
 <template>
   <div class="space-y-6">
-    <PageHeader title="Dashboard Financeiro" variant="clean" subtitle="Visão executiva de receitas, despesas, conciliação e fechamento mensal.">
+    <PageHeader title="Dashboard Financeiro" subtitle="Visão executiva de receitas, despesas, conciliação e fechamento mensal.">
       <template #actions>
         <div class="flex flex-wrap gap-2">
-          <router-link v-if="periodoAtual" :to="`/prestacao/relatorio/${periodoAtual.periodo_id}`" class="rounded-xl bg-shell-900 px-4 py-2 text-sm font-semibold text-white">Ver Prestação</router-link>
-          <router-link v-if="periodoAtual" :to="`/prestacao/pagamentos/${periodoAtual.periodo_id}`" class="rounded-xl border border-surface-border bg-white px-3 py-2 text-sm font-semibold text-ink-body">Lançar Pagamentos</router-link>
-          <router-link v-if="periodoAtual" :to="`/prestacao/despesas/${periodoAtual.periodo_id}`" class="rounded-xl border border-surface-border bg-white px-3 py-2 text-sm font-semibold text-ink-body">Lançar Despesas</router-link>
-          <router-link to="/prestacao/periodos" class="rounded-xl border border-surface-border bg-white px-3 py-2 text-sm font-semibold text-ink-body">Períodos</router-link>
+          <router-link v-if="periodoAtual" :to="`/prestacao/relatorio/${periodoAtual.periodo_id}`" class="inline-flex items-center justify-center gap-2 rounded-xl border border-transparent bg-white px-3.5 py-2 text-sm font-semibold text-brand-800 shadow-sm transition-colors hover:bg-blue-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">Ver Prestação</router-link>
+          <router-link v-if="periodoAtual" :to="`/prestacao/pagamentos/${periodoAtual.periodo_id}`" class="inline-flex items-center justify-center gap-2 rounded-xl border border-white/30 bg-shell-900/35 px-3.5 py-2 text-sm font-semibold text-white transition-colors hover:bg-shell-900/55 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">Lançar Pagamentos</router-link>
+          <router-link v-if="periodoAtual" :to="`/prestacao/despesas/${periodoAtual.periodo_id}`" class="inline-flex items-center justify-center gap-2 rounded-xl border border-white/30 bg-shell-900/35 px-3.5 py-2 text-sm font-semibold text-white transition-colors hover:bg-shell-900/55 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">Lançar Despesas</router-link>
+          <router-link to="/prestacao/periodos" class="inline-flex items-center justify-center gap-2 rounded-xl border border-white/30 bg-shell-900/35 px-3.5 py-2 text-sm font-semibold text-white transition-colors hover:bg-shell-900/55 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">Períodos</router-link>
         </div>
       </template>
       <template #badge>

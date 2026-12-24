@@ -1,12 +1,11 @@
 <template>
   <div class="space-y-6">
     <PageHeader
-      variant="clean"
       title="Usuários & Credenciais"
       subtitle="Contas de acesso, vínculos com condomínios e perfis de permissão."
     >
       <template #actions>
-        <BaseButton v-if="authStore.isSindico" variant="dark" @click="openCreateModal">
+        <BaseButton v-if="authStore.isSindico" variant="on-banner" @click="openCreateModal">
           <Plus class="h-4 w-4" aria-hidden="true" />
           Novo usuário
         </BaseButton>

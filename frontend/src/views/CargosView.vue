@@ -1,12 +1,11 @@
 <template>
   <div class="space-y-6">
     <PageHeader
-      variant="clean"
       title="Mandatos & Cargos Condominiais"
       subtitle="Síndicos, subsíndicos, conselheiros, vigências e isenções."
     >
       <template #actions>
-        <BaseButton v-if="authStore.canEdit" variant="dark" @click="openCreateModal">
+        <BaseButton v-if="authStore.canEdit" variant="on-banner" @click="openCreateModal">
           <Plus aria-hidden="true" /> Novo mandato
         </BaseButton>
       </template>

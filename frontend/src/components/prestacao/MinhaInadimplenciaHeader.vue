@@ -1,6 +1,5 @@
 <template>
   <PageHeader
-    variant="banner"
     eyebrow="Minhas Finanças"
     title="Situação Financeira & Certidões"
     subtitle="Consulte a situação financeira da sua unidade, emita o espelho de débitos ou retire a Certidão de Nada Consta."
@@ -17,7 +16,7 @@
         <select
           id="minha-inad-unidade"
           v-model="unidadeSelecionadaId"
-          class="w-full rounded-lg border border-white/40 bg-white px-3 py-2 text-xs font-semibold text-ink-primary focus-visible:outline-white sm:w-56"
+          class="h-10 w-full rounded-xl border border-white/40 bg-white px-3 text-sm font-semibold text-ink-primary shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:w-56"
           @change="$emit('change')"
         >
           <option v-for="u in unidades" :key="u.unidade_id" :value="u.unidade_id">
