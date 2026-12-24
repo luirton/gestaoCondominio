@@ -588,20 +588,66 @@ def obter_sindico_ativo(condominio):
     }
 
 
+_MESES_REFERENCIA = (
+    "JANEIRO", "FEVEREIRO", "MARÇO", "ABRIL", "MAIO", "JUNHO",
+    "JULHO", "AGOSTO", "SETEMBRO", "OUTUBRO", "NOVEMBRO", "DEZEMBRO",
+)
+
+
+def _rotulo_mes_referencia(data_ref):
+    """Formata a data de referência da cota como MÊS/ANO (ex.: NOVEMBRO/2026)."""
+    return f"{_MESES_REFERENCIA[data_ref.month - 1]}/{data_ref.year}"
+
+
+def _referencia_cota_paga(cota):
+    """
+    Monta a referência exibida no Nada Consta a partir da cota efetivamente paga.
+
+    Usa a descrição própria da cota quando existe. Sem descrição, aproveita o
+    rótulo do período somente se o período aponta para o mesmo mês/ano do
+    mes_referencia da cota; se o período divergir (ou não existir), gera o
+    rótulo a partir do mes_referencia da própria cota.
+    """
+    if cota.descricao:
+        return cota.descricao
+    if cota.periodo_id and cota.periodo.mes_referencia and cota.mes_referencia:
+        ref_periodo = cota.periodo.mes_referencia
+        ref_cota = cota.mes_referencia
+        if (ref_periodo.year, ref_periodo.month) == (ref_cota.year, ref_cota.month):
+            rotulo_periodo = (cota.periodo.mes_referencia_rotulo or "").strip()
+            if rotulo_periodo:
+                return rotulo_periodo
+    if cota.mes_referencia:
+        return _rotulo_mes_referencia(cota.mes_referencia)
+    return cota.rotulo_referencia
+
+
 def obter_ultima_cota_paga(unidade):
     """
     Busca a última cota condominial paga da unidade para constar no Nada Consta.
+
+    Critério: maior data de pagamento (o pagamento mais recente). Em empate,
+    vence a cota de vencimento mais recente e, por fim, o maior id. O vencimento
+    retornado é sempre o da própria cota, nunca o do período.
+
+    Considera apenas lançamentos do tipo COTA: a declaração cita a cota
+    condominial, então multas, cotas extras e outros débitos pagos depois não
+    substituem a cota. Não exige período PUBLICADO: o Nada Consta registra o
+    último pagamento real da unidade, mesmo de período ainda em conferência.
     """
     cota_paga = ReceitaCota.objects.filter(
         unidade=unidade,
-        status="PAGO",
-        data_pagamento__isnull=False
-    ).select_related("periodo").order_by("-data_vencimento", "-id").first()
+        tipo_lancamento=ReceitaCota.TipoLancamento.COTA,
+        status=ReceitaCota.StatusCota.PAGO,
+        data_pagamento__isnull=False,
+    ).select_related("periodo").order_by(
+        "-data_pagamento", "-data_vencimento", "-id"
+    ).first()
 
     if cota_paga:
         return {
-            "referencia": cota_paga.rotulo_referencia,
-            "vencimento": cota_paga.periodo.data_vencimento if cota_paga.periodo_id else cota_paga.data_vencimento,
+            "referencia": _referencia_cota_paga(cota_paga),
+            "vencimento": cota_paga.data_vencimento,
             "data_pagamento": cota_paga.data_pagamento,
             "valor": cota_paga.valor_pago or cota_paga.valor_titulo,
         }

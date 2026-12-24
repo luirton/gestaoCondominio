@@ -2222,3 +2222,295 @@ class Lote1PrestacaoContasTests(TestCase):
         self.assertEqual(self.periodo.saldo_anterior_aplicacao, Decimal("0.00"))
         self.assertEqual(self.periodo.saldo_anterior_porquinho, Decimal("0.00"))
         self.assertEqual(self.periodo.total_saldo_bancario, Decimal("0.00"))
+
+
+class NadaConstaUltimaCotaPagaRegressionTests(TestCase):
+    """
+    Regressão do Nada Consta: a certidão deve registrar o último pagamento real
+    da cota regular (maior data_pagamento) com o vencimento da própria cota, e
+    não a cota de vencimento mais futuro que foi paga antes.
+    """
+
+    def setUp(self):
+        self.condo = Condominio.objects.create(
+            nome="Condomínio Nada Consta",
+            cnpj="12.345.678/0001-90",
+            endereco="Rua das Acácias",
+            numero="120",
+            bairro="Centro",
+            cidade="Fortaleza",
+            uf="CE",
+        )
+        self.unidade = Unidade.objects.create(condominio=self.condo, identificador="CASA 04")
+
+        # Reproduz produção: o período e a cota de dezembro (id menor, vencimento
+        # em 2027) foram criados antes dos de novembro (id maior, vencimento em 2026).
+        self.periodo_dezembro = PeriodoPrestacao.objects.create(
+            condominio=self.condo,
+            mes_referencia=date(2026, 12, 1),
+            mes_referencia_rotulo="DEZEMBRO/2026",
+            data_vencimento=date(2027, 1, 5),
+            data_inicio_prestacao=date(2026, 12, 1),
+            data_fim_prestacao=date(2026, 12, 31),
+            valor_cota_padrao=Decimal("380.00"),
+            status=PeriodoPrestacao.StatusPeriodo.PUBLICADO,
+        )
+        self.periodo_novembro = PeriodoPrestacao.objects.create(
+            condominio=self.condo,
+            mes_referencia=date(2026, 11, 1),
+            mes_referencia_rotulo="NOVEMBRO/2026",
+            data_vencimento=date(2026, 12, 5),
+            data_inicio_prestacao=date(2026, 11, 1),
+            data_fim_prestacao=date(2026, 11, 30),
+            valor_cota_padrao=Decimal("380.00"),
+            status=PeriodoPrestacao.StatusPeriodo.PUBLICADO,
+        )
+        self.cota_dezembro = ReceitaCota.objects.create(
+            periodo=self.periodo_dezembro,
+            unidade=self.unidade,
+            mes_referencia=date(2026, 12, 1),
+            data_vencimento=date(2027, 1, 5),
+            valor_titulo=Decimal("380.00"),
+            cota=Decimal("380.00"),
+            valor_pago=Decimal("380.00"),
+            data_pagamento=date(2026, 12, 3),
+            status=ReceitaCota.StatusCota.PAGO,
+        )
+        self.cota_novembro = ReceitaCota.objects.create(
+            periodo=self.periodo_novembro,
+            unidade=self.unidade,
+            mes_referencia=date(2026, 11, 1),
+            data_vencimento=date(2026, 12, 5),
+            valor_titulo=Decimal("380.00"),
+            cota=Decimal("380.00"),
+            valor_pago=Decimal("380.00"),
+            data_pagamento=date(2026, 12, 4),
+            status=ReceitaCota.StatusCota.PAGO,
+        )
+
+        self.pessoa = Pessoa.objects.create(nome="Maylla Teste", cpf="12345678900")
+        self.morador = Usuario.objects.create_user(
+            "nc-morador", password="pw", pessoa=self.pessoa,
+        )
+        perfil_morador, _ = Perfil.objects.get_or_create(
+            codigo="CONDOMINO", defaults={"nome": "Condômino"},
+        )
+        UsuarioCondominio.objects.create(
+            usuario=self.morador, condominio=self.condo, perfil=perfil_morador,
+        )
+        VinculoPessoaUnidade.objects.create(
+            pessoa=self.pessoa,
+            unidade=self.unidade,
+            tipo="PROPRIETARIO",
+            data_inicio=date(2026, 1, 1),
+            responsavel=True,
+        )
+
+    def _client_as(self, user):
+        client = APIClient()
+        client.force_authenticate(user)
+        return client
+
+    @staticmethod
+    def _textos_da_pagina(certidao):
+        from reportlab.platypus import Paragraph
+        from financeiro.pdf_services import _montar_pagina_nada_consta
+
+        return "\n".join(
+            flowable.text
+            for flowable in _montar_pagina_nada_consta(certidao)
+            if isinstance(flowable, Paragraph)
+        )
+
+    def test_obter_ultima_cota_paga_usa_pagamento_mais_recente_e_vencimento_da_cota(self):
+        from financeiro.cobranca_services import obter_ultima_cota_paga
+
+        # A cota de dezembro tem vencimento mais futuro, porém foi paga antes.
+        self.assertLess(self.cota_dezembro.id, self.cota_novembro.id)
+        ultima = obter_ultima_cota_paga(self.unidade)
+        self.assertEqual(ultima["referencia"], "NOVEMBRO/2026")
+        self.assertEqual(ultima["vencimento"], date(2026, 12, 5))
+        self.assertEqual(ultima["data_pagamento"], date(2026, 12, 4))
+        self.assertEqual(ultima["valor"], Decimal("380.00"))
+
+    def test_ultima_cota_desempata_pelo_maior_vencimento_quando_paga_no_mesmo_dia(self):
+        from financeiro.cobranca_services import obter_ultima_cota_paga
+
+        periodo_outubro = PeriodoPrestacao.objects.create(
+            condominio=self.condo,
+            mes_referencia=date(2026, 10, 1),
+            mes_referencia_rotulo="OUTUBRO/2026",
+            data_vencimento=date(2026, 11, 5),
+            data_inicio_prestacao=date(2026, 10, 1),
+            data_fim_prestacao=date(2026, 10, 31),
+            valor_cota_padrao=Decimal("380.00"),
+            status=PeriodoPrestacao.StatusPeriodo.PUBLICADO,
+        )
+        # Paga no mesmo dia de novembro e tem id maior (criada depois).
+        ReceitaCota.objects.create(
+            periodo=periodo_outubro,
+            unidade=self.unidade,
+            mes_referencia=date(2026, 10, 1),
+            data_vencimento=date(2026, 11, 5),
+            valor_titulo=Decimal("380.00"),
+            cota=Decimal("380.00"),
+            valor_pago=Decimal("380.00"),
+            data_pagamento=date(2026, 12, 4),
+            status=ReceitaCota.StatusCota.PAGO,
+        )
+
+        ultima = obter_ultima_cota_paga(self.unidade)
+        self.assertEqual(ultima["referencia"], "NOVEMBRO/2026")
+        self.assertEqual(ultima["vencimento"], date(2026, 12, 5))
+
+    def test_vencimento_exibido_e_o_da_cota_mesmo_quando_periodo_tem_outra_data(self):
+        from financeiro.cobranca_services import obter_ultima_cota_paga
+
+        # O período de novembro foi reajustado para 10/12, mas a cota paga
+        # continua com vencimento em 05/12/2026.
+        self.periodo_novembro.data_vencimento = date(2026, 12, 10)
+        self.periodo_novembro.save(update_fields=["data_vencimento"])
+
+        ultima = obter_ultima_cota_paga(self.unidade)
+        self.assertEqual(ultima["referencia"], "NOVEMBRO/2026")
+        self.assertEqual(ultima["vencimento"], date(2026, 12, 5))
+
+    def test_ultima_cota_ignora_multa_cota_extra_e_outro_debito_pagos_depois(self):
+        from financeiro.cobranca_services import obter_ultima_cota_paga
+
+        for tipo, descricao in (
+            (ReceitaCota.TipoLancamento.MULTA, "Multa por barulho"),
+            (ReceitaCota.TipoLancamento.COTA_EXTRA, "Cota extra pintura"),
+            (ReceitaCota.TipoLancamento.OUTRO, "Outro débito"),
+        ):
+            ReceitaCota.objects.create(
+                unidade=self.unidade,
+                tipo_lancamento=tipo,
+                descricao=descricao,
+                mes_referencia=date(2026, 12, 1),
+                data_vencimento=date(2026, 12, 20),
+                valor_titulo=Decimal("50.00"),
+                valor_pago=Decimal("50.00"),
+                data_pagamento=date(2026, 12, 10),
+                status=ReceitaCota.StatusCota.PAGO,
+            )
+
+        ultima = obter_ultima_cota_paga(self.unidade)
+        self.assertEqual(ultima["referencia"], "NOVEMBRO/2026")
+        self.assertEqual(ultima["vencimento"], date(2026, 12, 5))
+        self.assertEqual(ultima["data_pagamento"], date(2026, 12, 4))
+
+    def test_ultima_cota_considera_pagamento_de_periodo_ainda_nao_publicado(self):
+        from financeiro.cobranca_services import obter_ultima_cota_paga
+
+        periodo_aberto = PeriodoPrestacao.objects.create(
+            condominio=self.condo,
+            mes_referencia=date(2027, 1, 1),
+            mes_referencia_rotulo="JANEIRO/2027",
+            data_vencimento=date(2027, 2, 5),
+            data_inicio_prestacao=date(2027, 1, 1),
+            data_fim_prestacao=date(2027, 1, 31),
+            valor_cota_padrao=Decimal("380.00"),
+            status=PeriodoPrestacao.StatusPeriodo.ABERTO,
+        )
+        ReceitaCota.objects.create(
+            periodo=periodo_aberto,
+            unidade=self.unidade,
+            mes_referencia=date(2027, 1, 1),
+            data_vencimento=date(2027, 2, 5),
+            valor_titulo=Decimal("380.00"),
+            cota=Decimal("380.00"),
+            valor_pago=Decimal("380.00"),
+            data_pagamento=date(2026, 12, 15),
+            status=ReceitaCota.StatusCota.PAGO,
+        )
+
+        ultima = obter_ultima_cota_paga(self.unidade)
+        self.assertEqual(ultima["referencia"], "JANEIRO/2027")
+        self.assertEqual(ultima["vencimento"], date(2027, 2, 5))
+        self.assertEqual(ultima["data_pagamento"], date(2026, 12, 15))
+
+    def test_referencia_usa_mes_da_cota_quando_periodo_aponta_para_outro_mes(self):
+        from financeiro.cobranca_services import obter_ultima_cota_paga
+
+        # Cota de janeiro/2027 vinculada por engano a um período de outubro/2026.
+        periodo_inconsistente = PeriodoPrestacao.objects.create(
+            condominio=self.condo,
+            mes_referencia=date(2026, 10, 1),
+            mes_referencia_rotulo="OUTUBRO/2026",
+            data_vencimento=date(2026, 11, 5),
+            data_inicio_prestacao=date(2026, 10, 1),
+            data_fim_prestacao=date(2026, 10, 31),
+            valor_cota_padrao=Decimal("380.00"),
+            status=PeriodoPrestacao.StatusPeriodo.ABERTO,
+        )
+        ReceitaCota.objects.create(
+            periodo=periodo_inconsistente,
+            unidade=self.unidade,
+            mes_referencia=date(2027, 1, 1),
+            data_vencimento=date(2027, 2, 5),
+            valor_titulo=Decimal("380.00"),
+            cota=Decimal("380.00"),
+            valor_pago=Decimal("380.00"),
+            data_pagamento=date(2026, 12, 20),
+            status=ReceitaCota.StatusCota.PAGO,
+        )
+
+        ultima = obter_ultima_cota_paga(self.unidade)
+        self.assertEqual(ultima["referencia"], "JANEIRO/2027")
+        self.assertEqual(ultima["vencimento"], date(2027, 2, 5))
+
+    def test_emissao_individual_usa_ultimo_pagamento_e_pdf_mostra_referencia_e_vencimento(self):
+        from financeiro.models import CertidaoNadaConsta
+        from financeiro.pdf_services import gerar_pdf_nada_consta
+
+        # O período foi reajustado para 10/12; vale o vencimento da cota (05/12).
+        self.periodo_novembro.data_vencimento = date(2026, 12, 10)
+        self.periodo_novembro.save(update_fields=["data_vencimento"])
+
+        client = self._client_as(self.morador)
+        resposta = client.post(
+            "/api/financeiro/nada-consta/emitir/",
+            {"unidade_id": self.unidade.id},
+            format="json",
+        )
+        self.assertEqual(resposta.status_code, status.HTTP_201_CREATED, resposta.data)
+        certidao = CertidaoNadaConsta.objects.get(id=resposta.data["certidao"]["id"])
+        self.assertEqual(certidao.ultima_cota_referencia, "NOVEMBRO/2026")
+        self.assertEqual(certidao.ultima_cota_vencimento, date(2026, 12, 5))
+
+        texto = self._textos_da_pagina(certidao)
+        self.assertIn("cota condominial referente ao mês de <b>NOVEMBRO/2026</b>", texto)
+        self.assertIn("vencimento em <b>05/12/2026</b>", texto)
+        self.assertNotIn("DEZEMBRO/2026", texto)
+        self.assertNotIn("05/01/2027", texto)
+        self.assertNotIn("10/12/2026", texto)
+
+        pdf = gerar_pdf_nada_consta(certidao)
+        self.assertTrue(pdf.startswith(b"%PDF-"))
+        download = client.get(resposta.data["download_url"])
+        self.assertEqual(download.status_code, status.HTTP_200_OK)
+        self.assertTrue(download.content.startswith(b"%PDF-"))
+
+    def test_emissao_consolidada_do_morador_usa_ultimo_pagamento_e_pdf_consolidado(self):
+        from financeiro.models import CertidaoNadaConsta
+
+        client = self._client_as(self.morador)
+        resposta = client.post(
+            "/api/financeiro/nada-consta/morador/consolidado/", {}, format="json",
+        )
+        self.assertEqual(resposta.status_code, status.HTTP_201_CREATED, resposta.data)
+        certidao = CertidaoNadaConsta.objects.get(unidade=self.unidade)
+        self.assertEqual(resposta.data["ids"], [certidao.id])
+        self.assertEqual(certidao.ultima_cota_referencia, "NOVEMBRO/2026")
+        self.assertEqual(certidao.ultima_cota_vencimento, date(2026, 12, 5))
+
+        texto = self._textos_da_pagina(certidao)
+        self.assertIn("cota condominial referente ao mês de <b>NOVEMBRO/2026</b>", texto)
+        self.assertIn("vencimento em <b>05/12/2026</b>", texto)
+        self.assertNotIn("DEZEMBRO/2026", texto)
+        self.assertNotIn("05/01/2027", texto)
+
+        download = client.get(resposta.data["download_url"])
+        self.assertEqual(download.status_code, status.HTTP_200_OK)
+        self.assertTrue(download.content.startswith(b"%PDF-"))
