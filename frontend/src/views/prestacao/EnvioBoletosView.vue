@@ -8,14 +8,14 @@
         <div class="flex flex-wrap items-center gap-2.5">
           <BaseButton
             v-if="prontosParaDisparoLote.length > 0"
-            variant="dark"
+            variant="on-banner"
             @click="abrirModalLote"
           >
             <template #icon-left><Mail class="h-4 w-4" aria-hidden="true" /></template>
             {{ gruposSelecionadosIds.length > 0 ? `Enviar Selecionados (${prontosParaDisparoLote.length})` : `Enviar Todos os Boletos (${prontosParaDisparoLote.length})` }}
           </BaseButton>
 
-          <BaseButton variant="secondary" @click="carregarDestinatarios">
+          <BaseButton variant="on-banner-secondary" @click="carregarDestinatarios">
             <template #icon-left><RefreshCw class="h-4 w-4" aria-hidden="true" /></template>
             Atualizar
           </BaseButton>

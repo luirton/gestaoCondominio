@@ -10,7 +10,7 @@
           <select
             id="lancamento-periodo"
             v-model="selectedPeriodoId"
-            class="rounded-xl border border-surface-border bg-white px-3 py-2 text-sm font-semibold text-ink-primary shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600"
+            class="h-10 rounded-xl border border-white/40 bg-white px-3 text-sm font-semibold text-ink-primary shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
             @change="changePeriodo"
           >
             <option v-for="p in periodos" :key="p.id" :value="p.id">

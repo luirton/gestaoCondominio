@@ -1,7 +1,6 @@
 <template>
   <div class="space-y-6">
     <PageHeader
-      variant="clean"
       title="Prestações de Contas Publicadas"
       subtitle="Transparência condominial e acesso aos balancetes oficiais publicados pela administração."
     />

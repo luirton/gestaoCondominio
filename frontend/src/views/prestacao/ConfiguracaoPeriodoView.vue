@@ -5,7 +5,7 @@
       subtitle="Configuração de parâmetros de datas, saldos anteriores e bancários por conta e geração das cotas mensais."
     >
       <template #actions>
-        <BaseButton variant="dark" @click="openModal()">
+        <BaseButton variant="on-banner" @click="openModal()">
           <template #icon-left><Plus class="h-4 w-4" aria-hidden="true" /></template>
           Novo Período
         </BaseButton>

@@ -2,8 +2,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { createApp, defineComponent, h, nextTick, ref } from "vue"
 import BaseModal from "./BaseModal.vue"
+import BaseButton from "./BaseButton.vue"
 import ConfirmDialog from "./ConfirmDialog.vue"
 import FormField from "./FormField.vue"
+import PageHeader from "./PageHeader.vue"
 import UnidadeDetalheModal from "../inadimplencia/UnidadeDetalheModal.vue"
 
 const apps = []
@@ -583,4 +585,83 @@ describe("UnidadeDetalheModal.vue", () => {
     expect(juros).toBe("0,10% ao dia")
     expect(normalizarTexto(multa)).toBe("R$ 25,00")
   })
+})
+
+describe("PageHeader.vue - banner azul padrão", () => {
+  it("renderiza o banner azul com um único h1, eyebrow, subtítulo, badge e ações", () => {
+    const { container } = mount(
+      PageHeader,
+      {
+        title: "Título da página",
+        subtitle: "Subtítulo da página",
+        eyebrow: "Área do Morador",
+      },
+      {
+        badge: () => h("span", { class: "badge-teste" }, "Badge"),
+        actions: () => h("button", { type: "button" }, "Ação"),
+      }
+    )
+
+    const section = container.querySelector("section")
+    expect(section.className).toContain("from-shell-900")
+    expect(section.className).toContain("via-brand-800")
+    expect(section.className).toContain("to-brand-600")
+    expect(section.className).toContain("text-white")
+    expect(section.className).toContain("rounded-2xl")
+
+    const titulos = container.querySelectorAll("h1")
+    expect(titulos).toHaveLength(1)
+    expect(titulos[0].textContent).toBe("Título da página")
+    expect(titulos[0].className).toContain("break-words")
+
+    const eyebrow = [...container.querySelectorAll("p")].find(
+      (p) => p.textContent === "Área do Morador"
+    )
+    const subtitle = [...container.querySelectorAll("p")].find(
+      (p) => p.textContent === "Subtítulo da página"
+    )
+    expect(eyebrow.className).toContain("text-blue-50")
+    expect(subtitle.className).toContain("text-blue-50")
+    expect(container.innerHTML).not.toContain("text-white/80")
+    expect(container.innerHTML).not.toContain("opacity-80")
+
+    expect(container.querySelector(".badge-teste")).not.toBeNull()
+    expect(findButtonByText("Ação")).toBeDefined()
+  })
+
+  it("não renderiza eyebrow, subtítulo, badge ou ações quando ausentes", () => {
+    const { container } = mount(PageHeader, { title: "Só título" })
+
+    expect(container.querySelectorAll("h1")).toHaveLength(1)
+    expect(container.querySelectorAll("h1")[0].textContent).toBe("Só título")
+    expect(container.querySelectorAll("p")).toHaveLength(0)
+    expect(container.querySelectorAll("button")).toHaveLength(0)
+  })
+})
+
+describe("BaseButton.vue - variantes do banner e foco por variante", () => {
+  it("aplica as classes on-banner e on-banner-secondary com foco branco", () => {
+    const { container: c1 } = mount(BaseButton, { variant: "on-banner" }, { default: () => "Principal" })
+    const principal = c1.querySelector("button")
+    expect(principal.className).toContain("bg-white")
+    expect(principal.className).toContain("text-brand-800")
+    expect(principal.className).toContain("focus-visible:outline-white")
+    expect(principal.className).not.toContain("focus-visible:outline-brand-600")
+
+    const { container: c2 } = mount(BaseButton, { variant: "on-banner-secondary" }, { default: () => "Secundário" })
+    const secundario = c2.querySelector("button")
+    expect(secundario.className).toContain("bg-shell-900/35")
+    expect(secundario.className).toContain("text-white")
+    expect(secundario.className).toContain("focus-visible:outline-white")
+    expect(secundario.className).not.toContain("focus-visible:outline-brand-600")
+  })
+
+  it.each(["primary", "secondary", "ghost", "dark", "danger"])(
+    "mantém o foco brand-600 na variante %s",
+    (variant) => {
+      const { container } = mount(BaseButton, { variant }, { default: () => "Botão" })
+      const button = container.querySelector("button")
+      expect(button.className).toContain("focus-visible:outline-brand-600")
+    }
+  )
 })

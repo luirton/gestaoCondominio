@@ -457,3 +457,56 @@ describe("useAuthStore - actions de sessão", () => {
     expect(localStorage.getItem("refresh_token")).toBeNull()
   })
 })
+
+describe("useAuthStore - displayName", () => {
+  it("prioriza pessoa_nome e normaliza espaços extras", () => {
+    const store = criarStoreComPerfil("CONDOMINO", {
+      pessoa_nome: "  MAYLLA ARAUJO   AMANCIO GURGEL  ",
+      first_name: "OUTRO",
+      last_name: "NOME",
+      username: "maylla",
+    })
+
+    expect(store.displayName).toBe("MAYLLA ARAUJO AMANCIO GURGEL")
+  })
+
+  it("usa first_name + last_name quando pessoa_nome está ausente ou em branco", () => {
+    const store = criarStoreComPerfil("CONDOMINO", {
+      pessoa_nome: "   ",
+      first_name: "MAYLLA",
+      last_name: "ARAUJO AMANCIO GURGEL",
+      username: "maylla",
+    })
+
+    expect(store.displayName).toBe("MAYLLA ARAUJO AMANCIO GURGEL")
+  })
+
+  it("cai para username quando não há pessoa_nome nem first_name/last_name", () => {
+    const store = criarStoreComPerfil("CONDOMINO", {
+      first_name: "",
+      last_name: null,
+      username: "  maylla.login  ",
+    })
+
+    expect(store.displayName).toBe("maylla.login")
+  })
+
+  it("ignora partes de nome que não são strings", () => {
+    const store = criarStoreComPerfil("CONDOMINO", {
+      pessoa_nome: null,
+      first_name: 123,
+      last_name: "SILVA",
+      username: "x",
+    })
+
+    expect(store.displayName).toBe("SILVA")
+  })
+
+  it("retorna string vazia sem usuário ou sem nenhum dado de nome", () => {
+    const semUsuario = useAuthStore()
+    expect(semUsuario.displayName).toBe("")
+
+    const semNome = criarStoreComPerfil("CONDOMINO", {})
+    expect(semNome.displayName).toBe("")
+  })
+})

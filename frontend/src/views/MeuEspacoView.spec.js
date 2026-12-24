@@ -549,3 +549,55 @@ function expectCreatedUrlToBeReleasedImmediately(shouldHaveCreated) {
   expect(criarUrl).toHaveBeenCalledTimes(shouldHaveCreated ? 1 : 0)
   expect(linksClicados).toEqual([])
 }
+
+describe("MeuEspacoView - nome completo e banner padrão", () => {
+  function configurarUsuario(user) {
+    localStorage.setItem("user_data", JSON.stringify(user))
+    setActivePinia(createPinia())
+  }
+
+  it("exibe o nome completo no título e no card Nome Completo sobre o banner azul", async () => {
+    configurarUsuario({
+      id: 1,
+      username: "morador.teste",
+      first_name: "MAYLLA",
+      last_name: "ARAUJO AMANCIO GURGEL",
+      pessoa_nome: "MAYLLA ARAUJO AMANCIO GURGEL",
+      perfil_principal: "CONDOMINO",
+    })
+    const container = montar()
+    await flush()
+
+    const titulo = container.querySelector("h1")
+    expect(titulo.textContent).toBe("Meu Espaço • MAYLLA ARAUJO AMANCIO GURGEL")
+    expect(titulo.className).toContain("break-words")
+    const banner = titulo.closest("section")
+    expect(banner.className).toContain("from-shell-900")
+    expect(banner.className).toContain("via-brand-800")
+    expect(banner.className).toContain("to-brand-600")
+    expect(banner.innerHTML).not.toContain("text-white/80")
+    expect(banner.innerHTML).not.toContain("opacity-80")
+
+    const label = [...container.querySelectorAll("span")].find(
+      (el) => el.textContent.trim() === "Nome Completo"
+    )
+    expect(label).toBeTruthy()
+    expect(label.nextElementSibling.textContent.trim()).toBe("MAYLLA ARAUJO AMANCIO GURGEL")
+  })
+
+  it("usa username como fallback quando não há nome cadastrado", async () => {
+    configurarUsuario({
+      id: 1,
+      username: "morador.teste",
+      perfil_principal: "CONDOMINO",
+    })
+    const container = montar()
+    await flush()
+
+    expect(container.querySelector("h1").textContent).toBe("Meu Espaço • morador.teste")
+    const label = [...container.querySelectorAll("span")].find(
+      (el) => el.textContent.trim() === "Nome Completo"
+    )
+    expect(label.nextElementSibling.textContent.trim()).toBe("morador.teste")
+  })
+})

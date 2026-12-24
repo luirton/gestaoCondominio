@@ -1,7 +1,7 @@
 <template>
   <div class="space-y-6">
-    <PageHeader variant="clean" title="Condomínios" subtitle="Cadastro e gestão dos condomínios vinculados à plataforma.">
-      <template #actions><BaseButton v-if="authStore.user?.is_superuser" variant="dark" @click="openCreateModal"><Plus aria-hidden="true" /> Novo condomínio</BaseButton></template>
+    <PageHeader title="Condomínios" subtitle="Cadastro e gestão dos condomínios vinculados à plataforma.">
+      <template #actions><BaseButton v-if="authStore.user?.is_superuser" variant="on-banner" @click="openCreateModal"><Plus aria-hidden="true" /> Novo condomínio</BaseButton></template>
     </PageHeader>
     <div class="rounded-2xl border border-surface-border bg-surface-card p-4 shadow-card flex flex-col sm:flex-row sm:items-center justify-between gap-3">
       <div class="w-full sm:max-w-sm"><label for="condominios-busca" class="sr-only">Buscar condomínios</label><div class="relative"><Search aria-hidden="true" class="absolute left-3 top-2.5 h-4 w-4"/><input id="condominios-busca" v-model="searchQuery" @input="fetchCondominios" type="search" placeholder="Buscar por nome, CNPJ ou cidade..." class="w-full pl-9 pr-3 py-2 border rounded-xl"/></div></div>

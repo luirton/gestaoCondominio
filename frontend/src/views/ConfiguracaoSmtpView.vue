@@ -1,7 +1,6 @@
 <template>
   <div class="space-y-6">
     <PageHeader
-      variant="clean"
       title="Servidor de E-mail (SMTP)"
       :subtitle="condominioNome ? `Configuração de disparo para ${condominioNome}` : 'Configuração do servidor de envio de e-mails.'"
     >

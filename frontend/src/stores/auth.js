@@ -33,6 +33,20 @@ export const useAuthStore = defineStore("auth", {
     isAuthenticated: (state) => !!state.accessToken,
     currentRole: (state) => state.activeProfile || state.user?.perfil_principal || "CONDOMINO",
 
+    // Fonte única do nome exibido: pessoa_nome -> first_name + last_name -> username.
+    displayName: (state) => {
+      const user = state.user
+      if (!user) return ""
+      const pessoaNome = typeof user.pessoa_nome === "string" ? user.pessoa_nome.trim() : ""
+      if (pessoaNome) return pessoaNome.replace(/\s+/g, " ")
+      const nomeCompleto = [user.first_name, user.last_name]
+        .filter((parte) => typeof parte === "string" && parte.trim())
+        .join(" ")
+        .trim()
+      if (nomeCompleto) return nomeCompleto.replace(/\s+/g, " ")
+      return typeof user.username === "string" ? user.username.trim() : ""
+    },
+
     isSubSindicoAcessoTotal: (state) => {
       const cid = state.activeCondominioId ? Number(state.activeCondominioId) : null
       const vinculos = state.user?.vinculos_condominios || []

@@ -1,7 +1,6 @@
 <template>
   <div class="space-y-6">
     <PageHeader
-      variant="banner"
       eyebrow="Área do Morador"
       :title="tituloPagina"
       :subtitle="subtituloPagina"
@@ -20,7 +19,7 @@
             <select
               id="meu-espaco-visao"
               v-model="unidadeSelecionadaId"
-              class="w-full rounded-lg border border-white/40 bg-white px-3 py-2 text-xs font-semibold text-ink-primary"
+              class="h-10 w-full rounded-xl border border-white/40 bg-white px-3 text-sm font-semibold text-ink-primary shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
               @change="carregarSituacaoFinanceira"
             >
               <option value="CONSOLIDADO">Todas as Unidades (Consolidado)</option>
@@ -37,7 +36,7 @@
 
           <router-link
             to="/reservas"
-            class="inline-flex items-center gap-1.5 rounded-xl border border-white/60 bg-white px-3.5 py-2 text-xs font-bold text-brand-800 shadow-sm transition hover:bg-brand-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+            class="inline-flex items-center justify-center gap-2 rounded-xl border border-transparent bg-white px-3.5 py-2 text-sm font-semibold text-brand-800 shadow-sm transition-colors hover:bg-blue-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           >
             <CalendarCheck2 class="h-4 w-4" aria-hidden="true" />
             <span>Reservar Deck</span>
@@ -61,7 +60,7 @@
       <div class="grid grid-cols-1 gap-4 text-xs sm:grid-cols-2 md:grid-cols-4">
         <div class="rounded-xl bg-slate-50 p-3">
           <span class="mb-1 block text-ink-muted">Nome Completo</span>
-          <p class="font-semibold text-slate-800">{{ authStore.user?.pessoa_nome || authStore.user?.username }}</p>
+          <p class="font-semibold text-slate-800">{{ authStore.displayName || 'Não informado' }}</p>
         </div>
         <div class="rounded-xl bg-slate-50 p-3">
           <span class="mb-1 block text-ink-muted">Login de Acesso</span>
@@ -646,7 +645,7 @@ const perfilExibicaoLabel = computed(() => {
   return map[authStore.currentRole] || "Condômino"
 })
 const tituloPagina = computed(
-  () => `Meu Espaço • ${authStore.user?.first_name || authStore.user?.username || "Morador"}`
+  () => `Meu Espaço • ${authStore.displayName || "Morador"}`
 )
 const subtituloPagina = computed(() =>
   isInquilino.value

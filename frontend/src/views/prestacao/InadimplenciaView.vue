@@ -2,26 +2,23 @@
   <div class="space-y-6">
     <!-- Cabeçalho -->
     <PageHeader
-      variant="banner"
       title="Gestão de Inadimplência & Cobrança"
       subtitle="Acompanhamento de débitos, emissão de avisos de cobrança em atraso e parâmetros financeiros."
     >
       <template #badge>
-        <span class="rounded-full border border-white/20 bg-white/15 px-2.5 py-0.5 text-xs font-semibold text-blue-100">
-          Inadimplência &amp; Cobrança
-        </span>
+        <StatusBadge label="Inadimplência &amp; Cobrança" variant="info" />
       </template>
 
       <template #actions>
         <div class="flex flex-wrap items-center gap-2.5">
-          <BaseButton v-if="authStore.canEdit" variant="primary" @click="abrirModalNovoDebito">
+          <BaseButton v-if="authStore.canEdit" variant="on-banner" @click="abrirModalNovoDebito">
             <template #icon-left><Plus class="h-4 w-4" aria-hidden="true" /></template>
             Lançar Débito / Multa
           </BaseButton>
 
           <BaseButton
             v-if="devedoresFiltrados.length > 0"
-            variant="secondary"
+            variant="on-banner-secondary"
             :loading="baixandoPdfLote"
             @click="baixarPdfLote()"
           >
@@ -31,19 +28,19 @@
 
           <BaseButton
             v-if="devedoresFiltrados.length > 0"
-            variant="primary"
+            variant="on-banner-secondary"
             @click="abrirModalEmailLote"
           >
             <template #icon-left><Mail class="h-4 w-4" aria-hidden="true" /></template>
             {{ unidadesLoteSelecionadasIds.length > 0 ? `Enviar Avisos (${unidadesLoteSelecionadasIds.length})` : "Enviar Todos os Avisos" }}
           </BaseButton>
 
-          <BaseButton variant="secondary" @click="abrirModalParametros">
+          <BaseButton variant="on-banner-secondary" @click="abrirModalParametros">
             <template #icon-left><Settings class="h-4 w-4" aria-hidden="true" /></template>
             Parâmetros de Cobrança
           </BaseButton>
 
-          <BaseButton variant="secondary" :loading="carregando" @click="carregarDados">
+          <BaseButton variant="on-banner-secondary" :loading="carregando" @click="carregarDados">
             <template #icon-left><RefreshCw class="h-4 w-4" aria-hidden="true" /></template>
             Atualizar
           </BaseButton>
