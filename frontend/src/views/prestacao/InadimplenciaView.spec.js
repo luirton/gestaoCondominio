@@ -640,3 +640,181 @@ describe("InadimplenciaView - integração com UnidadeDetalheModal e ações", (
     }
   )
 })
+
+describe("InadimplenciaView - CurrencyInput nos modais de inadimplência", () => {
+  async function abrirDebitoAvulso(container) {
+    mocks.listAllUnidades.mockResolvedValue([{ id: 10, identificador: "Bloco A - 101" }])
+    botaoPorTexto("Lançar Débito / Multa", container).click()
+    await flush()
+    return dialogoPorTitulo("Lançar Débito / Multa Avulsa")
+  }
+
+  function preencherUnidadeEVencimento(modal) {
+    const unidade = modal.querySelector("#debito-unidade")
+    unidade.value = "10"
+    unidade.dispatchEvent(new Event("change", { bubbles: true }))
+    const vencimento = modal.querySelector("#debito-vencimento")
+    vencimento.value = "2026-12-31"
+    vencimento.dispatchEvent(new Event("input", { bubbles: true }))
+  }
+
+  function digitarNoCurrencyInput(input, digitos) {
+    input.value = digitos
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+  }
+
+  it("DebitoAvulsoModal usa CurrencyInput no valor do título e envia número arredondado", async () => {
+    const container = montar()
+    await flush()
+
+    const modal = await abrirDebitoAvulso(container)
+    expect(modal).toBeTruthy()
+
+    const inputValor = modal.querySelector("#debito-valor")
+    expect(inputValor).toBeTruthy()
+    expect(inputValor.getAttribute("type")).toBe("text")
+    expect(inputValor.getAttribute("inputmode")).toBe("numeric")
+    expect(inputValor.getAttribute("placeholder")).toBe("0,00")
+    expect(inputValor.value).toBe("")
+    expect(inputValor.classList.contains("pl-9")).toBe(true)
+    expect(inputValor.parentElement.textContent).toContain("R$")
+    expect(modal.querySelector('input[type="number"]')).toBeNull()
+
+    preencherUnidadeEVencimento(modal)
+    digitarNoCurrencyInput(inputValor, "123456")
+    await nextTick()
+    expect(inputValor.value).toBe("1.234,56")
+
+    modal
+      .querySelector("#debito-avulso-form")
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))
+    await flush()
+
+    expect(mocks.createCota).toHaveBeenCalledTimes(1)
+    const payload = mocks.createCota.mock.calls[0][0]
+    expect(payload).toMatchObject({
+      unidade: 10,
+      tipo_lancamento: "COTA",
+      mes_referencia: "2026-12-01",
+      data_vencimento: "2026-12-31",
+      valor_titulo: 1234.56,
+      status: "PENDENTE",
+    })
+    expect(typeof payload.valor_titulo).toBe("number")
+    expect(mocks.toastSuccess).toHaveBeenCalledWith("Débito avulso lançado com sucesso.")
+    expect(dialogoPorTitulo("Lançar Débito / Multa Avulsa")).toBeUndefined()
+  })
+
+  it("DebitoAvulsoModal bloqueia valor vazio ou zero e exibe mensagem clara", async () => {
+    const container = montar()
+    await flush()
+
+    const modal = await abrirDebitoAvulso(container)
+    preencherUnidadeEVencimento(modal)
+    const inputValor = modal.querySelector("#debito-valor")
+    const submit = () =>
+      modal
+        .querySelector("#debito-avulso-form")
+        .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))
+
+    submit()
+    await flush()
+    expect(mocks.createCota).not.toHaveBeenCalled()
+    let alerta = modal.querySelector('[role="alert"]')
+    expect(alerta).toBeTruthy()
+    expect(normalizar(alerta.textContent)).toContain("Informe um valor maior que zero para o título.")
+
+    digitarNoCurrencyInput(inputValor, "0")
+    await nextTick()
+    expect(inputValor.value).toBe("0,00")
+    submit()
+    await flush()
+    expect(mocks.createCota).not.toHaveBeenCalled()
+    alerta = modal.querySelector('[role="alert"]')
+    expect(alerta).toBeTruthy()
+    expect(normalizar(alerta.textContent)).toContain("Informe um valor maior que zero para o título.")
+  })
+
+  it("BaixaCotaModal usa CurrencyInput, mantém o aviso de desconto e envia número arredondado no JSON", async () => {
+    const container = montar()
+    await flush()
+
+    container.querySelector('button[aria-label="Visualizar espelho dos débitos"]').click()
+    await flush()
+    const modalDetalhes = dialogoPorTitulo("Aviso de Débito em Atraso")
+    modalDetalhes
+      .querySelector('input[aria-label="Selecionar cota da competência Janeiro/2026"]')
+      .click()
+    await flush()
+    botaoPorTexto("Baixar Cotas Selecionadas", modalDetalhes).click()
+    await flush()
+
+    const modal = dialogoPorTitulo("Dar Baixa em Cota em Atraso")
+    expect(modal).toBeTruthy()
+    const inputValor = modal.querySelector("#baixa-valor-pago")
+    expect(inputValor).toBeTruthy()
+    expect(inputValor.getAttribute("type")).toBe("text")
+    expect(inputValor.getAttribute("inputmode")).toBe("numeric")
+    expect(inputValor.classList.contains("pl-9")).toBe(true)
+    expect(modal.querySelector('input[type="number"]')).toBeNull()
+    expect(inputValor.value).toBe("57,00")
+    expect(normalizar(modal.textContent)).not.toContain("O valor informado é menor que o total com encargos")
+
+    digitarNoCurrencyInput(inputValor, "5000")
+    await nextTick()
+    expect(inputValor.value).toBe("50,00")
+    expect(normalizar(modal.textContent)).toContain("O valor informado é menor que o total com encargos")
+
+    modal
+      .querySelector("#baixa-cota-form")
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))
+    await flush()
+
+    expect(mocks.darBaixaCotaAtrasada).toHaveBeenCalledTimes(1)
+    const [cotaId, payload] = mocks.darBaixaCotaAtrasada.mock.calls[0]
+    expect(cotaId).toBe(101)
+    expect(payload).toMatchObject({ valor_pago: 50, observacao: "" })
+    expect(typeof payload.valor_pago).toBe("number")
+  })
+
+  it("BaixaCotaModal envia valor formatado com duas casas no FormData quando há comprovante", async () => {
+    const container = montar()
+    await flush()
+
+    container.querySelector('button[aria-label="Visualizar espelho dos débitos"]').click()
+    await flush()
+    const modalDetalhes = dialogoPorTitulo("Aviso de Débito em Atraso")
+    botaoPorTexto("Baixar", modalDetalhes).click()
+    await flush()
+
+    const modal = dialogoPorTitulo("Dar Baixa em Cota em Atraso")
+    expect(modal).toBeTruthy()
+    const inputValor = modal.querySelector("#baixa-valor-pago")
+    expect(inputValor.getAttribute("type")).toBe("text")
+    expect(inputValor.value).toBe("57,00")
+
+    digitarNoCurrencyInput(inputValor, "5055")
+    await nextTick()
+    expect(inputValor.value).toBe("50,55")
+
+    const arquivo = new File(["comprovante"], "recibo.pdf", { type: "application/pdf" })
+    const inputArquivo = modal.querySelector("#baixa-comprovante")
+    Object.defineProperty(inputArquivo, "files", { value: [arquivo], configurable: true })
+    inputArquivo.dispatchEvent(new Event("change", { bubbles: true }))
+    await nextTick()
+
+    modal
+      .querySelector("#baixa-cota-form")
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))
+    await flush()
+
+    expect(mocks.darBaixaCotaAtrasada).toHaveBeenCalledTimes(1)
+    const [cotaId, payload] = mocks.darBaixaCotaAtrasada.mock.calls[0]
+    expect(cotaId).toBe(101)
+    expect(payload).toBeInstanceOf(FormData)
+    expect(payload.get("valor_pago")).toBe("50.55")
+    expect(payload.get("data_pagamento")).toBeTruthy()
+    expect(payload.get("observacao")).toBe("")
+    expect(payload.get("comprovante").name).toBe("recibo.pdf")
+  })
+})

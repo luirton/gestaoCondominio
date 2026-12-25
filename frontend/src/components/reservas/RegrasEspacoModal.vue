@@ -58,15 +58,17 @@
 
       <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <FormField label="Taxa de Uso (R$)" id="regras-taxa">
-          <template #default="{ id, inputClass, describedBy }">
-            <input
+          <template #default="{ id, describedBy, invalid }">
+            <CurrencyInput
+              v-model="form.taxa_reserva"
               :id="id"
-              v-model.number="form.taxa_reserva"
-              type="number"
-              step="0.01"
-              min="0"
-              :class="inputClass"
               :aria-describedby="describedBy"
+              :invalid="invalid"
+              size="md"
+              :nullable="false"
+              :allow-zero="true"
+              :min="0"
+              placeholder="0,00"
             />
           </template>
         </FormField>
@@ -203,6 +205,7 @@ import { AlertTriangle, Plus } from "lucide-vue-next"
 import BaseModal from "@/components/ui/BaseModal.vue"
 import BaseButton from "@/components/ui/BaseButton.vue"
 import FormField from "@/components/ui/FormField.vue"
+import CurrencyInput from "@/components/ui/CurrencyInput.vue"
 
 defineProps({
   modelValue: { type: Boolean, required: true },

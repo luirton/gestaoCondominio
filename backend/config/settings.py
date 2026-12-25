@@ -65,6 +65,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "core.middleware.SlidingSessionMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -262,10 +263,14 @@ FRONTEND_BASE_URL = os.getenv("FRONTEND_BASE_URL", "http://localhost:5173").rstr
 PASSWORD_RESET_PATH = "/" + os.getenv("PASSWORD_RESET_PATH", "/redefinir-senha").strip("/")
 PASSWORD_RESET_TIMEOUT = int(os.getenv("PASSWORD_RESET_TIMEOUT", "3600"))  # Validade do link em segundos (padrão: 1 hora)
 
-# SimpleJWT Settings
+# SimpleJWT Settings — sessão deslizante com janela de inatividade de 30 minutos
+SESSION_IDLE_MINUTES = max(1, int(os.getenv("SESSION_IDLE_MINUTES", "30")))
+JWT_ACCESS_MINUTES = max(1, int(os.getenv("JWT_ACCESS_MINUTES", str(SESSION_IDLE_MINUTES))))
+JWT_REFRESH_MINUTES = max(1, int(os.getenv("JWT_REFRESH_MINUTES", str(SESSION_IDLE_MINUTES))))
+
 SIMPLE_JWT = {
-    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=int(os.getenv("JWT_ACCESS_MINUTES", "15"))),
-    "REFRESH_TOKEN_LIFETIME": timedelta(days=int(os.getenv("JWT_REFRESH_DAYS", "7"))),
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=JWT_ACCESS_MINUTES),
+    "REFRESH_TOKEN_LIFETIME": timedelta(minutes=JWT_REFRESH_MINUTES),
     "ROTATE_REFRESH_TOKENS": True,
     "BLACKLIST_AFTER_ROTATION": True,
     "UPDATE_LAST_LOGIN": True,
@@ -305,6 +310,7 @@ CORS_ALLOW_HEADERS = list(default_headers) + [
 ]
 CORS_EXPOSE_HEADERS = [
     "X-Active-Database",
+    "X-Session-Access-Token",
 ]
 
 # Observabilidade: logging estruturado em stdout com redação de dados sensíveis

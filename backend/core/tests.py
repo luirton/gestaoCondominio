@@ -1726,3 +1726,251 @@ class Onda2AOpenAPIAcessoTests(TestCase):
         self.assertIn(b"openapi", conteudo.lower())
 
 
+class SlidingSessionTests(TestCase):
+    """Sessão deslizante de 30 minutos: renovação stateless do access token via header."""
+
+    PASSWORD = "SenhaInicial#2026"
+
+    def setUp(self):
+        self.client = APIClient()
+        perfil_condomino, _ = Perfil.objects.get_or_create(
+            codigo="CONDOMINO",
+            defaults={"nome": "Condômino", "descricao": "Perfil padrão morador"},
+        )
+        self.condominio = Condominio.objects.create(
+            nome="Condomínio Sessão Deslizante",
+            endereco="Rua da Sessão",
+        )
+        self.user = Usuario.objects.create_user(
+            username="sliding-user",
+            email="sliding@example.test",
+            password=self.PASSWORD,
+        )
+        UsuarioCondominio.objects.create(
+            usuario=self.user,
+            condominio=self.condominio,
+            perfil=perfil_condomino,
+            ativo=True,
+        )
+
+    def _login(self):
+        response = self.client.post(
+            "/api/token/",
+            {"username": self.user.username, "password": self.PASSWORD},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        return response.data["access"], response.data["refresh"]
+
+    def _autenticar_bearer(self, access):
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {access}")
+
+    def test_get_me_renova_expiracao_e_preserva_claims(self):
+        from datetime import datetime, timezone
+        from rest_framework_simplejwt.tokens import AccessToken
+
+        # Simula login ocorrido há 10 minutos: o token original expira em ~20 min.
+        with patch(
+            "rest_framework_simplejwt.tokens.aware_utcnow",
+            return_value=datetime.now(timezone.utc) - timedelta(minutes=10),
+        ):
+            access, _refresh = self._login()
+        self._autenticar_bearer(access)
+
+        response = self.client.get("/api/auth/me/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        novo = response.headers.get("X-Session-Access-Token")
+        self.assertTrue(novo)
+        self.assertEqual(response["Cache-Control"], "private, no-store")
+
+        payload_antigo = AccessToken(access)
+        payload_novo = AccessToken(novo)
+        self.assertGreater(payload_novo["exp"], payload_antigo["exp"])
+        for claim in ("user_id", "username", "email", "is_superuser", "perfis", "perfil_principal"):
+            self.assertEqual(payload_novo[claim], payload_antigo[claim], claim)
+        self.assertEqual(payload_novo["username"], self.user.username)
+        self.assertEqual(payload_novo["email"], self.user.email)
+        self.assertFalse(payload_novo["is_superuser"])
+        self.assertEqual(payload_novo["perfis"], ["CONDOMINO"])
+        self.assertEqual(payload_novo["perfil_principal"], "CONDOMINO")
+
+        self._autenticar_bearer(novo)
+        reutilizando = self.client.get("/api/auth/me/")
+        self.assertEqual(reutilizando.status_code, status.HTTP_200_OK)
+
+    def test_get_me_com_jwt_zero_escritas_e_zero_queries_extras(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from rest_framework_simplejwt.token_blacklist.models import (
+            BlacklistedToken,
+            OutstandingToken,
+        )
+
+        access, _refresh = self._login()
+        self._autenticar_bearer(access)
+        antes = (OutstandingToken.objects.count(), BlacklistedToken.objects.count())
+
+        with CaptureQueriesContext(connection) as primeira:
+            r1 = self.client.get("/api/auth/me/")
+        with CaptureQueriesContext(connection) as segunda:
+            r2 = self.client.get("/api/auth/me/")
+
+        depois = (OutstandingToken.objects.count(), BlacklistedToken.objects.count())
+        self.assertEqual(r1.status_code, status.HTTP_200_OK)
+        self.assertEqual(r2.status_code, status.HTTP_200_OK)
+        self.assertIn("X-Session-Access-Token", r1.headers)
+        self.assertIn("X-Session-Access-Token", r2.headers)
+        self.assertEqual(antes, depois)
+        self.assertEqual(len(primeira.captured_queries), len(segunda.captured_queries))
+        for contexto in (primeira, segunda):
+            sqls = [q["sql"].lower() for q in contexto.captured_queries]
+            self.assertFalse(
+                any(sql.lstrip().startswith(("insert", "update", "delete")) for sql in sqls),
+                sqls,
+            )
+            self.assertFalse(
+                any("token_blacklist" in sql or "outstandingtoken" in sql for sql in sqls),
+                sqls,
+            )
+
+    def test_tokens_expirados_apos_30_minutos_retornam_401_sem_renovar(self):
+        from datetime import datetime, timezone
+
+        access, refresh = self._login()
+        self._autenticar_bearer(access)
+        futuro = datetime.now(timezone.utc) + timedelta(minutes=31)
+        with patch("rest_framework_simplejwt.tokens.aware_utcnow", return_value=futuro):
+            me = self.client.get("/api/auth/me/")
+            refresh_resp = APIClient().post("/api/token/refresh/", {"refresh": refresh}, format="json")
+
+        self.assertEqual(me.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertNotIn("X-Session-Access-Token", me.headers)
+        self.assertEqual(refresh_resp.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertNotIn("X-Session-Access-Token", refresh_resp.headers)
+
+    def test_logout_invalida_refresh_e_nao_emite_novo_access(self):
+        access, refresh = self._login()
+        self._autenticar_bearer(access)
+
+        response = self.client.post("/api/auth/logout/", {"refresh": refresh}, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertNotIn("X-Session-Access-Token", response.headers)
+
+        self.client.credentials()
+        refresh_resp = self.client.post("/api/token/refresh/", {"refresh": refresh}, format="json")
+        self.assertEqual(refresh_resp.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_endpoint_publico_e_usuario_inativo_nao_recebem_token(self):
+        publico = APIClient().get("/api/health/")
+        self.assertEqual(publico.status_code, status.HTTP_200_OK)
+        self.assertNotIn("X-Session-Access-Token", publico.headers)
+
+        access, _refresh = self._login()
+        self.user.is_active = False
+        self.user.save(update_fields=["is_active"])
+        self._autenticar_bearer(access)
+        inativo = self.client.get("/api/auth/me/")
+        self.assertEqual(inativo.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertNotIn("X-Session-Access-Token", inativo.headers)
+
+    def test_configuracao_padrao_de_30_minutos_e_header_exposto_no_cors(self):
+        from rest_framework_simplejwt.settings import api_settings
+
+        self.assertIn("X-Session-Access-Token", settings.CORS_EXPOSE_HEADERS)
+        self.assertIn("X-Active-Database", settings.CORS_EXPOSE_HEADERS)
+        esperado = timedelta(minutes=30)
+        self.assertEqual(api_settings.ACCESS_TOKEN_LIFETIME, esperado)
+        self.assertEqual(api_settings.REFRESH_TOKEN_LIFETIME, esperado)
+        self.assertEqual(settings.SESSION_IDLE_MINUTES, 30)
+        self.assertEqual(settings.JWT_ACCESS_MINUTES, 30)
+        self.assertEqual(settings.JWT_REFRESH_MINUTES, 30)
+
+    def test_usuario_desativado_durante_view_nao_recebe_novo_token(self):
+        from rest_framework.response import Response
+        from core.views.auth import CurrentUserView
+
+        access, _refresh = self._login()
+        self._autenticar_bearer(access)
+
+        def desativar_e_responder(_view, request):
+            request.user.is_active = False
+            request.user.save(update_fields=["is_active"])
+            return Response({"ok": True}, status=status.HTTP_200_OK)
+
+        with patch.object(CurrentUserView, "get", new=desativar_e_responder):
+            response = self.client.get("/api/auth/me/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertNotIn("X-Session-Access-Token", response.headers)
+
+    def test_rotas_publicas_de_auth_com_bearer_nao_recebem_novo_token(self):
+        from django.contrib.auth.tokens import default_token_generator
+        from django.test import override_settings
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+
+        access, _refresh = self._login()
+        self._autenticar_bearer(access)
+
+        # 1. /api/auth/password-reset/ (200 OK genérico com Bearer válido)
+        reset_resp = self.client.post(
+            "/api/auth/password-reset/",
+            {"cpf": "00000000000"},
+            format="json",
+        )
+        self.assertEqual(reset_resp.status_code, status.HTTP_200_OK)
+        self.assertNotIn("X-Session-Access-Token", reset_resp.headers)
+
+        # 2. /api/auth/password-reset-confirm/ (200 OK na validação de link com Bearer válido)
+        self.user.refresh_from_db()
+        uidb64 = urlsafe_base64_encode(force_bytes(self.user.pk))
+        reset_token = default_token_generator.make_token(self.user)
+        confirm_resp = self.client.get(
+            f"/api/auth/password-reset-confirm/?uid={uidb64}&token={reset_token}"
+        )
+        self.assertEqual(confirm_resp.status_code, status.HTTP_200_OK, confirm_resp.data)
+        self.assertNotIn("X-Session-Access-Token", confirm_resp.headers)
+
+        # 3. /api/auth/register-condomino/ (201 Created com Bearer válido)
+        Pessoa.objects.create(
+            nome="Morador Registro Publico",
+            cpf="321.654.987-01",
+            email="registro@example.test",
+        )
+        with override_settings(ALLOW_FIRST_ACCESS_REGISTRATION=True):
+            register_resp = self.client.post(
+                "/api/auth/register-condomino/",
+                {"cpf": "321.654.987-01", "password": self.PASSWORD},
+                format="json",
+            )
+        self.assertEqual(register_resp.status_code, status.HTTP_201_CREATED, register_resp.data)
+        self.assertNotIn("X-Session-Access-Token", register_resp.headers)
+
+    def test_cache_control_publico_recebe_private_e_no_store_ao_renovar_token(self):
+        from django.http import HttpResponse
+        from django.test import RequestFactory
+        from rest_framework_simplejwt.tokens import AccessToken
+        from core.middleware import SlidingSessionMiddleware
+
+        access, _refresh = self._login()
+        validated_token = AccessToken(access)
+        request = RequestFactory().get("/api/auth/me/")
+
+        def view_com_cache_publico(req):
+            req._sliding_jwt_token = validated_token
+            req._sliding_jwt_user = self.user
+            resp = HttpResponse("ok", status=200)
+            resp["Cache-Control"] = "public, max-age=60"
+            return resp
+
+        response = SlidingSessionMiddleware(view_com_cache_publico)(request)
+
+        self.assertIn("X-Session-Access-Token", response)
+        diretivas = {d.strip().lower() for d in response["Cache-Control"].split(",")}
+        self.assertIn("private", diretivas)
+        self.assertIn("no-store", diretivas)
+        self.assertNotIn("public", diretivas)
+
+

@@ -128,13 +128,30 @@
             required
           >
             <template #default="{ id, inputClass, describedBy, invalid }">
+              <CurrencyInput
+                v-if="form.tipo_multa === 'FIXO'"
+                v-model="form.valor_multa"
+                :id="id"
+                :aria-describedby="describedBy"
+                :invalid="invalid"
+                size="md"
+                :nullable="false"
+                required
+                :allow-zero="true"
+                :min="0"
+                :max="999999.99"
+                placeholder="0,00"
+              />
               <input
+                v-else
                 :id="id"
                 v-model="form.valor_multa"
                 type="number"
                 step="0.01"
+                min="0"
+                max="100"
                 required
-                :class="[inputClass, 'tabular-nums-money']"
+                :class="[inputClass, 'font-semibold tabular-nums-money']"
                 :aria-describedby="describedBy"
                 :aria-invalid="invalid || undefined"
               />
@@ -223,6 +240,7 @@ import { ScrollText, Settings } from "lucide-vue-next"
 import BaseModal from "@/components/ui/BaseModal.vue"
 import BaseButton from "@/components/ui/BaseButton.vue"
 import FormField from "@/components/ui/FormField.vue"
+import CurrencyInput from "@/components/ui/CurrencyInput.vue"
 import StatusBadge from "@/components/ui/StatusBadge.vue"
 
 defineProps({

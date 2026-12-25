@@ -1,4 +1,5 @@
 import axios from "axios"
+import { isJwtExpired, shouldAdoptAccessToken } from "@/utils/jwt"
 
 export const API_BASE_URL = import.meta.env.VITE_API_URL || "/api"
 
@@ -17,15 +18,19 @@ function processQueue(err, token = null) {
   })
 }
 
-function clearSessionAndRedirect() {
+export function clearSessionAndRedirect(reason = null) {
   localStorage.removeItem("access_token")
   localStorage.removeItem("refresh_token")
   localStorage.removeItem("user_data")
   localStorage.removeItem("active_profile")
   localStorage.removeItem("active_condominio_id")
   delete apiClient.defaults.headers.common.Authorization
-  if (typeof window !== "undefined" && window.location.pathname !== "/login") {
-    window.location.href = "/login"
+
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("auth:session-cleared", { detail: { reason } }))
+    if (window.location.pathname !== "/login") {
+      window.location.href = reason ? `/login?motivo=${encodeURIComponent(reason)}` : "/login"
+    }
   }
 }
 
@@ -40,6 +45,20 @@ const apiClient = axios.create({
     "Content-Type": "application/json",
   },
 })
+
+// Adota um access token renovado por header apenas se houver sessão ativa e ele for mais recente que o atual.
+export function adoptRenewedAccessToken(newAccess) {
+  const currentAccess = localStorage.getItem("access_token")
+  if (!currentAccess) return false
+  if (!shouldAdoptAccessToken(currentAccess, newAccess)) return false
+
+  localStorage.setItem("access_token", newAccess)
+  apiClient.defaults.headers.common.Authorization = `Bearer ${newAccess}`
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("auth:tokens-updated", { detail: { access: newAccess } }))
+  }
+  return true
+}
 
 // Intercepta requisições para anexar o token JWT e condomínio ativo
 apiClient.interceptors.request.use(
@@ -69,7 +88,14 @@ apiClient.interceptors.request.use(
 
 // Intercepta respostas para renovar token se receber 401
 apiClient.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    const renewed =
+      response.headers?.["x-session-access-token"] || response.headers?.get?.("x-session-access-token")
+    if (renewed) {
+      adoptRenewedAccessToken(renewed)
+    }
+    return response
+  },
   async (error) => {
     const originalRequest = error.config
 
@@ -93,9 +119,9 @@ apiClient.interceptors.response.use(
     originalRequest._retry = true
     isRefreshing = true
     const refresh = localStorage.getItem("refresh_token")
-    if (!refresh) {
+    if (!refresh || isJwtExpired(refresh)) {
       isRefreshing = false
-      clearSessionAndRedirect()
+      clearSessionAndRedirect("sessao_expirada")
       return Promise.reject(error)
     }
 
@@ -123,7 +149,7 @@ apiClient.interceptors.response.use(
       return apiClient(originalRequest)
     } catch (refreshErr) {
       processQueue(refreshErr, null)
-      clearSessionAndRedirect()
+      clearSessionAndRedirect("sessao_expirada")
       return Promise.reject(refreshErr)
     } finally {
       isRefreshing = false

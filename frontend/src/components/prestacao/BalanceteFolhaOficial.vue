@@ -74,7 +74,7 @@
                 <td class="whitespace-nowrap px-4 py-2 text-right text-ink-primary tabular-nums-money">R$ {{ formatMoney(totais.total_cotas_regulares) }}</td>
               </tr>
               <tr class="odd:bg-white even:bg-surface-subtle">
-                <td class="px-4 py-2 text-ink-primary">COTAS – (RECEBIMENTO EM ATRASO / ACORDO / ANTECIPAÇÃO / OUTROS)</td>
+                <td class="px-4 py-2 text-ink-primary">COTAS – (RECEBIMENTO EM ATRASO / ACORDO / OUTROS)</td>
                 <td class="whitespace-nowrap px-4 py-2 text-right text-ink-primary tabular-nums-money">R$ {{ formatMoney(receitasExtrasSemCdb) }}</td>
               </tr>
               <tr class="odd:bg-white even:bg-surface-subtle">
@@ -172,7 +172,7 @@
                   <td class="whitespace-nowrap px-4 py-2 text-right text-ink-primary tabular-nums-money">R$ {{ formatMoney(sc.saldo_anterior) }}</td>
                 </tr>
               </template>
-              <template v-else>
+              <template v-else-if="temSaldosLegados">
                 <tr class="odd:bg-white even:bg-surface-subtle">
                   <td class="px-4 py-2 text-ink-primary">SALDO ANTERIOR INTER (CONTA CORRENTE)</td>
                   <td class="whitespace-nowrap px-4 py-2 text-right text-ink-primary tabular-nums-money">R$ {{ formatMoney(totais.saldo_anterior_cc) }}</td>
@@ -184,6 +184,12 @@
                 <tr class="odd:bg-white even:bg-surface-subtle">
                   <td class="px-4 py-2 text-ink-primary">SALDO PORQUINHO (FÉRIAS/13º)</td>
                   <td class="whitespace-nowrap px-4 py-2 text-right text-ink-primary tabular-nums-money">R$ {{ formatMoney(totais.saldo_anterior_porquinho) }}</td>
+                </tr>
+              </template>
+              <template v-else>
+                <tr class="odd:bg-white even:bg-surface-subtle">
+                  <td class="px-4 py-2 text-ink-primary">Nenhuma conta bancária vinculada a este período</td>
+                  <td class="whitespace-nowrap px-4 py-2 text-right text-ink-primary tabular-nums-money">R$ {{ formatMoney(0) }}</td>
                 </tr>
               </template>
 
@@ -215,11 +221,25 @@
                 <td class="whitespace-nowrap px-4 py-2.5 text-right tabular-nums-money">R$ {{ formatMoney(totais.saldo_mes) }}</td>
               </tr>
 
+              <tr v-if="aluguelVagaAntecipada > 0" class="bg-white">
+                <td class="px-4 py-2 text-ink-primary">
+                  ALUGUEL DE VAGAS ANTECIPADAS{{ qtdAluguelVagaAntecipada > 0 ? ` (${qtdAluguelVagaAntecipada} UN.)` : '' }} (+)
+                </td>
+                <td class="whitespace-nowrap px-4 py-2 text-right font-semibold text-teal-700 tabular-nums-money">R$ {{ formatMoney(aluguelVagaAntecipada) }}</td>
+              </tr>
+
+              <tr v-if="cotasAntecipadas > 0" class="bg-white">
+                <td class="px-4 py-2 text-ink-primary">
+                  COTAS ANTECIPADAS{{ qtdCotasAntecipadas > 0 ? ` (${qtdCotasAntecipadas} UN.)` : '' }} (+)
+                </td>
+                <td class="whitespace-nowrap px-4 py-2 text-right font-semibold text-teal-700 tabular-nums-money">R$ {{ formatMoney(cotasAntecipadas) }}</td>
+              </tr>
+
               <tr class="border-t border-slate-400 bg-slate-200 font-bold text-ink-primary">
                 <td class="px-4 py-2">
                   TOTAL DO SALDO BANCÁRIO CONCILIADO EM {{ formatDate(currentPeriodo.data_saldo_bancario || currentPeriodo.data_fim_prestacao) }}
                 </td>
-                <td class="whitespace-nowrap px-4 py-2 text-right tabular-nums-money">R$ {{ formatMoney(totais.total_saldo_bancario) }}</td>
+                <td class="whitespace-nowrap px-4 py-2 text-right tabular-nums-money">R$ {{ formatMoney(saldoBancarioConciliado) }}</td>
               </tr>
             </tbody>
           </table>
@@ -284,6 +304,17 @@ function formatContaNome(sc) {
 
 const receitasExtrasSemCdb = computed(() => props.totais.total_receitas_extras_sem_cdb ?? props.totais.total_receitas_extras ?? 0)
 const rendimentoCdb = computed(() => props.totais.total_rendimento_cdb ?? 0)
+const aluguelVagaAntecipada = computed(() => Number(props.totais?.total_aluguel_vaga_antecipada || 0))
+const cotasAntecipadas = computed(() => Number(props.totais?.total_cotas_antecipadas || 0))
+const qtdAluguelVagaAntecipada = computed(() => Number(props.totais?.qtd_aluguel_vaga_antecipada || 0))
+const qtdCotasAntecipadas = computed(() => Number(props.totais?.qtd_cotas_antecipadas || 0))
+const saldoBancarioConciliado = computed(() => props.totais?.total_saldo_conciliado ?? props.totais?.saldo_mes ?? 0)
+const temSaldosLegados = computed(() => {
+  const t = props.totais || {}
+  return [t.saldo_anterior_cc, t.saldo_anterior_aplicacao, t.saldo_anterior_porquinho].some(
+    (v) => Number(v || 0) !== 0
+  )
+})
 const notaConciliacao = computed(() => String(props.totais.observacao_diferenca || props.currentPeriodo?.observacao_diferenca || "").trim())
 
 const situacaoInfo = computed(() => {

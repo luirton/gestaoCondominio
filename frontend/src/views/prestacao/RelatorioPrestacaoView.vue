@@ -121,6 +121,12 @@ const totais = ref({
   saldo_anterior_total: 0,
   subtotal: 0,
   saldo_mes: 0,
+  total_aluguel_vaga_antecipada: 0,
+  total_cotas_antecipadas: 0,
+  total_antecipacoes: 0,
+  qtd_aluguel_vaga_antecipada: 0,
+  qtd_cotas_antecipadas: 0,
+  total_saldo_conciliado: 0,
   total_saldo_bancario: 0,
   observacao_diferenca: "",
 })

@@ -71,7 +71,7 @@
             <td class="whitespace-nowrap px-4 py-3.5">
               <div class="flex flex-wrap items-center justify-end gap-1">
                 <BaseButton
-                  v-if="p.status === 'ABERTO' && (p.qtd_cotas_unidades === 0 || (p.qtd_cotas_total === 0 && !p.qtd_cotas_isentas))"
+                  v-if="canEdit && p.status === 'ABERTO' && (p.qtd_cotas_unidades === 0 || (p.qtd_cotas_total === 0 && !p.qtd_cotas_isentas))"
                   variant="secondary"
                   size="xs"
                   title="Gera cotas para todas as unidades ativas"
@@ -98,14 +98,18 @@
                 <BaseButton
                   variant="ghost"
                   size="xs"
-                  title="Editar parâmetros"
+                  :title="periodoEmLeitura(p) ? 'Visualizar parâmetros' : 'Editar parâmetros'"
                   @click="emit('editar', p)"
                 >
-                  <template #icon-left><Pencil class="h-3.5 w-3.5" aria-hidden="true" /></template>
-                  Editar
+                  <template #icon-left>
+                    <Eye v-if="periodoEmLeitura(p)" class="h-3.5 w-3.5" aria-hidden="true" />
+                    <Pencil v-else class="h-3.5 w-3.5" aria-hidden="true" />
+                  </template>
+                  {{ periodoEmLeitura(p) ? "Visualizar" : "Editar" }}
                 </BaseButton>
 
                 <BaseButton
+                  v-if="canEdit && (p.status !== 'PUBLICADO' || isSuperuser)"
                   variant="ghost"
                   size="xs"
                   class="text-rose-700 hover:bg-rose-50 hover:text-rose-800"
@@ -125,17 +129,23 @@
 </template>
 
 <script setup>
-import { Coins, Pencil, Trash2 } from "lucide-vue-next"
+import { Coins, Eye, Pencil, Trash2 } from "lucide-vue-next"
 import EmptyErrorState from "@/components/ui/EmptyErrorState.vue"
 import StatusBadge from "@/components/ui/StatusBadge.vue"
 import BaseButton from "@/components/ui/BaseButton.vue"
 
-defineProps({
+const props = defineProps({
   periodos: { type: Array, default: () => [] },
   loading: { type: Boolean, default: false },
   error: { type: String, default: "" },
+  canEdit: { type: Boolean, default: true },
+  isSuperuser: { type: Boolean, default: false },
 })
 const emit = defineEmits(["editar", "excluir", "gerar-cotas", "retry"])
+
+function periodoEmLeitura(periodo) {
+  return !props.canEdit || (periodo.status !== "ABERTO" && !props.isSuperuser)
+}
 
 function statusVariant(status) {
   if (status === "PUBLICADO") return "success"

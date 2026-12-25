@@ -437,7 +437,14 @@ class ReceitaExtra(TimeStampedModel):
         ALUGUEL_VAGA = "ALUGUEL_VAGA", "Aluguel de Vaga"
         RENDIMENTO_CDB = "RENDIMENTO_CDB", "Rendimento Investimento CDB"
         COTA_ATRASADA = "COTA_ATRASADA", "Cota em Atraso / Acordo"
+        ALUGUEL_VAGA_ANTECIPADA = "ALUGUEL_VAGA_ANTECIPADA", "Aluguel de Vagas Antecipadas"
+        COTA_ANTECIPADA = "COTA_ANTECIPADA", "Cotas Antecipadas"
         OUTRO = "OUTRO", "Outra Receita"
+
+    TIPOS_ANTECIPACAO = (
+        TipoReceitaExtra.ALUGUEL_VAGA_ANTECIPADA,
+        TipoReceitaExtra.COTA_ANTECIPADA,
+    )
 
     periodo = models.ForeignKey(
         PeriodoPrestacao,
@@ -488,8 +495,25 @@ class ReceitaExtra(TimeStampedModel):
         return f"{self.descricao} - R$ {self.valor}"
 
     def clean(self):
-        if self.valor < Decimal("0.00"):
+        if self.valor is not None and self.valor < Decimal("0.00"):
             raise ValidationError({"valor": "O valor da receita não pode ser negativo."})
+        if self.tipo in self.TIPOS_ANTECIPACAO:
+            if self.unidade_id is None:
+                raise ValidationError(
+                    {"unidade": "Selecione a unidade relacionada para lançamentos antecipados."}
+                )
+            if self.valor is not None and self.valor <= Decimal("0.00"):
+                raise ValidationError(
+                    {"valor": "Informe um valor maior que zero para lançamentos antecipados."}
+                )
+        if (
+            self.unidade_id is not None
+            and self.periodo_id is not None
+            and self.unidade.condominio_id != self.periodo.condominio_id
+        ):
+            raise ValidationError(
+                {"unidade": "A unidade selecionada não pertence ao condomínio deste período."}
+            )
 
 
 class Despesa(TimeStampedModel):

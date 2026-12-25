@@ -10,12 +10,19 @@ import AppLayout from "./AppLayout.vue"
 vi.mock("@/api/client", () => ({
   default: { get: vi.fn(), post: vi.fn() },
   API_BASE_URL: "http://localhost:8000/api",
+  clearSessionAndRedirect: vi.fn(),
 }))
 
 const apps = []
 let matchMediaMock = null
 
 const flushPromises = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+function createJwt(exp) {
+  const encodeSegment = (value) =>
+    btoa(JSON.stringify(value)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+  return `${encodeSegment({ alg: "HS256", typ: "JWT" })}.${encodeSegment({ exp, sub: "teste" })}.${encodeSegment("assinatura")}`
+}
 
 const StubView = { render: () => h("div", { class: "stub-view" }, "conteúdo") }
 const ROUTES = [
@@ -530,5 +537,82 @@ describe("AppLayout - drawer mobile e contexto", () => {
     expect(useAuthStore(pinia).activeCondominioId).toBe("77")
     expect(container.querySelector(".stub-view")).toBeTruthy()
     expect(container.querySelector("[role='status']")).toBeNull()
+  })
+})
+
+describe("AppLayout - verificação proativa de expiração de sessão", () => {
+  it("reagenda o timer quando o accessToken muda e verifica a sessão no vencimento", async () => {
+    const montado = await montarLayout({ desktop: true, collapsed: false })
+    const store = useAuthStore(montado.pinia)
+    const spy = vi.spyOn(store, "checkSessionExpiration")
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"))
+    try {
+      const agora = Math.floor(Date.now() / 1000)
+      store.accessToken = createJwt(agora + 30)
+      await nextTick()
+
+      vi.advanceTimersByTime(10_000)
+      expect(spy).not.toHaveBeenCalled()
+
+      // Novo token reagenda o timer e descarta o vencimento anterior.
+      store.accessToken = createJwt(agora + 60)
+      await nextTick()
+
+      vi.advanceTimersByTime(50_999)
+      expect(spy).not.toHaveBeenCalled()
+
+      vi.advanceTimersByTime(1)
+      expect(spy).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("verifica a sessão em visibilitychange visível e em focus, ignorando hidden, e limpa listeners no unmount", async () => {
+    const montado = await montarLayout({ desktop: true, collapsed: false })
+    const store = useAuthStore(montado.pinia)
+    const spy = vi.spyOn(store, "checkSessionExpiration")
+    try {
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => "hidden",
+      })
+      document.dispatchEvent(new Event("visibilitychange"))
+      expect(spy).not.toHaveBeenCalled()
+
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => "visible",
+      })
+      document.dispatchEvent(new Event("visibilitychange"))
+      expect(spy).toHaveBeenCalledTimes(1)
+
+      window.dispatchEvent(new Event("focus"))
+      expect(spy).toHaveBeenCalledTimes(2)
+
+      desmontar(montado)
+      document.dispatchEvent(new Event("visibilitychange"))
+      window.dispatchEvent(new Event("focus"))
+      expect(spy).toHaveBeenCalledTimes(2)
+    } finally {
+      delete document.visibilityState
+    }
+  })
+
+  it("não agenda timer para token mock não-JWT", async () => {
+    const montado = await montarLayout({ desktop: true, collapsed: false })
+    const store = useAuthStore(montado.pinia)
+    const spy = vi.spyOn(store, "checkSessionExpiration")
+    vi.useFakeTimers()
+    try {
+      store.accessToken = "access-mock"
+      await nextTick()
+
+      vi.advanceTimersByTime(2_147_483_647)
+      expect(spy).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

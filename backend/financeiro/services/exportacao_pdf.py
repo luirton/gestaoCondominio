@@ -332,7 +332,7 @@ def exportar_relatorio_pdf(periodo: PeriodoPrestacao) -> io.BytesIO:
         ),
     ]
     itens_receitas.append(
-        ("COTAS – (RECEBIMENTO EM ATRASO / ACORDO / ANTECIPAÇÃO / OUTROS)", totais["total_receitas_extras_sem_cdb"], False)
+        ("COTAS – (RECEBIMENTO EM ATRASO / ACORDO / OUTROS)", totais["total_receitas_extras_sem_cdb"], False)
     )
 
     itens_receitas.append(("RENDIMENTO INVESTIMENTO CDB", totais["total_rendimento_cdb"], False))
@@ -365,13 +365,19 @@ def exportar_relatorio_pdf(periodo: PeriodoPrestacao) -> io.BytesIO:
             nome_conta = xml_escape((sc.conta.descricao or f"{sc.conta.banco_nome} ({sc.conta.get_tipo_conta_display()})").upper())
             itens_res.append((f"SALDO ANTERIOR – {nome_conta}", sc.saldo_anterior, False))
     else:
-        itens_res.extend(
-            [
-                ("SALDO ANTERIOR INTER (CONTA CORRENTE)", totais["saldo_anterior_cc"], False),
-                ("SALDO ANTERIOR INTER (APLICAÇÃO CDB)", totais["saldo_anterior_aplicacao"], False),
-                ("SALDO PORQUINHO (FÉRIAS/13º)", totais["saldo_anterior_porquinho"], False),
-            ]
-        )
+        saldos_legados = ("saldo_anterior_cc", "saldo_anterior_aplicacao", "saldo_anterior_porquinho")
+        if any(Decimal(str(totais[k] or 0)) != 0 for k in saldos_legados):
+            itens_res.extend(
+                [
+                    ("SALDO ANTERIOR INTER (CONTA CORRENTE)", totais["saldo_anterior_cc"], False),
+                    ("SALDO ANTERIOR INTER (APLICAÇÃO CDB)", totais["saldo_anterior_aplicacao"], False),
+                    ("SALDO PORQUINHO (FÉRIAS/13º)", totais["saldo_anterior_porquinho"], False),
+                ]
+            )
+        else:
+            itens_res.append(
+                ("Nenhuma conta bancária vinculada a este período", Decimal("0.00"), False)
+            )
 
     data_ref_banco = (
         periodo.data_saldo_bancario.strftime("%d/%m/%Y")
@@ -385,7 +391,6 @@ def exportar_relatorio_pdf(periodo: PeriodoPrestacao) -> io.BytesIO:
             ("SUBTOTAL DISPONÍVEL", totais["subtotal"], True),
             ("TOTAL DAS DESPESAS DO MÊS (-)", totais["total_despesas"], False),
             ("SALDO CONTÁBIL DO MÊS", totais["saldo_mes"], True),
-            (f"TOTAL DO SALDO BANCÁRIO CONCILIADO EM {data_ref_banco}", totais["total_saldo_bancario"], True),
         ]
     )
     saldo_negativo = totais["saldo_mes"] < 0
@@ -401,6 +406,27 @@ def exportar_relatorio_pdf(periodo: PeriodoPrestacao) -> io.BytesIO:
         },
         f"TOTAL DO SALDO BANCÁRIO CONCILIADO EM {data_ref_banco}": {"bg": "#E2E8F0"},
     }
+    if totais["total_aluguel_vaga_antecipada"] > Decimal("0.00"):
+        qtd_vaga = totais["qtd_aluguel_vaga_antecipada"]
+        rotulo_vaga = (
+            f"ALUGUEL DE VAGAS ANTECIPADAS ({qtd_vaga} UN.) (+)"
+            if qtd_vaga > 0
+            else "ALUGUEL DE VAGAS ANTECIPADAS (+)"
+        )
+        itens_res.append((rotulo_vaga, totais["total_aluguel_vaga_antecipada"], False))
+        estilos_res[rotulo_vaga] = {"valor_cor": "#0F766E"}
+    if totais["total_cotas_antecipadas"] > Decimal("0.00"):
+        qtd_cota = totais["qtd_cotas_antecipadas"]
+        rotulo_cota = (
+            f"COTAS ANTECIPADAS ({qtd_cota} UN.) (+)"
+            if qtd_cota > 0
+            else "COTAS ANTECIPADAS (+)"
+        )
+        itens_res.append((rotulo_cota, totais["total_cotas_antecipadas"], False))
+        estilos_res[rotulo_cota] = {"valor_cor": "#0F766E"}
+    itens_res.append(
+        (f"TOTAL DO SALDO BANCÁRIO CONCILIADO EM {data_ref_banco}", totais["total_saldo_conciliado"], True)
+    )
     elements.append(
         criar_bloco(
             "4. RESULTADO E CONCILIAÇÃO BANCÁRIA",

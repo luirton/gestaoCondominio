@@ -3,6 +3,33 @@ import { beforeEach, describe, expect, it } from "vitest"
 import { createPinia, setActivePinia } from "pinia"
 import router from "./index"
 import { PASSWORD_RESET_PATH } from "@/config/appPaths"
+import { useAuthStore } from "@/stores/auth"
+
+const SESSION_KEYS = ["access_token", "refresh_token", "user_data", "active_profile", "active_condominio_id"]
+
+function encodeSegment(value) {
+  return btoa(JSON.stringify(value)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+}
+
+function createJwt(payload) {
+  return `${encodeSegment({ alg: "HS256", typ: "JWT" })}.${encodeSegment(payload)}.${encodeSegment("assinatura")}`
+}
+
+function configurarSessaoJwt({ accessExp, refreshExp, perfil = "SINDICO" }) {
+  localStorage.clear()
+  const access = createJwt({ exp: accessExp, sub: "usuario_teste" })
+  const refresh = createJwt({ exp: refreshExp, sub: "usuario_teste" })
+  localStorage.setItem("access_token", access)
+  localStorage.setItem("refresh_token", refresh)
+  localStorage.setItem(
+    "user_data",
+    JSON.stringify({ id: 1, username: "usuario_teste", perfil_principal: perfil })
+  )
+  localStorage.setItem("active_profile", perfil)
+  localStorage.setItem("active_condominio_id", "10")
+  setActivePinia(createPinia())
+  return { access, refresh }
+}
 
 function configurarAnonimo() {
   localStorage.clear()
@@ -258,5 +285,79 @@ describe("router - regra especial de superusuário", () => {
 
     expect(rota.path).toBe("/usuarios")
     expect(rota.name).toBe("Usuarios")
+  })
+})
+
+describe("router - sessão expirada e janela deslizante", () => {
+  it("limpa a sessão expirada e redireciona rota protegida para /login?motivo=sessao_expirada", async () => {
+    const agora = Math.floor(Date.now() / 1000)
+    configurarSessaoJwt({ accessExp: agora - 3600, refreshExp: agora - 60 })
+    const store = useAuthStore()
+    expect(store.isAuthenticated).toBe(true)
+
+    const rota = await navegar("/inadimplencia")
+
+    expect(rota.path).toBe("/login")
+    expect(rota.name).toBe("Login")
+    expect(rota.query).toEqual({ motivo: "sessao_expirada" })
+    SESSION_KEYS.forEach((key) => expect(localStorage.getItem(key)).toBeNull())
+    expect(store.user).toBeNull()
+    expect(store.accessToken).toBeNull()
+    expect(store.refreshToken).toBeNull()
+    expect(store.activeProfile).toBeNull()
+    expect(store.activeCondominioId).toBeNull()
+    expect(store.isAuthenticated).toBe(false)
+  })
+
+  it("não entra em loop no guestOnly de /login com access e refresh expirados", async () => {
+    const agora = Math.floor(Date.now() / 1000)
+    configurarSessaoJwt({ accessExp: agora - 10, refreshExp: agora - 60 })
+
+    const rota = await navegar("/login?motivo=sessao_expirada")
+
+    expect(rota.path).toBe("/login")
+    expect(rota.name).toBe("Login")
+    expect(rota.query).toEqual({ motivo: "sessao_expirada" })
+    SESSION_KEYS.forEach((key) => expect(localStorage.getItem(key)).toBeNull())
+
+    const novamente = await navegar("/login")
+    expect(novamente.path).toBe("/login")
+    expect(novamente.name).toBe("Login")
+  })
+
+  it("mantém autenticado com access JWT válido mesmo quando o refresh expirou", async () => {
+    const agora = Math.floor(Date.now() / 1000)
+    const { access, refresh } = configurarSessaoJwt({
+      accessExp: agora + 1800,
+      refreshExp: agora - 60,
+    })
+    const store = useAuthStore()
+
+    const rota = await navegar("/inadimplencia")
+
+    expect(rota.path).toBe("/inadimplencia")
+    expect(rota.name).toBe("Inadimplencia")
+    expect(localStorage.getItem("access_token")).toBe(access)
+    expect(localStorage.getItem("refresh_token")).toBe(refresh)
+    expect(store.accessToken).toBe(access)
+    expect(store.refreshToken).toBe(refresh)
+  })
+
+  it("mantém autenticado com access expirado quando o refresh ainda é válido", async () => {
+    const agora = Math.floor(Date.now() / 1000)
+    const { access, refresh } = configurarSessaoJwt({
+      accessExp: agora - 10,
+      refreshExp: agora + 86400,
+    })
+    const store = useAuthStore()
+
+    const rota = await navegar("/login")
+
+    expect(rota.path).toBe("/")
+    expect(rota.name).toBe("Dashboard")
+    expect(localStorage.getItem("access_token")).toBe(access)
+    expect(localStorage.getItem("refresh_token")).toBe(refresh)
+    expect(store.accessToken).toBe(access)
+    expect(store.isAuthenticated).toBe(true)
   })
 })

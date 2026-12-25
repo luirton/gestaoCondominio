@@ -83,6 +83,8 @@ class PeriodoSaldoContaSerializer(serializers.ModelSerializer):
     conta_banco = serializers.CharField(source="conta.banco_nome", read_only=True)
     conta_tipo = serializers.CharField(source="conta.tipo_conta", read_only=True)
     conta_tipo_display = serializers.CharField(source="conta.get_tipo_conta_display", read_only=True)
+    conta_agencia = serializers.CharField(source="conta.agencia", read_only=True)
+    conta_numero = serializers.CharField(source="conta.conta", read_only=True)
 
     class Meta:
         model = PeriodoSaldoConta
@@ -94,6 +96,8 @@ class PeriodoSaldoContaSerializer(serializers.ModelSerializer):
             "conta_banco",
             "conta_tipo",
             "conta_tipo_display",
+            "conta_agencia",
+            "conta_numero",
             "saldo_anterior",
             "saldo_final",
         ]
@@ -196,6 +200,33 @@ class ReceitaExtraSerializer(serializers.ModelSerializer):
         if value < Decimal("0.00"):
             raise serializers.ValidationError("O valor não pode ser negativo.")
         return value
+
+    def validate(self, attrs):
+        tipo = attrs.get("tipo", getattr(self.instance, "tipo", None))
+        unidade = attrs.get("unidade", getattr(self.instance, "unidade", None))
+        periodo = attrs.get("periodo", getattr(self.instance, "periodo", None))
+        valor = attrs.get("valor", getattr(self.instance, "valor", None))
+
+        if tipo in ReceitaExtra.TIPOS_ANTECIPACAO:
+            if unidade is None:
+                raise serializers.ValidationError(
+                    {"unidade": "Selecione a unidade relacionada para lançamentos antecipados."}
+                )
+            if valor is not None and valor <= Decimal("0.00"):
+                raise serializers.ValidationError(
+                    {"valor": "Informe um valor maior que zero para lançamentos antecipados."}
+                )
+
+        if (
+            unidade is not None
+            and periodo is not None
+            and unidade.condominio_id != periodo.condominio_id
+        ):
+            raise serializers.ValidationError(
+                {"unidade": "A unidade selecionada não pertence ao condomínio deste período."}
+            )
+
+        return attrs
 
 
 class DespesaSerializer(serializers.ModelSerializer):
@@ -473,6 +504,11 @@ class PeriodoPrestacaoSerializer(serializers.ModelSerializer):
             return
 
         self._validar_saldos_contas(saldos_data, periodo.condominio_id)
+
+        # Invalida o cache de prefetch para que a serialização pós-save reflita a sincronização.
+        prefetch_cache = getattr(periodo, "_prefetched_objects_cache", None)
+        if prefetch_cache is not None:
+            prefetch_cache.pop("saldos_contas", None)
 
         conta_ids_mantidas = []
         for item in saldos_data:

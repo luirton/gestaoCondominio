@@ -241,3 +241,23 @@ Para permitir que o síndico liquide cotas em atraso de meses anteriores ou gest
 - Teste 1: Baixa de cota de período anterior fechado -> verificar status `PAGO`, liberação da certidão de Nada Consta e criação da `ReceitaExtra` no período aberto.
 - Teste 2: Baixa com valor ajustado (desconto em juros/multa) -> verificar cálculo e observação gravada.
 - Teste 3: Baixa em lote de múltiplas cotas da mesma unidade.
+
+---
+
+## 7. Evoluções da Prestação de Contas e Padrões de UI
+
+### 7.1. Padronização Monetária (`CurrencyInput.vue` + `utils/masks.js`)
+- Todos os campos monetários (`R$`) do frontend foram padronizados com o componente reutilizável `frontend/src/components/ui/CurrencyInput.vue` e os helpers monetários centralizados em `frontend/src/utils/masks.js`.
+- O suporte a valores negativos (`allowNegative`) é habilitado exclusivamente nos campos de saldos bancários do período; os demais campos monetários bloqueiam valores negativos.
+
+### 7.2. Exclusão e Reinclusão de Conta Bancária por Período (`PeriodoSaldoConta`)
+- A configuração de saldos por período gerencia os vínculos de `PeriodoSaldoConta` sem apagar o cadastro global de `ContaBancaria` do condomínio.
+- O modal de período oferece remoção por período com faixa de **Desfazer** inline e reinclusão de contas já cadastradas no condomínio.
+- Todas as inclusões, atualizações e remoções de vínculo por período gravam trilha de auditoria (`AuditLog`) com `dados_anteriores` e `dados_novos`.
+- Períodos com status `FECHADO` ou `PUBLICADO`, bem como usuários sem permissão de edição (ex.: `CONSELHEIRO`), abrem em **modo somente leitura**, bloqueando mutações.
+
+### 7.3. Receitas Antecipadas e Saldo Bancário Conciliado
+- `ReceitaExtra` passou a contemplar os tipos `ALUGUEL_VAGA_ANTECIPADA` e `COTA_ANTECIPADA` (migration `financeiro/0017_alter_receitaextra_tipo.py`, apenas `AlterField` de `choices` sem DDL destrutivo e mantendo `SaldoPeriodo` intacto).
+- Lançamentos antecipados exigem vínculo com uma unidade e valor maior que zero (`> 0`), não entram em `total_receitas` nem em `saldo_mes`, e são somados na conciliação bancária:
+  - `total_saldo_conciliado = saldo_mes + total_antecipacoes` (espelho 1:1 entre Tela, PDF e Excel);
+  - `diferenca_saldo = total_saldo_conciliado - total_saldo_bancario`.

@@ -1,17 +1,71 @@
 import { defineStore } from "pinia"
-import apiClient, { API_BASE_URL } from "@/api/client"
+import apiClient, { API_BASE_URL, clearSessionAndRedirect } from "@/api/client"
 import axios from "axios"
+import { isJwtExpired } from "@/utils/jwt"
 
 let tokenSyncListenerRegistered = false
 
+function clearStoreSession(store) {
+  store.user = null
+  store.accessToken = null
+  store.refreshToken = null
+  store.activeProfile = null
+  store.activeCondominioId = null
+}
+
+function setApiClientAuthorization(token) {
+  const common = apiClient?.defaults?.headers?.common
+  if (!common) return
+  if (token) {
+    common.Authorization = `Bearer ${token}`
+  } else {
+    delete common.Authorization
+  }
+}
+
+function redirectToLoginIfNeeded() {
+  if (typeof window === "undefined") return
+  const { pathname } = window.location
+  if (pathname !== "/login" && pathname !== "/redefinir-senha") {
+    window.location.href = "/login"
+  }
+}
+
 function registerTokenSyncListener() {
   if (tokenSyncListenerRegistered || typeof window === "undefined") return
+
   window.addEventListener("auth:tokens-updated", (event) => {
     const store = useAuthStore()
     const { access, refresh } = event.detail || {}
     if (access) store.accessToken = access
     if (refresh) store.refreshToken = refresh
   })
+
+  window.addEventListener("auth:session-cleared", () => {
+    clearStoreSession(useAuthStore())
+  })
+
+  // Mantém esta aba sincronizada quando outra aba faz login, renova ou encerra a sessão.
+  window.addEventListener("storage", (event) => {
+    if (event.key === "access_token") {
+      const store = useAuthStore()
+      if (event.newValue) {
+        store.accessToken = event.newValue
+        setApiClientAuthorization(event.newValue)
+      } else if (event.newValue === null) {
+        clearStoreSession(store)
+        setApiClientAuthorization(null)
+        redirectToLoginIfNeeded()
+      }
+      return
+    }
+
+    if (event.key === "refresh_token") {
+      const store = useAuthStore()
+      store.refreshToken = event.newValue || null
+    }
+  })
+
   tokenSyncListenerRegistered = true
 }
 
@@ -177,6 +231,19 @@ export const useAuthStore = defineStore("auth", {
       localStorage.setItem("active_condominio_id", String(condominioId))
     },
 
+    checkSessionExpiration() {
+      const access = this.accessToken || localStorage.getItem("access_token")
+      const refresh = this.refreshToken || localStorage.getItem("refresh_token")
+      if (!access) return false
+
+      if (isJwtExpired(access) && (!refresh || isJwtExpired(refresh))) {
+        clearSessionAndRedirect("sessao_expirada")
+        return true
+      }
+
+      return false
+    },
+
     async logout() {
       const refresh = this.refreshToken || localStorage.getItem("refresh_token")
       if (refresh) {
@@ -192,6 +259,7 @@ export const useAuthStore = defineStore("auth", {
       localStorage.removeItem("user_data")
       localStorage.removeItem("active_profile")
       localStorage.removeItem("active_condominio_id")
+      setApiClientAuthorization(null)
     },
   },
 })
