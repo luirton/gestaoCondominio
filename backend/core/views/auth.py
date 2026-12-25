@@ -78,6 +78,7 @@ class LogoutView(APIView):
         },
     )
     def post(self, request):
+        setattr(getattr(request, "_request", request), "_skip_sliding_session", True)
         refresh_str = request.data.get("refresh")
         if not refresh_str:
             return Response(

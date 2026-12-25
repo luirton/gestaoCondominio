@@ -46,6 +46,7 @@ Fora do pacote `views/`:
 - `backend/core/email_utils.py`: monta a conexão SMTP do condomínio (ou fallback global) e valida o destino contra SSRF.
 - `backend/core/crypto.py`: criptografia Fernet das senhas SMTP com prefixo `enc:v1:`.
 - `backend/core/integrations.py`: ponte de hooks com o app `financeiro`.
+- `backend/core/middleware.py`: `SlidingSessionMiddleware`, responsável pela sessão deslizante de 30 minutos (`SESSION_IDLE_MINUTES=30`, com `JWT_ACCESS_MINUTES` e `JWT_REFRESH_MINUTES` herdando esse valor e `JWT_REFRESH_DAYS` descontinuado). A cada requisição autenticada válida, emite `X-Session-Access-Token` (exposto em `CORS_EXPOSE_HEADERS`) e define `Cache-Control: private, no-store` para evitar cache intermediário de tokens.
 - `backend/core/audit.py`: helper de auditoria desacoplado; usa `apps.get_model("financeiro", "AuditLog")` para não criar import circular.
 
 ### Compatibilidade de monkeypatch em `core.views`
@@ -76,6 +77,11 @@ As regras extraídas para `backend/financeiro/services/` são reexportadas pelo 
 | `email_prestacao.py` | `enviar_prestacao_email_condominos`, `obter_destinatarios_condominos_prestacao`, `extrair_mes_ano_prestacao`, `MESES_PT_NOMES` e helpers de HTML/texto. |
 
 `backend/financeiro/models.py` e `backend/financeiro/serializers.py` continuam monolíticos, assim como `backend/financeiro/cobranca_services.py`, que reúne cálculos de encargos, consolidação de inadimplência e execução de baixas.
+
+### Regras recentes de Prestação de Contas (`PeriodoSaldoConta` e Antecipações)
+
+- **Exclusão e reinclusão de conta por período (`PeriodoSaldoConta`):** a vinculação de contas bancárias em um período gerencia apenas os registros de `PeriodoSaldoConta`, preservando intacta a `ContaBancaria` global do condomínio. O fluxo suporta exclusão por período com desfazer inline, reinclusão de contas já cadastradas, registro em `AuditLog` com `dados_anteriores`/`dados_novos` e modo somente leitura para períodos `FECHADO`/`PUBLICADO` ou usuários sem permissão de edição.
+- **Receitas antecipadas e Saldo Bancário Conciliado:** `ReceitaExtra.tipo` inclui `ALUGUEL_VAGA_ANTECIPADA` e `COTA_ANTECIPADA` (migration `financeiro/0017_alter_receitaextra_tipo.py`, apenas `AlterField` de `choices` sem DDL destrutivo, mantendo `SaldoPeriodo` intacto). Esses lançamentos exigem unidade vinculada e valor maior que zero, ficam fora de `total_receitas` e `saldo_mes`, e são somados na conciliação como `total_saldo_conciliado = saldo_mes + total_antecipacoes` (espelho 1:1 entre Tela, PDF e Excel) com `diferenca_saldo = total_saldo_conciliado - total_saldo_bancario`.
 
 ## Mapa de `backend/financeiro/cobranca/` e da fachada `cobranca_views.py`
 

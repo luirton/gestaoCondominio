@@ -94,22 +94,19 @@
 
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <FormField label="Valor (R$)" id="despesa-valor" required>
-          <template #default="{ id, inputClass, describedBy, invalid }">
-            <div class="relative">
-              <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-ink-muted">R$</span>
-              <input
-                :id="id"
-                type="text"
-                inputmode="numeric"
-                :value="formatMoney(form.valor)"
-                :class="[inputClass, 'pl-9 font-semibold tabular-nums-money']"
-                :aria-describedby="describedBy"
-                :aria-invalid="invalid || undefined"
-                placeholder="0,00"
-                required
-                @input="onMoneyInput"
-              />
-            </div>
+          <template #default="{ id, describedBy, invalid }">
+            <CurrencyInput
+              v-model="form.valor"
+              :id="id"
+              :aria-describedby="describedBy"
+              :invalid="invalid"
+              size="md"
+              :nullable="false"
+              required
+              :allow-zero="true"
+              :min="0"
+              placeholder="0,00"
+            />
           </template>
         </FormField>
 
@@ -161,6 +158,7 @@ import { useToast } from "@/composables/useToast"
 import BaseModal from "@/components/ui/BaseModal.vue"
 import BaseButton from "@/components/ui/BaseButton.vue"
 import FormField from "@/components/ui/FormField.vue"
+import CurrencyInput from "@/components/ui/CurrencyInput.vue"
 
 const props = defineProps({
   modelValue: { type: Boolean, required: true },
@@ -215,23 +213,6 @@ function emptyForm() {
 
 const form = ref(emptyForm())
 
-function formatMoney(val) {
-  if (val === undefined || val === null || val === "") return "0,00"
-  return Number(val).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-}
-
-function onMoneyInput(event) {
-  const digits = event.target.value.replace(/\D/g, "")
-  if (!digits) {
-    form.value.valor = 0
-    event.target.value = "0,00"
-    return
-  }
-  const num = parseInt(digits, 10) / 100
-  form.value.valor = num
-  event.target.value = num.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-}
-
 function onFileChange(event) {
   const file = event.target.files?.[0] || null
   arquivo.value = file
@@ -276,9 +257,7 @@ async function salvar() {
     formData.append("descricao", form.value.descricao)
     formData.append("fornecedor", form.value.fornecedor || "")
     formData.append("numero_documento", form.value.numero_documento || "")
-    const valNumerico = typeof form.value.valor === "number"
-      ? form.value.valor
-      : parseFloat(String(form.value.valor).replace(/\./g, "").replace(",", ".")) || 0
+    const valNumerico = Number(form.value.valor) || 0
     formData.append("valor", valNumerico.toFixed(2))
     formData.append("data_pagamento", form.value.data_pagamento)
     if (arquivo.value) formData.append("comprovante", arquivo.value)

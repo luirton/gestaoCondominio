@@ -1119,6 +1119,38 @@
   <script>
     const { createApp, ref, computed, onMounted, onBeforeUnmount, nextTick } = Vue
 
+    function getJwtExpMs(rawToken) {
+      if (typeof rawToken !== "string" || rawToken.split(".").length !== 3) return null
+      try {
+        const segment = rawToken.split(".")[1]
+        const base64 = segment.replace(/-/g, "+").replace(/_/g, "/")
+        const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4)
+        const binary = atob(padded)
+        let json = binary
+        try {
+          json = decodeURIComponent(
+            Array.prototype.map
+              .call(binary, function (char) {
+                return "%" + ("00" + char.charCodeAt(0).toString(16)).slice(-2)
+              })
+              .join("")
+          )
+        } catch (_) {
+          json = binary
+        }
+        const payload = JSON.parse(json)
+        const exp = payload && payload.exp
+        if (typeof exp !== "number" || !isFinite(exp)) return null
+        const expMs = exp * 1000
+        return isFinite(expMs) ? expMs : null
+      } catch (_) {
+        return null
+      }
+    }
+
+    const adminSessionBridge = { token: null, user: null, loginError: null }
+    let adminSessionInterceptorInstalled = false
+
     const ICONES = {
       "zap": '<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>',
       "database": '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/>',
@@ -1167,8 +1199,26 @@
           return localDev ? "http://127.0.0.1:8000/api" : "/api"
         }
         const API_URL = resolveApiUrl()
-        const token = ref(localStorage.getItem("admin_root_token") || "")
-        const user = ref(JSON.parse(localStorage.getItem("admin_root_user") || "null"))
+        let savedToken = localStorage.getItem("admin_root_token") || ""
+        let savedUser = null
+        const savedExp = getJwtExpMs(savedToken)
+        if (savedToken && savedExp !== null && savedExp <= Date.now()) {
+          localStorage.removeItem("admin_root_token")
+          localStorage.removeItem("admin_root_refresh")
+          localStorage.removeItem("admin_root_user")
+          if (axios.defaults && axios.defaults.headers && axios.defaults.headers.common) {
+            delete axios.defaults.headers.common.Authorization
+          }
+          savedToken = ""
+        } else if (savedToken) {
+          try {
+            savedUser = JSON.parse(localStorage.getItem("admin_root_user") || "null")
+          } catch (_) {
+            savedUser = null
+          }
+        }
+        const token = ref(savedToken)
+        const user = ref(savedUser)
         const loading = ref(false)
         const saving = ref(false)
         const globalMsg = ref("")
@@ -1205,6 +1255,59 @@
 
         const loginForm = ref({ username: "", password: "" })
         const loginError = ref("")
+
+        adminSessionBridge.token = token
+        adminSessionBridge.user = user
+        adminSessionBridge.loginError = loginError
+
+        if (!adminSessionInterceptorInstalled) {
+          adminSessionInterceptorInstalled = true
+          axios.interceptors.response.use(
+            (response) => {
+              const renewed =
+                response.headers?.["x-session-access-token"] ||
+                response.headers?.get?.("x-session-access-token")
+              if (renewed) {
+                const storedToken = localStorage.getItem("admin_root_token") || ""
+                if (Boolean(adminSessionBridge.token?.value && storedToken)) {
+                  const currentToken = adminSessionBridge.token.value
+                  const currentExp = getJwtExpMs(currentToken)
+                  const candidateExp = getJwtExpMs(renewed)
+                  if (currentExp === null || candidateExp === null || candidateExp > currentExp) {
+                    adminSessionBridge.token.value = renewed
+                    localStorage.setItem("admin_root_token", renewed)
+                    if (axios.defaults && axios.defaults.headers && axios.defaults.headers.common) {
+                      axios.defaults.headers.common.Authorization = `Bearer ${renewed}`
+                    }
+                  }
+                }
+              }
+              return response
+            },
+            (error) => {
+              const url = error?.config?.url || ""
+              if (
+                error?.response?.status === 401 &&
+                !url.includes("/token/") &&
+                !url.includes("/auth/logout/")
+              ) {
+                if (adminSessionBridge.token) adminSessionBridge.token.value = ""
+                if (adminSessionBridge.user) adminSessionBridge.user.value = null
+                localStorage.removeItem("admin_root_token")
+                localStorage.removeItem("admin_root_refresh")
+                localStorage.removeItem("admin_root_user")
+                if (axios.defaults && axios.defaults.headers && axios.defaults.headers.common) {
+                  delete axios.defaults.headers.common.Authorization
+                }
+                if (adminSessionBridge.loginError) {
+                  adminSessionBridge.loginError.value =
+                    "Sessão expirada por inatividade (30 minutos). Faça login novamente."
+                }
+              }
+              return Promise.reject(error)
+            }
+          )
+        }
 
         const activeTab = ref("condominios")
         const items = ref([])
@@ -1840,6 +1943,9 @@
           localStorage.removeItem("admin_root_token")
           localStorage.removeItem("admin_root_refresh")
           localStorage.removeItem("admin_root_user")
+          if (axios.defaults && axios.defaults.headers && axios.defaults.headers.common) {
+            delete axios.defaults.headers.common.Authorization
+          }
         }
 
         const onFilterChange = () => {

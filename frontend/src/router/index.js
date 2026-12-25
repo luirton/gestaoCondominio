@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from "vue-router"
 import { useAuthStore } from "@/stores/auth"
+import { isJwtExpired } from "@/utils/jwt"
 
 import AppLayout from "@/layouts/AppLayout.vue"
 import LoginView from "@/views/LoginView.vue"
@@ -177,11 +178,54 @@ const router = createRouter({
   routes,
 })
 
+const SESSION_STORAGE_KEYS = [
+  "access_token",
+  "refresh_token",
+  "user_data",
+  "active_profile",
+  "active_condominio_id",
+]
+
+function getActiveAuthStore() {
+  try {
+    return useAuthStore()
+  } catch {
+    // Pinia pode não estar ativo em testes isolados do guard.
+    return null
+  }
+}
+
+function clearExpiredSession(authStore) {
+  SESSION_STORAGE_KEYS.forEach((key) => localStorage.removeItem(key))
+  try {
+    authStore?.$patch({
+      user: null,
+      accessToken: null,
+      refreshToken: null,
+      activeProfile: null,
+      activeCondominioId: null,
+    })
+  } catch {
+    // Ignora falha ao resetar a store quando o Pinia não está ativo.
+  }
+}
+
 // Route Guards
 router.beforeEach((to, from, next) => {
-  const authStore = useAuthStore()
+  const authStore = getActiveAuthStore()
   const token = localStorage.getItem("access_token")
-  const isAuthenticated = !!token
+  const accessExpired = isJwtExpired(token)
+  const refresh = localStorage.getItem("refresh_token")
+  const canRefresh = Boolean(refresh) && !isJwtExpired(refresh)
+
+  if (token && accessExpired && !canRefresh) {
+    clearExpiredSession(authStore)
+    if (to.meta.requiresAuth) {
+      return next({ path: "/login", query: { motivo: "sessao_expirada" } })
+    }
+  }
+
+  const isAuthenticated = Boolean(token) && (!accessExpired || canRefresh)
 
   if (to.meta.guestOnly && isAuthenticated) {
     return next({ path: "/" })
@@ -193,10 +237,10 @@ router.beforeEach((to, from, next) => {
 
   // Verifica permissão por perfil (Role-Based Access Control)
   if (to.meta.allowedRoles && isAuthenticated) {
-    const currentRole = authStore.currentRole
-    const isSuperUser = authStore.user?.is_superuser
+    const currentRole = authStore?.currentRole
+    const isSuperUser = authStore?.user?.is_superuser
     // Superusuário só ignora allowedRoles quando não estiver simulando um perfil restrito no seletor "Alternar Visão"
-    if (isSuperUser && (!authStore.activeProfile || ["SINDICO", "SUBSINDICO"].includes(currentRole))) {
+    if (isSuperUser && (!authStore?.activeProfile || ["SINDICO", "SUBSINDICO"].includes(currentRole))) {
       return next()
     }
 

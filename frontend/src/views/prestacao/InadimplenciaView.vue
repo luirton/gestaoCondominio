@@ -409,7 +409,7 @@ const formNovoDebito = ref({
   unidade: "",
   tipo_lancamento: "COTA",
   data_vencimento: "",
-  valor_titulo: "",
+  valor_titulo: null,
   descricao: "",
   observacao: "",
 })
@@ -420,7 +420,7 @@ const abrirModalNovoDebito = async () => {
     unidade: "",
     tipo_lancamento: "COTA",
     data_vencimento: "",
-    valor_titulo: "",
+    valor_titulo: null,
     descricao: "",
     observacao: "",
   }
@@ -435,8 +435,13 @@ const abrirModalNovoDebito = async () => {
 }
 
 const salvarNovoDebito = async () => {
-  if (!formNovoDebito.value.unidade || !formNovoDebito.value.data_vencimento || !formNovoDebito.value.valor_titulo) {
+  const valorTitulo = formNovoDebito.value.valor_titulo
+  if (!formNovoDebito.value.unidade || !formNovoDebito.value.data_vencimento) {
     erroNovoDebito.value = "Preencha unidade, data de vencimento e valor."
+    return
+  }
+  if (valorTitulo == null || !Number.isFinite(Number(valorTitulo)) || Number(valorTitulo) <= 0) {
+    erroNovoDebito.value = "Informe um valor maior que zero para o título."
     return
   }
   salvandoNovoDebito.value = true
@@ -449,7 +454,7 @@ const salvarNovoDebito = async () => {
       tipo_lancamento: formNovoDebito.value.tipo_lancamento,
       mes_referencia: mesRef,
       data_vencimento: formNovoDebito.value.data_vencimento,
-      valor_titulo: formNovoDebito.value.valor_titulo,
+      valor_titulo: Number(Number(valorTitulo).toFixed(2)),
       descricao: formNovoDebito.value.descricao?.trim() || "",
       observacao: formNovoDebito.value.observacao?.trim() || "",
       status: "PENDENTE",
@@ -833,7 +838,7 @@ const abrirModalBaixaIndividual = (it) => {
   cotasParaBaixa.value = [it]
   formBaixa.value = {
     data_pagamento: new Date().toISOString().split("T")[0],
-    valor_pago: parseFloat(it.total),
+    valor_pago: Number(parseFloat(it.total) || 0),
     observacao: "",
     comprovante: null,
   }
@@ -849,7 +854,7 @@ const abrirModalBaixaLote = () => {
   const total = itens.reduce((acc, it) => acc + (parseFloat(it.total) || 0), 0)
   formBaixa.value = {
     data_pagamento: new Date().toISOString().split("T")[0],
-    valor_pago: parseFloat(total.toFixed(2)),
+    valor_pago: Number(total.toFixed(2)),
     observacao: "",
     comprovante: null,
   }
@@ -868,13 +873,13 @@ const confirmarBaixa = async () => {
       if (formBaixa.value.comprovante) {
         payload = new FormData()
         payload.append("data_pagamento", formBaixa.value.data_pagamento)
-        payload.append("valor_pago", formBaixa.value.valor_pago)
+        payload.append("valor_pago", Number(formBaixa.value.valor_pago || 0).toFixed(2))
         payload.append("observacao", formBaixa.value.observacao || "")
         payload.append("comprovante", formBaixa.value.comprovante)
       } else {
         payload = {
           data_pagamento: formBaixa.value.data_pagamento,
-          valor_pago: formBaixa.value.valor_pago,
+          valor_pago: Number(Number(formBaixa.value.valor_pago || 0).toFixed(2)),
           observacao: formBaixa.value.observacao,
         }
       }

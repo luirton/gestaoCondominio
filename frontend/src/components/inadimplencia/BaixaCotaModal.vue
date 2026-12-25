@@ -49,16 +49,18 @@
         required
         hint="Editável se houver desconto."
       >
-        <template #default="{ id, inputClass, describedBy, invalid }">
-          <input
-            :id="id"
+        <template #default="{ id, describedBy, invalid }">
+          <CurrencyInput
             v-model="form.valor_pago"
-            type="number"
-            step="0.01"
-            required
-            :class="[inputClass, 'font-bold tabular-nums-money']"
+            :id="id"
             :aria-describedby="describedBy"
-            :aria-invalid="invalid || undefined"
+            :invalid="invalid"
+            size="md"
+            :nullable="false"
+            required
+            :allow-zero="true"
+            :min="0"
+            placeholder="0,00"
           />
         </template>
       </FormField>
@@ -132,6 +134,7 @@ import { AlertTriangle, Landmark } from "lucide-vue-next"
 import BaseModal from "@/components/ui/BaseModal.vue"
 import BaseButton from "@/components/ui/BaseButton.vue"
 import FormField from "@/components/ui/FormField.vue"
+import CurrencyInput from "@/components/ui/CurrencyInput.vue"
 
 const props = defineProps({
   modelValue: { type: Boolean, required: true },

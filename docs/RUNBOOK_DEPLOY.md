@@ -66,13 +66,15 @@ Além das variáveis de banco e da chave SMTP, confira na Vercel (Settings > Env
 | `PUBLIC_BASE_URL` | Opcional; quando definida, tem prioridade na formação dos links públicos de boletos e avisos. |
 | `SMTP_ENCRYPTION_KEY` | Obrigatória em produção para o fluxo SMTP criptografado. |
 | `EMAIL_*`, `DEFAULT_FROM_EMAIL`, `EMAIL_TIMEOUT` | Fallback global de e-mail; o SMTP por condomínio cadastrado no painel tem prioridade. |
-| `JWT_ACCESS_MINUTES`, `JWT_REFRESH_DAYS` | Opcionais; padrões de 15 minutos e 7 dias. |
+| `SESSION_IDLE_MINUTES` | Opcional; padrão `30` minutos para sessão deslizante (`JWT_ACCESS_MINUTES` e `JWT_REFRESH_MINUTES` herdam esse valor). Remova `JWT_REFRESH_DAYS` da Vercel, pois foi descontinuada. |
 | `PUBLIC_PDF_LINK_EXPIRY_DAYS` | Opcional; validade padrão dos links públicos é 15 dias. |
 | `LOG_LEVEL` | Opcional; padrão `INFO`. |
 | `SENTRY_DSN`, `SENTRY_TRACES_SAMPLE_RATE` | Opcionais para observabilidade. |
 | `ENABLE_API_DOCS`, `ENABLE_DJANGO_ADMIN` | Desligados por padrão em produção; só habilite com decisão explícita. |
 
 `ENABLE_LOCAL_DB_SWITCHER` não tem efeito em produção: a settings só o ativa quando `not IS_PRODUCTION`, `DEBUG=True` e `not IS_TESTING`. As rotas `api/system/database/*` só existem com esse switcher ligado.
+
+**Sessão deslizante (30 minutos):** `core.middleware.SlidingSessionMiddleware` renova a sessão a cada requisição autenticada válida emitindo o header `X-Session-Access-Token` (exposto via `CORS_EXPOSE_HEADERS`) e aplicando `Cache-Control: private, no-store` nas respostas com renovação de token. Certifique-se de remover `JWT_REFRESH_DAYS` do painel da Vercel e usar `SESSION_IDLE_MINUTES=30` (ou o padrão implícito).
 
 ### 1.5 Onde ficam os segredos
 
@@ -96,7 +98,7 @@ Exporte um backup lógico do banco de produção pelo painel ou CLI oficial do T
 
 ### Passo 2: configure as variáveis de ambiente na Vercel
 
-Cadastre ou confira todas as variáveis da seção 1.4 no escopo de produção, principalmente `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `SMTP_ENCRYPTION_KEY`, `SECRET_KEY`, `ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS` e `FRONTEND_BASE_URL`. Se já existirem senhas SMTP criptografadas no banco, reutilize a chave que as criptografou; não gere uma nova.
+Cadastre ou confira todas as variáveis da seção 1.4 no escopo de produção, principalmente `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `SMTP_ENCRYPTION_KEY`, `SECRET_KEY`, `ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS` e `FRONTEND_BASE_URL`. Confirme também `SESSION_IDLE_MINUTES=30` (opcional, padrão 30) e remova a variável legada `JWT_REFRESH_DAYS` caso ainda esteja cadastrada. Se já existirem senhas SMTP criptografadas no banco, reutilize a chave que as criptografou; não gere uma nova.
 
 ### Passo 3: confirme as migrações pendentes contra o Turso de produção
 
@@ -118,6 +120,7 @@ Confira que a saída corresponde ao banco Turso de produção e anote as migraç
 - `financeiro.0014_saldoperiodo_saldos_contas_snapshot`: criação/adição de estruturas de saldo por período e snapshot de contas.
 - `financeiro.0015_backfill_periodo_saldo_conta`: backfill de `PeriodoSaldoConta` a partir de saldos anteriores, com reverso noop.
 - `financeiro.0016_alter_periodosaldoconta_options_and_more`: ajustes finais de opções e campos de `PeriodoSaldoConta`.
+- `financeiro.0017_alter_receitaextra_tipo` (`financeiro/0017_alter_receitaextra_tipo.py`): apenas `AlterField` de `choices` em `ReceitaExtra.tipo` para incluir `ALUGUEL_VAGA_ANTECIPADA` e `COTA_ANTECIPADA`, sem DDL destrutivo e mantendo `SaldoPeriodo` intacto.
 
 ### Passo 4: aplique as migrações
 

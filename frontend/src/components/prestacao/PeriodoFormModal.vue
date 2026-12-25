@@ -7,7 +7,15 @@
     :persistent="saving"
     @update:model-value="onUpdateModelValue"
   >
-    <form id="periodo-form" class="space-y-6" novalidate @submit.prevent="emit('submit')">
+    <form id="periodo-form" class="space-y-6" novalidate @submit.prevent="onSubmit">
+      <div
+        v-if="isReadOnly"
+        class="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-surface-subtle p-3 text-xs text-ink-body"
+      >
+        <Lock class="h-4 w-4 shrink-0 text-ink-muted mt-0.5" aria-hidden="true" />
+        <span>{{ bannerSomenteLeitura }}</span>
+      </div>
+
       <!-- Campo Condomínio Vinculado -->
       <div class="rounded-xl border border-surface-border bg-surface-subtle p-3">
         <FormField label="Condomínio" id="periodo-condominio" required>
@@ -18,6 +26,7 @@
                 :id="id"
                 v-model="form.condominio"
                 :class="[inputClass, 'pl-9 font-bold']"
+                :disabled="isReadOnly"
                 :aria-describedby="describedBy"
                 :aria-invalid="invalid || undefined"
                 required
@@ -52,11 +61,12 @@
                   type="month"
                   :value="seletorMesAno"
                   :class="[inputClass, 'font-bold text-indigo-900']"
+                  :disabled="isReadOnly"
                   @input="onSeletorMesAnoInput($event.target.value)"
                 />
               </template>
             </FormField>
-            <BaseButton variant="primary" size="sm" @click="emit('mes-ano-change')">
+            <BaseButton variant="primary" size="sm" :disabled="isReadOnly" @click="emit('mes-ano-change')">
               Preencher
             </BaseButton>
           </div>
@@ -75,6 +85,7 @@
                 :id="id"
                 v-model="form.mes_referencia_rotulo"
                 type="text"
+                :disabled="isReadOnly"
                 :class="[inputClass, 'font-bold']"
                 :aria-describedby="describedBy"
                 :aria-invalid="invalid || undefined"
@@ -90,6 +101,7 @@
                 :id="id"
                 v-model="form.mes_referencia"
                 type="date"
+                :disabled="isReadOnly"
                 :class="inputClass"
                 :aria-describedby="describedBy"
                 :aria-invalid="invalid || undefined"
@@ -105,6 +117,7 @@
                 :id="id"
                 v-model="form.data_vencimento"
                 type="date"
+                :disabled="isReadOnly"
                 :class="inputClass"
                 :aria-describedby="describedBy"
                 :aria-invalid="invalid || undefined"
@@ -119,6 +132,7 @@
                 :id="id"
                 v-model="form.data_inicio_prestacao"
                 type="date"
+                :disabled="isReadOnly"
                 :class="inputClass"
                 :aria-describedby="describedBy"
                 :aria-invalid="invalid || undefined"
@@ -133,6 +147,7 @@
                 :id="id"
                 v-model="form.data_fim_prestacao"
                 type="date"
+                :disabled="isReadOnly"
                 :class="inputClass"
                 :aria-describedby="describedBy"
                 :aria-invalid="invalid || undefined"
@@ -147,6 +162,7 @@
                 :id="id"
                 v-model="form.data_saldo_bancario"
                 type="date"
+                :disabled="isReadOnly"
                 :class="inputClass"
                 :aria-describedby="describedBy"
               />
@@ -159,6 +175,7 @@
                 :id="id"
                 v-model="form.mes_prox_vencimento"
                 type="text"
+                :disabled="isReadOnly"
                 :class="inputClass"
                 :aria-describedby="describedBy"
                 placeholder="Ex: OUTUBRO"
@@ -172,6 +189,7 @@
                 :id="id"
                 v-model="form.data_prox_vencimento"
                 type="date"
+                :disabled="isReadOnly"
                 :class="inputClass"
                 :aria-describedby="describedBy"
               />
@@ -187,21 +205,20 @@
         </h4>
         <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
           <FormField label="Valor Padrão da Cota" id="periodo-cota-padrao" required>
-            <template #default="{ id, inputClass, describedBy, invalid }">
-              <div class="relative">
-                <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-ink-muted">R$</span>
-                <input
-                  :id="id"
-                  type="text"
-                  inputmode="numeric"
-                  :value="formatMoney(form.valor_cota_padrao)"
-                  :class="[inputClass, 'pl-9 font-bold tabular-nums-money']"
-                  :aria-describedby="describedBy"
-                  :aria-invalid="invalid || undefined"
-                  required
-                  @input="onMoneyInput($event, form, 'valor_cota_padrao')"
-                />
-              </div>
+            <template #default="{ id, describedBy, invalid }">
+              <CurrencyInput
+                v-model="form.valor_cota_padrao"
+                :id="id"
+                :aria-describedby="describedBy"
+                :invalid="invalid"
+                size="md"
+                :nullable="false"
+                required
+                :allow-zero="true"
+                :min="0"
+                :readonly="isReadOnly"
+                placeholder="0,00"
+              />
             </template>
           </FormField>
 
@@ -210,20 +227,19 @@
             id="periodo-cota-extra"
             :hint="form.cota_extra ? `Cota total somada: R$ ${formatMoney((Number(form.valor_cota_padrao) || 0) + (Number(form.cota_extra) || 0))}` : ''"
           >
-            <template #default="{ id, inputClass, describedBy }">
-              <div class="relative">
-                <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-ink-muted">R$</span>
-                <input
-                  :id="id"
-                  type="text"
-                  inputmode="numeric"
-                  :value="form.cota_extra != null ? formatMoney(form.cota_extra) : ''"
-                  :class="[inputClass, 'pl-9 font-bold tabular-nums-money']"
-                  :aria-describedby="describedBy"
-                  placeholder="0,00 (Opcional)"
-                  @input="onMoneyInputNullable($event, form, 'cota_extra')"
-                />
-              </div>
+            <template #default="{ id, describedBy, invalid }">
+              <CurrencyInput
+                v-model="form.cota_extra"
+                :id="id"
+                :aria-describedby="describedBy"
+                :invalid="invalid"
+                size="md"
+                nullable
+                :allow-zero="true"
+                :min="0"
+                :readonly="isReadOnly"
+                placeholder="0,00 (Opcional)"
+              />
             </template>
           </FormField>
         </div>
@@ -242,6 +258,7 @@
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <BaseButton
+              v-if="!isReadOnly"
               variant="secondary"
               size="xs"
               :loading="loadingSaldosAnt"
@@ -253,7 +270,20 @@
             </BaseButton>
 
             <BaseButton
-              v-if="canCreateConta"
+              v-if="!isReadOnly && contasDisponiveis.length > 0"
+              variant="secondary"
+              size="xs"
+              class="border-brand-200 bg-brand-50 text-brand-700 hover:bg-brand-100"
+              :aria-expanded="incluirExpandido ? 'true' : 'false'"
+              aria-controls="incluir-conta-inline"
+              @click="incluirExpandido = !incluirExpandido"
+            >
+              <template #icon-left><ListPlus class="h-3.5 w-3.5" aria-hidden="true" /></template>
+              Incluir conta existente ({{ contasDisponiveis.length }})
+            </BaseButton>
+
+            <BaseButton
+              v-if="!isReadOnly && canCreateConta"
               variant="secondary"
               size="xs"
               class="border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
@@ -266,13 +296,63 @@
             </BaseButton>
 
             <span
-              v-else-if="isSubSindico"
+              v-else-if="!isReadOnly && isSubSindico"
               class="inline-flex items-center gap-1 rounded-lg border border-surface-border bg-surface-subtle px-2.5 py-1.5 text-[11px] font-medium text-ink-muted"
               title="Apenas o Síndico pode cadastrar novas contas bancárias"
             >
               <Lock class="h-3.5 w-3.5" aria-hidden="true" />
               Contas Bancárias (Edição Síndico)
             </span>
+          </div>
+        </div>
+
+        <div
+          v-if="!isReadOnly && incluirExpandido && contasDisponiveis.length > 0"
+          id="incluir-conta-inline"
+          class="mb-3 flex flex-col gap-2.5 rounded-xl border border-brand-200 bg-brand-50/60 p-3 sm:flex-row sm:items-end"
+        >
+          <FormField label="Conta cadastrada no condomínio" id="periodo-incluir-conta" class="flex-1">
+            <template #default="{ id, inputClass, describedBy }">
+              <select
+                :id="id"
+                v-model="contaParaIncluirId"
+                :class="inputClass"
+                :aria-describedby="describedBy"
+              >
+                <option :value="null" disabled>Selecione uma conta...</option>
+                <option v-for="c in contasDisponiveis" :key="c.id" :value="c.id">
+                  {{ c.descricao }} — {{ c.banco_nome }} ({{ c.tipo_display }})
+                </option>
+              </select>
+            </template>
+          </FormField>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <BaseButton
+              variant="primary"
+              size="sm"
+              :disabled="!contaParaIncluirId"
+              @click="onIncluirConta"
+            >
+              Incluir
+            </BaseButton>
+            <BaseButton
+              v-if="contasDisponiveis.length > 1"
+              variant="secondary"
+              size="sm"
+              @click="onIncluirTodas"
+            >
+              Incluir todas
+            </BaseButton>
+            <BaseButton
+              variant="ghost"
+              size="xs"
+              icon-only
+              aria-label="Recolher inclusão de conta existente"
+              @click="incluirExpandido = false"
+            >
+              <template #icon-left><X class="h-4 w-4" aria-hidden="true" /></template>
+            </BaseButton>
           </div>
         </div>
 
@@ -286,12 +366,21 @@
                   <th scope="col" class="p-3">Tipo de Conta</th>
                   <th scope="col" class="w-44 p-3 text-right">Saldo Anterior (R$)</th>
                   <th scope="col" class="w-44 p-3 text-right">Saldo Final Bancário (R$)</th>
+                  <th v-if="!isReadOnly" scope="col" class="w-14 p-3 text-center">Ações</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-100">
                 <tr v-if="saldosContasForm.length === 0">
-                  <td colspan="4" class="p-4 text-center text-ink-muted">
-                    Nenhuma conta cadastrada. Use "Cadastrar Tipo de Conta" acima.
+                  <td :colspan="isReadOnly ? 4 : 5" class="p-5 text-center text-xs text-ink-muted">
+                    <template v-if="contasDisponiveis.length > 0">
+                      Nenhuma conta vinculada a este período.<template v-if="!isReadOnly"> Use "Incluir conta existente" acima para adicionar uma conta do condomínio.</template>
+                    </template>
+                    <template v-else-if="totalContasCondominio === 0">
+                      Nenhuma conta bancária cadastrada para este condomínio.<template v-if="canCreateConta && !isReadOnly"> Use "Cadastrar Tipo de Conta" acima para começar.</template><template v-else> Solicite ao síndico o cadastro.</template>
+                    </template>
+                    <template v-else>
+                      Nenhuma conta vinculada a este período.
+                    </template>
                   </td>
                 </tr>
                 <tr v-for="item in saldosContasForm" :key="item.conta" class="hover:bg-surface-subtle/70">
@@ -305,30 +394,41 @@
                     </span>
                   </td>
                   <td class="p-3 text-right">
-                    <div class="relative">
-                      <span class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] font-medium text-ink-muted">R$</span>
-                      <input
-                        type="text"
-                        inputmode="numeric"
-                        :value="formatMoney(item.saldo_anterior)"
-                        :aria-label="`Saldo anterior — ${item.descricao}`"
-                        class="w-full rounded-lg border border-surface-border bg-white py-1.5 pl-8 pr-2 text-right text-xs font-bold tabular-nums-money text-ink-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600"
-                        @input="onMoneyInput($event, item, 'saldo_anterior')"
-                      />
-                    </div>
+                    <CurrencyInput
+                      v-model="item.saldo_anterior"
+                      size="sm"
+                      align="right"
+                      :nullable="false"
+                      :allow-zero="true"
+                      :allow-negative="true"
+                      :readonly="isReadOnly"
+                      :aria-label="`Saldo anterior — ${item.descricao}`"
+                    />
                   </td>
                   <td class="p-3 text-right">
-                    <div class="relative">
-                      <span class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] font-medium text-ink-muted">R$</span>
-                      <input
-                        type="text"
-                        inputmode="numeric"
-                        :value="formatMoney(item.saldo_final)"
-                        :aria-label="`Saldo final bancário — ${item.descricao}`"
-                        class="w-full rounded-lg border border-surface-border bg-white py-1.5 pl-8 pr-2 text-right text-xs font-bold tabular-nums-money text-ink-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600"
-                        @input="onMoneyInput($event, item, 'saldo_final')"
-                      />
-                    </div>
+                    <CurrencyInput
+                      v-model="item.saldo_final"
+                      size="sm"
+                      align="right"
+                      :nullable="false"
+                      :allow-zero="true"
+                      :allow-negative="true"
+                      :readonly="isReadOnly"
+                      :aria-label="`Saldo final bancário — ${item.descricao}`"
+                    />
+                  </td>
+                  <td v-if="!isReadOnly" class="p-3">
+                    <BaseButton
+                      variant="ghost"
+                      size="xs"
+                      icon-only
+                      class="min-h-[36px] min-w-[36px] sm:min-h-[32px] sm:min-w-[32px] text-ink-muted hover:bg-rose-50 hover:text-rose-700 focus-visible:outline-rose-600"
+                      :aria-label="`Remover conta ${item.descricao} deste período`"
+                      title="Remove apenas deste período (a conta continua cadastrada no condomínio)"
+                      @click="emit('remover-conta', item.conta)"
+                    >
+                      <template #icon-left><Trash2 class="h-4 w-4" aria-hidden="true" /></template>
+                    </BaseButton>
                   </td>
                 </tr>
               </tbody>
@@ -343,13 +443,37 @@
                   <td class="p-3 text-right text-sm tabular-nums-money text-blue-700">
                     R$ {{ formatMoney(totalSaldoFinalCalculado) }}
                   </td>
+                  <td v-if="!isReadOnly" class="p-3"></td>
                 </tr>
               </tfoot>
             </table>
           </div>
         </div>
 
+        <div
+          v-if="!isReadOnly && ultimaContaRemovida"
+          role="status"
+          aria-live="polite"
+          class="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/90 px-3 py-2 text-xs text-amber-900"
+        >
+          <span class="flex items-start gap-2">
+            <Info class="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+            <span>
+              Conta "{{ ultimaContaRemovida.descricao }}" removida deste período. A alteração só será gravada ao clicar em "Salvar Período".
+            </span>
+          </span>
+          <BaseButton
+            variant="ghost"
+            size="xs"
+            class="font-bold text-amber-900 underline hover:bg-amber-100"
+            @click="emit('desfazer-remocao-conta')"
+          >
+            Desfazer
+          </BaseButton>
+        </div>
+
         <ContaBancariaInlineForm
+          v-if="!isReadOnly"
           v-model="contaExpandida"
           class="mt-3"
           :condominio-id="form.condominio"
@@ -373,6 +497,7 @@
           <div class="flex flex-wrap items-center gap-2">
             <select
               v-if="sindicosAtivos.length > 1"
+              :disabled="isReadOnly"
               :aria-label="`Selecionar síndico responsável pela assinatura (${sindicosAtivos.length} disponíveis)`"
               class="rounded-md border border-blue-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-ink-body focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600"
               @change="emit('select-sindico', $event.target.value)"
@@ -390,6 +515,7 @@
               variant="secondary"
               size="xs"
               class="border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100"
+              :disabled="isReadOnly"
               title="Sincroniza automaticamente o nome e CPF do síndico ativo no condomínio"
               @click="emit('sync-sindico')"
             >
@@ -449,20 +575,24 @@
     </form>
 
     <template #footer>
-      <BaseButton variant="secondary" :disabled="saving" @click="fechar">Cancelar</BaseButton>
-      <BaseButton variant="primary" type="submit" form="periodo-form" :loading="saving">
-        Salvar Período
-      </BaseButton>
+      <BaseButton v-if="isReadOnly" variant="secondary" @click="fechar">Fechar</BaseButton>
+      <template v-else>
+        <BaseButton variant="secondary" :disabled="saving" @click="fechar">Cancelar</BaseButton>
+        <BaseButton variant="primary" type="submit" form="periodo-form" :loading="saving">
+          Salvar Período
+        </BaseButton>
+      </template>
     </template>
   </BaseModal>
 </template>
 
 <script setup>
 import { computed, ref, watch } from "vue"
-import { Building2, Calendar, Lock, Plus, RefreshCw } from "lucide-vue-next"
+import { Building2, Calendar, Info, ListPlus, Lock, Plus, RefreshCw, Trash2, X } from "lucide-vue-next"
 import BaseModal from "@/components/ui/BaseModal.vue"
 import BaseButton from "@/components/ui/BaseButton.vue"
 import FormField from "@/components/ui/FormField.vue"
+import CurrencyInput from "@/components/ui/CurrencyInput.vue"
 import ContaBancariaInlineForm from "@/components/prestacao/ContaBancariaInlineForm.vue"
 
 const props = defineProps({
@@ -480,6 +610,10 @@ const props = defineProps({
   contaError: { type: String, default: "" },
   canCreateConta: { type: Boolean, default: false },
   isSubSindico: { type: Boolean, default: false },
+  contasDisponiveis: { type: Array, default: () => [] },
+  ultimaContaRemovida: { type: Object, default: null },
+  canEditPeriodo: { type: Boolean, default: true },
+  totalContasCondominio: { type: Number, default: 0 },
 })
 const emit = defineEmits([
   "update:modelValue",
@@ -492,9 +626,28 @@ const emit = defineEmits([
   "sync-sindico",
   "select-sindico",
   "criar-conta",
+  "remover-conta",
+  "desfazer-remocao-conta",
+  "incluir-conta",
+  "incluir-todas-contas",
 ])
 
 const contaExpandida = ref(false)
+const incluirExpandido = ref(false)
+const contaParaIncluirId = ref(null)
+
+const isReadOnly = computed(() => !props.canEditPeriodo)
+const bannerSomenteLeitura = computed(() => {
+  if (props.editingId && ["FECHADO", "PUBLICADO"].includes(props.form?.status)) {
+    return `Período com status ${props.form.status} em modo somente leitura. Para editar parâmetros, saldos ou contas, reabra o período na tela de Prestação.`
+  }
+  return "Seu perfil possui acesso somente leitura para configuração de períodos."
+})
+
+function resetInclusaoInline() {
+  incluirExpandido.value = false
+  contaParaIncluirId.value = null
+}
 
 watch(
   () => props.savingConta,
@@ -503,13 +656,44 @@ watch(
   }
 )
 
+watch(
+  () => props.contasDisponiveis.length,
+  (total) => {
+    if (total === 0) resetInclusaoInline()
+  }
+)
+
+watch(
+  () => props.modelValue,
+  (aberto) => {
+    if (!aberto) {
+      resetInclusaoInline()
+      contaExpandida.value = false
+    }
+  }
+)
+
+watch(isReadOnly, (somenteLeitura) => {
+  if (somenteLeitura) {
+    resetInclusaoInline()
+    contaExpandida.value = false
+  }
+})
+
+function onSubmit() {
+  if (isReadOnly.value) return
+  emit("submit")
+}
+
 function onUpdateModelValue(value) {
   if (props.saving) return
+  if (!value) resetInclusaoInline()
   emit("update:modelValue", value)
 }
 
 function fechar() {
   if (props.saving) return
+  resetInclusaoInline()
   emit("update:modelValue", false)
 }
 
@@ -522,33 +706,20 @@ function onContaSubmit(payload) {
   emit("criar-conta", payload)
 }
 
+function onIncluirConta() {
+  if (!contaParaIncluirId.value) return
+  emit("incluir-conta", contaParaIncluirId.value)
+  contaParaIncluirId.value = null
+}
+
+function onIncluirTodas() {
+  emit("incluir-todas-contas")
+  contaParaIncluirId.value = null
+}
+
 function formatMoney(val) {
   if (val === undefined || val === null || val === "") return "0,00"
   return Number(val).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-}
-
-function onMoneyInput(e, targetObj, key) {
-  let val = e.target.value.replace(/\D/g, "")
-  if (!val) {
-    targetObj[key] = 0
-    e.target.value = "0,00"
-    return
-  }
-  let num = parseInt(val, 10) / 100
-  targetObj[key] = num
-  e.target.value = num.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-}
-
-function onMoneyInputNullable(e, targetObj, key) {
-  let val = e.target.value.replace(/\D/g, "")
-  if (!val) {
-    targetObj[key] = null
-    e.target.value = ""
-    return
-  }
-  let num = parseInt(val, 10) / 100
-  targetObj[key] = num
-  e.target.value = num.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
 const totalSaldoAnteriorCalculado = computed(() => {

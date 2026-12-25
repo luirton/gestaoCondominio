@@ -150,4 +150,31 @@ describe("precisão monetária da pré-visualização", () => {
     })
     expect(r.totalCotasRegulares).toBe(480)
   })
+
+  it("exclui antecipações das receitas do mês, soma em totalAntecipacoes/totalSaldoConciliado e concilia diferencaSaldo", () => {
+    const r = calcularTotaisPrestacao({
+      cotas: [{ data_pagamento: "2026-12-05", cota: 500, valor_titulo: 500 }],
+      receitasExtras: [
+        { tipo: "ALUGUEL_VAGA", valor: 100 },
+        { tipo: "RENDIMENTO_CDB", valor: 25.5 },
+        { tipo: "ALUGUEL_VAGA_ANTECIPADA", valor: 200 },
+        { tipo: "ALUGUEL_VAGA_ANTECIPADA", valor: 100 },
+        { tipo: "COTA_ANTECIPADA", valor: 500 },
+      ],
+      despesas: [{ tipo: "FIXA", valor: 225.5 }],
+      saldoAnteriorCC: 1000,
+      totalSaldoBancario: 2200,
+    })
+
+    expect(r.totalCotasRegulares).toBe(500)
+    expect(r.totalReceitasExtras).toBe(125.5)
+    expect(r.totalReceitas).toBe(625.5)
+    expect(r.subtotal).toBe(1625.5)
+    expect(r.saldoMes).toBe(1400)
+    expect(r.totalAluguelVagaAntecipada).toBe(300)
+    expect(r.totalCotasAntecipadas).toBe(500)
+    expect(r.totalAntecipacoes).toBe(800)
+    expect(r.totalSaldoConciliado).toBe(2200)
+    expect(r.diferencaSaldo).toBe(0)
+  })
 })

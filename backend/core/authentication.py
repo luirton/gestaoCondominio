@@ -27,6 +27,15 @@ class SwitchableDBJWTAuthentication(JWTAuthentication):
       no banco `local`, permite que o Super Admin continue autenticado para operar/migrar/popular o banco!
     """
 
+    def authenticate(self, request):
+        result = super().authenticate(request)
+        if result is not None:
+            user, validated_token = result
+            raw_request = getattr(request, "_request", request)
+            raw_request._sliding_jwt_token = validated_token
+            raw_request._sliding_jwt_user = user
+        return result
+
     def get_user(self, validated_token):
         try:
             return super().get_user(validated_token)

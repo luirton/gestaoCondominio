@@ -95,13 +95,13 @@ Para reproduzir o CI completo, incluindo `DJANGO_TESTING=1`, checagem de deploy,
 
 ## 🚀 Destaques e Funcionalidades
 
-- **Autenticação JWT Segura:** Tokens de acesso e refresh via `SimpleJWT` com interceptação e renovação automática no frontend.
+- **Autenticação JWT Segura com Sessão Deslizante:** Tokens de acesso e refresh via `SimpleJWT` com sessão deslizante de 30 minutos (`SESSION_IDLE_MINUTES=30`), renovação automática por `X-Session-Access-Token` e sincronização entre abas no frontend.
 - **Isolamento por Condomínio:** Headers customizados (`X-Condominio-Id`) e validação rigorosa no backend garantem que síndicos e funcionários acessem exclusivamente os dados do seu condomínio ativo.
 - **Super Painel Global:** Interface autônoma e leve para o administrador geral cadastrar novos condomínios e gerenciar a base sem restrições.
 - **Auto-Cadastro de Morador:** Fluxo de primeiro acesso na tela de login validando o CPF diretamente contra a base de moradores pré-cadastrada pela administração predial, com disparo automático de e-mail de confirmação.
 - **Preparado para o Módulo Financeiro:** Unidades com validação de responsável legal/financeiro único e entidades prontas para cobranças, boletos e rateios.
 - **Módulo de Prestação de Contas (100% Integrado):** Gestão orçamentária mensal com cálculo rigoroso de balancete, fechamento imutável com snapshots, conciliação com extrato bancário, observação automática da diferença de cotas, exportação em PDF corporativo e Excel multi-aba idêntico à planilha original, além de portal de transparência para o morador.
-- **Máscaras e Validações Dinâmicas:** Formatação amigável para CPF, CNPJ, Telefones e CEPs com validações preventivas contra duplicidade.
+- **Máscaras, Padronização Monetária e Validações Dinâmicas:** Formatação amigável para CPF, CNPJ, Telefones e CEPs com validações preventivas contra duplicidade, além do componente padrão `CurrencyInput.vue` e helpers monetários em `frontend/src/utils/masks.js` aplicados a todos os campos `R$` (com `allowNegative` restrito aos saldos bancários do período).
 
 ---
 
@@ -145,7 +145,7 @@ gestaoCondominio/
 │   │   └── urls.py                       # Endpoints REST do core
 │   ├── financeiro/                       # Prestação de contas, inadimplência, cobrança, boletos e nada consta
 │   │   ├── management/commands/          # limpar_boletos_expirados e migrar_prestacao_hortencias
-│   │   ├── migrations/                   # Migrações do financeiro (0001 a 0016)
+│   │   ├── migrations/                   # Migrações do financeiro (0001 a 0017)
 │   │   ├── services/                     # Serviços de prestação de contas
 │   │   │   ├── __init__.py               # Reexports dos serviços
 │   │   │   ├── calculos.py               # Totais de período e formatação de endereço
@@ -183,13 +183,13 @@ gestaoCondominio/
 ├── frontend/                             # Aplicação SPA em Vue.js 3.5 + Vite 6.2
 │   ├── src/
 │   │   ├── api/                          # Cliente Axios com interceptors JWT e módulos de API
-│   │   ├── components/                   # Componentes reutilizáveis (boletos, reservas, UI)
+│   │   ├── components/                   # Componentes reutilizáveis (boletos, reservas, UI incl. CurrencyInput.vue)
 │   │   ├── composables/                  # Composables (ex.: useToast)
 │   │   ├── config/                       # Configurações do frontend
 │   │   ├── layouts/AppLayout.vue         # Layout principal responsivo com sidebar
 │   │   ├── router/index.js               # Vue Router com Navigation Guards por perfil
 │   │   ├── stores/auth.js                # Pinia Store com estado de autenticação e RBAC
-│   │   ├── utils/                        # Máscaras, cálculos e sanitização
+│   │   ├── utils/                        # Máscaras/helpers monetários (masks.js), cálculos e sanitização
 │   │   ├── views/                        # Telas da aplicação, incluindo prestação de contas
 │   │   ├── admin-painel.spec.js          # Testes de integridade e WCAG do Super Painel
 │   │   ├── App.vue
@@ -437,8 +437,7 @@ EMAIL_USE_TLS=True
 EMAIL_HOST_USER=seu-email@seudominio.com.br
 EMAIL_HOST_PASSWORD=sua-senha-de-app
 
-JWT_ACCESS_MINUTES=120
-JWT_REFRESH_DAYS=7
+SESSION_IDLE_MINUTES=30
 ```
 
 Execute as migrações e colete os arquivos estáticos:

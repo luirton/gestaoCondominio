@@ -270,6 +270,7 @@ class PeriodoPrestacaoViewSet(viewsets.ModelViewSet):
         if instance.status in [PeriodoPrestacao.StatusPeriodo.FECHADO, PeriodoPrestacao.StatusPeriodo.PUBLICADO]:
             if not self.request.user.is_superuser:
                 raise ValidationError("Período fechado ou publicado não pode ser editado. Reabra-o primeiro.")
+        dados_anteriores = self.get_serializer(instance).data
         periodo = serializer.save()
         registrar_auditoria(
             entidade="PeriodoPrestacao",
@@ -278,7 +279,7 @@ class PeriodoPrestacaoViewSet(viewsets.ModelViewSet):
             request=self.request,
             condominio=periodo.condominio,
             dados_novos=serializer.data,
-            dados_anteriores=None,
+            dados_anteriores=dados_anteriores,
             detalhes=f"Período {periodo.mes_referencia_rotulo} atualizado.",
         )
 

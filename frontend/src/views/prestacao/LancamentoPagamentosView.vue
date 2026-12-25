@@ -287,34 +287,34 @@
                   </td>
 
                   <td class="px-2 py-2">
-                    <div class="relative">
-                      <span class="pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 text-[10px] text-ink-muted">R$</span>
-                      <input
-                        type="text"
-                        inputmode="numeric"
-                        :value="formatMoney(cota.cota)"
+                    <div class="w-24">
+                      <CurrencyInput
+                        v-model="cota.cota"
+                        size="xs"
+                        align="right"
+                        :nullable="true"
+                        :allow-zero="true"
+                        :min="0"
                         :aria-label="`Cota base da unidade ${cota.unidade_identificador}`"
                         :disabled="currentPeriodo?.status !== 'ABERTO' || cota.isento"
                         placeholder="0,00"
-                        class="w-24 rounded-lg border border-surface-border bg-white py-1 pl-6 pr-2 text-right text-xs tabular-nums-money text-ink-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600 disabled:bg-surface-subtle disabled:text-ink-muted"
-                        @input="onMoneyInput($event, cota, 'cota')"
                         @blur="recalculateRow(cota)"
                       />
                     </div>
                   </td>
 
                   <td class="px-2 py-2">
-                    <div class="relative">
-                      <span class="pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 text-[10px] text-ink-muted">R$</span>
-                      <input
-                        type="text"
-                        inputmode="numeric"
-                        :value="formatMoney(cota.valor_pago)"
+                    <div class="w-24">
+                      <CurrencyInput
+                        v-model="cota.valor_pago"
+                        size="xs"
+                        align="right"
+                        :nullable="true"
+                        :allow-zero="true"
+                        :min="0"
                         :aria-label="`Valor pago da unidade ${cota.unidade_identificador}`"
                         :disabled="currentPeriodo?.status !== 'ABERTO' || cota.isento"
                         placeholder="0,00"
-                        class="w-24 rounded-lg border border-surface-border bg-white py-1 pl-6 pr-2 text-right text-xs font-bold tabular-nums-money text-ink-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600 disabled:bg-surface-subtle disabled:text-ink-muted"
-                        @input="onMoneyInput($event, cota, 'valor_pago')"
                         @blur="recalculateRow(cota)"
                       />
                     </div>
@@ -401,6 +401,12 @@
                   R$ {{ formatMoney(totalGeralReceitas) }}
                 </strong>
               </div>
+              <div v-if="totalAntecipacoesCalculado > 0" class="border-l border-slate-700 pl-6">
+                <span class="block text-slate-300">Antecipações (Conciliação):</span>
+                <strong class="text-sm font-semibold tabular-nums-money text-sky-300">
+                  R$ {{ formatMoney(totalAntecipacoesCalculado) }}
+                </strong>
+              </div>
             </div>
 
             <div class="text-slate-300">
@@ -476,7 +482,19 @@
                     {{ extra.descricao }}
                   </td>
                   <td class="whitespace-nowrap px-4 py-3">
-                    <StatusBadge :label="extra.tipo_display || extra.tipo" variant="neutral" :show-dot="false" />
+                    <div class="inline-flex flex-wrap items-center gap-1.5">
+                      <StatusBadge
+                        :label="extra.tipo_display || extra.tipo"
+                        :variant="isAntecipacao(extra) ? 'info' : 'neutral'"
+                        :show-dot="false"
+                      />
+                      <span
+                        v-if="isAntecipacao(extra)"
+                        class="rounded-md bg-brand-50 px-1.5 py-0.5 text-[10px] font-semibold text-brand-700"
+                      >
+                        Conciliação
+                      </span>
+                    </div>
                   </td>
                   <td class="whitespace-nowrap px-4 py-3 text-ink-body">
                     {{ extra.unidade_identificador || '-' }}
@@ -506,11 +524,20 @@
                   </td>
                 </tr>
               </tbody>
-              <tfoot class="border-t border-surface-border bg-surface-subtle font-bold">
+              <tfoot class="divide-y divide-surface-border border-t border-surface-border bg-surface-subtle font-bold">
                 <tr>
-                  <td colspan="4" class="px-4 py-3 text-[11px] uppercase text-ink-muted">TOTAL OUTRAS RECEITAS:</td>
+                  <td colspan="4" class="px-4 py-3 text-[11px] uppercase text-ink-muted">TOTAL OUTRAS RECEITAS (MÊS):</td>
                   <td class="whitespace-nowrap px-4 py-3 text-right text-sm tabular-nums-money text-emerald-700">
                     R$ {{ formatMoney(totalExtrasCalculado) }}
+                  </td>
+                  <td v-if="currentPeriodo?.status === 'ABERTO'"></td>
+                </tr>
+                <tr v-if="totalAntecipacoesCalculado > 0">
+                  <td colspan="4" class="px-4 py-3 text-[11px] uppercase text-brand-700">
+                    TOTAL ANTECIPAÇÕES (CONCILIAÇÃO BANCÁRIA):
+                  </td>
+                  <td class="whitespace-nowrap px-4 py-3 text-right text-sm tabular-nums-money text-brand-700">
+                    R$ {{ formatMoney(totalAntecipacoesCalculado) }}
                   </td>
                   <td v-if="currentPeriodo?.status === 'ABERTO'"></td>
                 </tr>
@@ -526,6 +553,7 @@
       v-model="showExtraModal"
       :periodo-id="selectedPeriodoId"
       :receita="extraEmEdicao"
+      :unidades="unidadesCondominio"
       @saved="loadData"
     />
 
@@ -571,12 +599,14 @@ import { ref, onMounted, computed, watch, nextTick } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import { Plus, Pencil, Trash2, Check, X, RotateCcw, Lock, ArrowUpRight } from "lucide-vue-next"
 import financeiroApi from "@/api/financeiro"
+import unidadesApi from "@/api/unidades"
 import { useToast } from "@/composables/useToast"
 import PageHeader from "@/components/ui/PageHeader.vue"
 import EmptyErrorState from "@/components/ui/EmptyErrorState.vue"
 import StatusBadge from "@/components/ui/StatusBadge.vue"
 import BaseButton from "@/components/ui/BaseButton.vue"
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue"
+import CurrencyInput from "@/components/ui/CurrencyInput.vue"
 import ReceitaExtraModal from "@/components/prestacao/ReceitaExtraModal.vue"
 
 const route = useRoute()
@@ -595,8 +625,16 @@ const activeTab = ref("cotas")
 const totaisOficiais = ref(null)
 const cotas = ref([])
 const receitasExtras = ref([])
+const unidadesCondominio = ref([])
+const unidadesCachePorCondominio = new Map()
 const selectedCotaIds = ref([])
 const batchDataPagamento = ref(new Date().toISOString().substring(0, 10))
+
+const TIPOS_ANTECIPACAO = ["ALUGUEL_VAGA_ANTECIPADA", "COTA_ANTECIPADA"]
+
+function isAntecipacao(extra) {
+  return TIPOS_ANTECIPACAO.includes(extra?.tipo)
+}
 
 const searchQuery = ref("")
 const filterStatus = ref("ALL")
@@ -623,18 +661,6 @@ function formatDate(val) {
 function formatMoney(val) {
   if (val === undefined || val === null || val === "") return "0,00"
   return Number(val).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-}
-
-function onMoneyInput(e, targetObj, key) {
-  let val = e.target.value.replace(/\D/g, "")
-  if (!val) {
-    targetObj[key] = 0
-    e.target.value = "0,00"
-    return
-  }
-  let num = parseInt(val, 10) / 100
-  targetObj[key] = num
-  e.target.value = num.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
 function ativarAba(aba) {
@@ -704,8 +730,31 @@ const totalCotasCalculado = computed(() => {
 })
 
 const totalExtrasCalculado = computed(() => {
-  if (totaisOficiais.value) return Number(totaisOficiais.value.total_receitas_extras ?? 0)
-  return receitasExtras.value.reduce((acc, e) => acc + (Number(e.valor) || 0), 0)
+  if (
+    totaisOficiais.value &&
+    totaisOficiais.value.total_receitas_extras !== undefined &&
+    totaisOficiais.value.total_receitas_extras !== null
+  ) {
+    return Number(totaisOficiais.value.total_receitas_extras)
+  }
+  return receitasExtras.value.reduce(
+    (acc, e) => (!isAntecipacao(e) ? acc + (Number(e.valor) || 0) : acc),
+    0
+  )
+})
+
+const totalAntecipacoesCalculado = computed(() => {
+  if (
+    totaisOficiais.value &&
+    totaisOficiais.value.total_antecipacoes !== undefined &&
+    totaisOficiais.value.total_antecipacoes !== null
+  ) {
+    return Number(totaisOficiais.value.total_antecipacoes)
+  }
+  return receitasExtras.value.reduce(
+    (acc, e) => (isAntecipacao(e) ? acc + (Number(e.valor) || 0) : acc),
+    0
+  )
 })
 
 const totalGeralReceitas = computed(() => {
@@ -742,9 +791,35 @@ async function loadPeriodos() {
   }
 }
 
+async function carregarUnidadesCondominio(condominioId) {
+  if (!condominioId) {
+    unidadesCondominio.value = []
+    return
+  }
+  const cacheKey = String(condominioId)
+  if (unidadesCachePorCondominio.has(cacheKey)) {
+    unidadesCondominio.value = unidadesCachePorCondominio.get(cacheKey)
+    return
+  }
+  if (typeof unidadesApi?.listAll !== "function") {
+    unidadesCondominio.value = []
+    return
+  }
+  try {
+    const lista = await unidadesApi.listAll({ condominio: condominioId })
+    const normalizada = Array.isArray(lista) ? lista : (lista?.data?.results || lista?.data || [])
+    unidadesCachePorCondominio.set(cacheKey, normalizada)
+    unidadesCondominio.value = normalizada
+  } catch (err) {
+    console.error("Erro ao carregar unidades do condomínio:", err)
+    unidadesCondominio.value = []
+  }
+}
+
 async function loadData() {
   if (!selectedPeriodoId.value) {
     currentPeriodo.value = null
+    unidadesCondominio.value = []
     loading.value = false
     return
   }
@@ -757,6 +832,7 @@ async function loadData() {
       financeiroApi.getCotas({ periodo: selectedPeriodoId.value }),
       financeiroApi.getReceitasExtras({ periodo: selectedPeriodoId.value }),
       financeiroApi.getTotais(selectedPeriodoId.value),
+      carregarUnidadesCondominio(currentPeriodo.value?.condominio),
     ])
     cotas.value = cotasRes.data.results || cotasRes.data
     receitasExtras.value = extrasRes.data.results || extrasRes.data
@@ -880,13 +956,20 @@ function recalculateRow(cota) {
   saveCota(cota)
 }
 
+function normalizarValorMonetario(val) {
+  if (val === null || val === undefined || val === "") return null
+  const num = Number(val)
+  if (!Number.isFinite(num)) return null
+  return Number(num.toFixed(2))
+}
+
 async function saveCota(cota) {
   if (cota.isento) return
   try {
     await financeiroApi.updateCota(cota.id, {
       data_pagamento: cota.data_pagamento,
-      cota: cota.cota,
-      valor_pago: cota.valor_pago,
+      cota: normalizarValorMonetario(cota.cota),
+      valor_pago: normalizarValorMonetario(cota.valor_pago),
       juros_multa: cota.juros_multa,
       observacao: cota.observacao,
       status: cota.data_pagamento ? "PAGO" : "PENDENTE",

@@ -255,6 +255,7 @@ import BaseModal from '@/components/ui/BaseModal.vue'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
 import { useAuthStore } from '@/stores/auth'
 import apiClient from '@/api/client'
+import { getJwtExpMs } from '@/utils/jwt'
 
 const route = useRoute(); const router = useRouter(); const authStore = useAuthStore()
 const FLYOUT_CLOSE_DELAY_MS = 120
@@ -506,6 +507,37 @@ const onKeydown = e => {
   if (sidebarOpen.value) { closeMobileSidebar(true); return }
   if (showSystemInfo.value) { showSystemInfo.value = false; userMenuButtonRef.value?.focus() }
 }
+// ---------- Verificação proativa de expiração da sessão ----------
+const MAX_SESSION_TIMEOUT_MS = 2147483647
+let sessionTimerId = null
+const clearSessionTimer = () => {
+  if (sessionTimerId !== null) {
+    clearTimeout(sessionTimerId)
+    sessionTimerId = null
+  }
+}
+const scheduleSessionCheck = () => {
+  clearSessionTimer()
+  const expMs = getJwtExpMs(authStore.accessToken)
+  if (!Number.isFinite(expMs)) return
+  const delay = Math.min(Math.max(0, expMs - Date.now() + 1000), MAX_SESSION_TIMEOUT_MS)
+  sessionTimerId = window.setTimeout(() => {
+    sessionTimerId = null
+    authStore.checkSessionExpiration()
+  }, delay)
+}
+const verifySessionActivity = () => {
+  const expired = authStore.checkSessionExpiration()
+  if (!expired) scheduleSessionCheck()
+}
+const onVisibilityChange = () => {
+  if (document.visibilityState === 'visible') verifySessionActivity()
+}
+const onWindowFocus = () => {
+  verifySessionActivity()
+}
+watch(() => authStore.accessToken, scheduleSessionCheck, { immediate: true })
+
 watch(() => route.fullPath, () => {
   closeFlyout()
   if (sidebarOpen.value) closeMobileSidebar(false)
@@ -521,14 +553,19 @@ onMounted(() => {
   }
   window.addEventListener('keydown', onKeydown)
   document.addEventListener('pointerdown', onDocumentPointerDown)
+  document.addEventListener('visibilitychange', onVisibilityChange)
+  window.addEventListener('focus', onWindowFocus)
 })
 onBeforeUnmount(() => {
   clearFlyoutTimer()
+  clearSessionTimer()
   if (desktopMediaQuery) {
     if (typeof desktopMediaQuery.removeEventListener === 'function') desktopMediaQuery.removeEventListener('change', onBreakpointChange)
     else if (typeof desktopMediaQuery.removeListener === 'function') desktopMediaQuery.removeListener(onBreakpointChange)
   }
   window.removeEventListener('keydown', onKeydown)
   document.removeEventListener('pointerdown', onDocumentPointerDown)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+  window.removeEventListener('focus', onWindowFocus)
 })
 </script>

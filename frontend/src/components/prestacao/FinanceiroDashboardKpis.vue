@@ -35,7 +35,9 @@
       label="Saldo do Mês"
       :value="money(periodoAtual?.totais?.saldo_mes)"
       tone="brand"
-      :subtitle="`Subtotal ${money(periodoAtual?.totais?.subtotal)}`"
+      :subtitle="Number(periodoAtual?.totais?.total_antecipacoes || 0) > 0
+        ? `Subtotal ${money(periodoAtual?.totais?.subtotal)} · Conciliado ${money(periodoAtual?.totais?.total_saldo_conciliado)}`
+        : `Subtotal ${money(periodoAtual?.totais?.subtotal)}`"
       :progress="progress"
       :progress-label="progressLabel"
     >

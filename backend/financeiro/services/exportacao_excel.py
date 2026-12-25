@@ -52,14 +52,9 @@ def exportar_relatorio_excel(periodo: PeriodoPrestacao) -> io.BytesIO:
     ws_prestacao.append(["RECEITAS", "VALOR (R$)"])
     ws_prestacao.append([f"COTAS – REFERENTES AO MÊS DE {periodo.mes_referencia_rotulo} COM VENC. EM {periodo.data_vencimento.strftime('%d/%m/%Y')}", float(totais["total_cotas_regulares"])])
     
-    # Extras agrupados
-    extras_atraso = periodo.receitas_extras.filter(tipo__in=[ReceitaExtra.TipoReceitaExtra.JUROS_MULTA, ReceitaExtra.TipoReceitaExtra.COTA_ATRASADA, ReceitaExtra.TipoReceitaExtra.ALUGUEL_VAGA, ReceitaExtra.TipoReceitaExtra.OUTRO])
-    val_extras_atraso = sum((e.valor for e in extras_atraso), Decimal("0.00"))
-    ws_prestacao.append(["COTAS – (RECEBIMENTO EM ATRASO / ACORDO / ANTECIPAÇÃO / OUTROS)", float(val_extras_atraso)])
-
-    cdb_extras = periodo.receitas_extras.filter(tipo=ReceitaExtra.TipoReceitaExtra.RENDIMENTO_CDB)
-    val_cdb = sum((e.valor for e in cdb_extras), Decimal("0.00"))
-    ws_prestacao.append(["RENDIMENTO INVESTIMENTO CDB", float(val_cdb)])
+    # Extras agrupados (fonte única de verdade via totais)
+    ws_prestacao.append(["COTAS – (RECEBIMENTO EM ATRASO / ACORDO / OUTROS)", float(totais["total_receitas_extras_sem_cdb"])])
+    ws_prestacao.append(["RENDIMENTO INVESTIMENTO CDB", float(totais["total_rendimento_cdb"])])
 
     ws_prestacao.append(["TOTAL DAS RECEITAS", float(totais["total_receitas"])])
     ws_prestacao.append([])
@@ -88,8 +83,18 @@ def exportar_relatorio_excel(periodo: PeriodoPrestacao) -> io.BytesIO:
     ws_prestacao.append(["SUB TOTAL", float(totais["subtotal"])])
     ws_prestacao.append(["TOTAL DAS DESPESAS DO MÊS", float(totais["total_despesas"])])
     ws_prestacao.append(["SALDO MÊS", float(totais["saldo_mes"])])
+    if totais["total_aluguel_vaga_antecipada"] > Decimal("0.00"):
+        ws_prestacao.append([
+            f"ALUGUEL DE VAGAS ANTECIPADAS ({totais['qtd_aluguel_vaga_antecipada']} UN.) (+)",
+            float(totais["total_aluguel_vaga_antecipada"]),
+        ])
+    if totais["total_cotas_antecipadas"] > Decimal("0.00"):
+        ws_prestacao.append([
+            f"COTAS ANTECIPADAS ({totais['qtd_cotas_antecipadas']} UN.) (+)",
+            float(totais["total_cotas_antecipadas"]),
+        ])
     data_saldo_str = periodo.data_saldo_bancario.strftime('%d/%m/%Y') if periodo.data_saldo_bancario else periodo.data_fim_prestacao.strftime('%d/%m/%Y')
-    ws_prestacao.append([f"TOTAL DO SALDO BANCÁRIO (INTER CONTA CORRENTE) {data_saldo_str}", float(totais["total_saldo_bancario"])])
+    ws_prestacao.append([f"TOTAL DO SALDO BANCÁRIO CONCILIADO EM {data_saldo_str}", float(totais["total_saldo_conciliado"])])
     ws_prestacao.append([])
     if totais.get("observacao_diferenca"):
         ws_prestacao.append([f"OBS: {totais['observacao_diferenca']}"])
@@ -135,10 +140,27 @@ def exportar_relatorio_excel(periodo: PeriodoPrestacao) -> io.BytesIO:
     ws_pagamentos.append(["TOTAL RECEITA", "", "", "", "", float(totais["total_cotas_regulares"])])
     ws_pagamentos.append([])
 
-    # Receitas extras no final da aba pagamentos
-    for extra in periodo.receitas_extras.all():
+    # Receitas extras do mês (exclui antecipações) no final da aba pagamentos
+    for extra in periodo.receitas_extras.exclude(tipo__in=ReceitaExtra.TIPOS_ANTECIPACAO):
         ws_pagamentos.append([extra.descricao, "", "", "", "", float(extra.valor)])
     ws_pagamentos.append(["TOTAL OUTRAS RECEITAS", "", "", "", "", float(totais["total_receitas_extras"])])
+
+    antecipacoes = list(
+        periodo.receitas_extras.filter(tipo__in=ReceitaExtra.TIPOS_ANTECIPACAO).select_related("unidade")
+    )
+    if antecipacoes:
+        ws_pagamentos.append([])
+        ws_pagamentos.append(["ANTECIPAÇÕES (CONCILIAÇÃO BANCÁRIA)", "TIPO", "UNIDADE", "", "", "VALOR (R$)"])
+        for a in antecipacoes:
+            ws_pagamentos.append([
+                a.descricao,
+                a.get_tipo_display(),
+                a.unidade.identificador if a.unidade else "",
+                "",
+                "",
+                float(a.valor),
+            ])
+        ws_pagamentos.append(["TOTAL ANTECIPAÇÕES", "", "", "", "", float(totais["total_antecipacoes"])])
 
     ws_pagamentos.column_dimensions['A'].width = 8
     ws_pagamentos.column_dimensions['B'].width = 20

@@ -5,7 +5,7 @@
       subtitle="Configuração de parâmetros de datas, saldos anteriores e bancários por conta e geração das cotas mensais."
     >
       <template #actions>
-        <BaseButton variant="on-banner" @click="openModal()">
+        <BaseButton v-if="authStore.canEdit" variant="on-banner" @click="openModal()">
           <template #icon-left><Plus class="h-4 w-4" aria-hidden="true" /></template>
           Novo Período
         </BaseButton>
@@ -16,6 +16,8 @@
       :periodos="periodos"
       :loading="loading"
       :error="loadError"
+      :can-edit="authStore.canEdit"
+      :is-superuser="Boolean(authStore.user?.is_superuser)"
       @editar="openModal"
       @excluir="excluirPeriodo"
       @gerar-cotas="gerarCotas"
@@ -37,6 +39,10 @@
       :conta-error="contaError"
       :can-create-conta="canCreateConta"
       :is-sub-sindico="isSubSindico"
+      :contas-disponiveis="contasDisponiveis"
+      :ultima-conta-removida="ultimaContaRemovida"
+      :can-edit-periodo="canEditPeriodo"
+      :total-contas-condominio="contasBancarias.length"
       @submit="savePeriodo"
       @condominio-change="onCondominioChange"
       @mes-ano-change="aplicarPreenchimentoAutomaticoDatas"
@@ -45,6 +51,10 @@
       @sync-sindico="carregarSindicoAtivo"
       @select-sindico="selecionarSindicoAssinatura"
       @criar-conta="salvarNovaContaBancaria"
+      @remover-conta="removerContaDoPeriodo"
+      @desfazer-remocao-conta="desfazerRemocaoConta"
+      @incluir-conta="incluirContaNoPeriodo"
+      @incluir-todas-contas="incluirTodasContasNoPeriodo"
     />
 
     <ConfirmDialog
@@ -87,6 +97,11 @@ const errorMessage = ref("")
 const seletorMesAno = ref("")
 const contasBancarias = ref([])
 const saldosContasForm = ref([])
+const saldosContasModificados = ref(false)
+const periodoOriginalTinhaContas = ref(false)
+const contasRemovidasCache = ref({})
+const ultimaContaRemovida = ref(null)
+const ultimoMapaSaldosAnteriores = ref({})
 const loadingSaldosAnt = ref(false)
 const sindicosAtivos = ref([])
 
@@ -95,6 +110,20 @@ const contaError = ref("")
 
 const canCreateConta = computed(() => authStore.isSindico)
 const isSubSindico = computed(() => authStore.isSubSindico)
+const contasDisponiveis = computed(() =>
+  contasBancarias.value.filter(
+    (c) =>
+      c.ativo !== false &&
+      !saldosContasForm.value.some((s) => Number(s.conta) === Number(c.id))
+  )
+)
+const canEditPeriodo = computed(() => {
+  if (!editingId.value) return authStore.canEdit
+  return (
+    authStore.canEdit &&
+    (form.value.status === "ABERTO" || Boolean(authStore.user?.is_superuser))
+  )
+})
 
 const confirmState = ref({
   open: false,
@@ -204,6 +233,7 @@ async function carregarSaldosPeriodoAnterior(notificar = false) {
       for (const sc of res.data.saldos_contas) {
         mapaSaldosAnt[sc.conta] = Number(sc.saldo_final) || 0
       }
+      ultimoMapaSaldosAnteriores.value = { ...mapaSaldosAnt }
       for (const item of saldosContasForm.value) {
         if (mapaSaldosAnt[item.conta] !== undefined) {
           item.saldo_anterior = mapaSaldosAnt[item.conta]
@@ -274,15 +304,35 @@ async function carregarContasBancarias(condId) {
 }
 
 function inicializarSaldosContasForm(periodo = null) {
-  const saldosExistentes = periodo?.saldos_contas || []
-  const saldosMap = {}
-  for (const s of saldosExistentes) {
-    saldosMap[s.conta] = s
+  saldosContasModificados.value = false
+  contasRemovidasCache.value = {}
+  ultimaContaRemovida.value = null
+  ultimoMapaSaldosAnteriores.value = {}
+
+  if (periodo != null) {
+    const saldosExistentes = Array.isArray(periodo.saldos_contas) ? periodo.saldos_contas : []
+    saldosContasForm.value = saldosExistentes.map((sc) => {
+      const contaId = sc.conta ?? sc.conta_id
+      const conta = contasBancarias.value.find((c) => Number(c.id) === Number(contaId))
+      return {
+        conta: contaId,
+        conta_id: contaId,
+        banco_nome: conta?.banco_nome || sc.conta_banco || "",
+        descricao: conta?.descricao || sc.conta_descricao || "",
+        tipo_display: conta?.tipo_display || sc.conta_tipo_display || "",
+        agencia: conta?.agencia ?? sc.conta_agencia ?? "",
+        conta_num: conta?.conta ?? sc.conta_numero ?? "",
+        saldo_anterior: Number(sc.saldo_anterior) || 0,
+        saldo_final: Number(sc.saldo_final) || 0,
+      }
+    })
+    periodoOriginalTinhaContas.value = saldosContasForm.value.length > 0
+    return
   }
 
-  saldosContasForm.value = contasBancarias.value.map(c => {
-    const ex = saldosMap[c.id]
-    return {
+  saldosContasForm.value = contasBancarias.value
+    .filter((c) => c.ativo !== false)
+    .map((c) => ({
       conta: c.id,
       conta_id: c.id,
       banco_nome: c.banco_nome,
@@ -290,10 +340,84 @@ function inicializarSaldosContasForm(periodo = null) {
       tipo_display: c.tipo_display,
       agencia: c.agencia,
       conta_num: c.conta,
-      saldo_anterior: ex ? Number(ex.saldo_anterior) : 0,
-      saldo_final: ex ? Number(ex.saldo_final) : 0,
+      saldo_anterior: 0,
+      saldo_final: 0,
+    }))
+  periodoOriginalTinhaContas.value = false
+}
+
+function montarContaDeSaldos(conta, contaId) {
+  const cacheKey = String(contaId)
+  const emCache = contasRemovidasCache.value[cacheKey]
+  return {
+    conta: contaId,
+    conta_id: contaId,
+    banco_nome: conta.banco_nome || "",
+    descricao: conta.descricao || "",
+    tipo_display: conta.tipo_display || "",
+    agencia: conta.agencia || "",
+    conta_num: conta.conta || "",
+    saldo_anterior: emCache
+      ? Number(emCache.item.saldo_anterior) || 0
+      : Number(ultimoMapaSaldosAnteriores.value[cacheKey] ?? 0) || 0,
+    saldo_final: emCache ? Number(emCache.item.saldo_final) || 0 : 0,
+  }
+}
+
+function removerContaDoPeriodo(contaId) {
+  if (!canEditPeriodo.value) return
+  const index = saldosContasForm.value.findIndex((s) => Number(s.conta) === Number(contaId))
+  if (index === -1) return
+  const item = saldosContasForm.value[index]
+  contasRemovidasCache.value[String(contaId)] = { item: { ...item }, index }
+  ultimaContaRemovida.value = { ...item, index }
+  saldosContasForm.value.splice(index, 1)
+  saldosContasModificados.value = true
+}
+
+function desfazerRemocaoConta() {
+  if (!canEditPeriodo.value) return
+  const ultima = ultimaContaRemovida.value
+  if (!ultima) return
+  const { index, ...item } = ultima
+  const posicao = Math.min(Math.max(Number(index) || 0, 0), saldosContasForm.value.length)
+  saldosContasForm.value.splice(posicao, 0, { ...item })
+  delete contasRemovidasCache.value[String(item.conta)]
+  ultimaContaRemovida.value = null
+  saldosContasModificados.value = true
+}
+
+function incluirContaNoPeriodo(contaId) {
+  if (!canEditPeriodo.value) return
+  const conta = contasBancarias.value.find((c) => Number(c.id) === Number(contaId))
+  if (!conta) return
+  if (saldosContasForm.value.some((s) => Number(s.conta) === Number(conta.id))) {
+    delete contasRemovidasCache.value[String(contaId)]
+    if (
+      ultimaContaRemovida.value &&
+      Number(ultimaContaRemovida.value.conta) === Number(contaId)
+    ) {
+      ultimaContaRemovida.value = null
     }
-  })
+    return
+  }
+  saldosContasForm.value.push(montarContaDeSaldos(conta, conta.id))
+  delete contasRemovidasCache.value[String(contaId)]
+  if (
+    ultimaContaRemovida.value &&
+    Number(ultimaContaRemovida.value.conta) === Number(contaId)
+  ) {
+    ultimaContaRemovida.value = null
+  }
+  saldosContasModificados.value = true
+}
+
+function incluirTodasContasNoPeriodo() {
+  if (!canEditPeriodo.value) return
+  const disponiveis = contasDisponiveis.value.slice()
+  for (const conta of disponiveis) {
+    incluirContaNoPeriodo(conta.id)
+  }
 }
 
 async function loadData() {
@@ -311,6 +435,7 @@ async function loadData() {
 }
 
 async function openModal(periodo = null) {
+  if (!periodo && !authStore.canEdit) return
   errorMessage.value = ""
   let activeCondId = localStorage.getItem("active_condominio_id")
   if (!activeCondId && periodos.value.length > 0) {
@@ -383,6 +508,7 @@ async function openModal(periodo = null) {
 }
 
 async function salvarNovaContaBancaria(payloadConta) {
+  if (!canEditPeriodo.value) return
   savingConta.value = true
   contaError.value = ""
   try {
@@ -404,6 +530,7 @@ async function salvarNovaContaBancaria(payloadConta) {
       saldo_anterior: 0,
       saldo_final: 0,
     })
+    saldosContasModificados.value = true
     toast.success("Conta bancária cadastrada com sucesso.")
   } catch (err) {
     console.error("Erro ao cadastrar conta bancária:", err)
@@ -419,26 +546,38 @@ const totalSaldoFinalCalculado = computed(() => {
 })
 
 async function savePeriodo() {
+  if (!canEditPeriodo.value) return
   saving.value = true
   errorMessage.value = ""
 
   // Prepara payload com master-detail saldos_contas arredondando para 2 casas decimais
-  const temSaldosContas = saldosContasForm.value.length > 0
+  const semSaldosContas = saldosContasForm.value.length === 0
+  const omitirSaldosLegados =
+    Boolean(editingId.value) &&
+    !periodoOriginalTinhaContas.value &&
+    !saldosContasModificados.value &&
+    semSaldosContas
+  const { saldos_contas: _saldosIgnorados, ...formBase } = form.value
   const payload = {
-    ...form.value,
-    total_saldo_bancario: Number(Number(totalSaldoFinalCalculado.value || 0).toFixed(2)),
-    ...(temSaldosContas ? {} : {
-      saldo_anterior_cc: Number(Number(form.value.saldo_anterior_cc || 0).toFixed(2)),
-      saldo_anterior_aplicacao: Number(Number(form.value.saldo_anterior_aplicacao || 0).toFixed(2)),
-      saldo_anterior_porquinho: Number(Number(form.value.saldo_anterior_porquinho || 0).toFixed(2)),
-    }),
+    ...formBase,
     valor_cota_padrao: Number(Number(form.value.valor_cota_padrao || 0).toFixed(2)),
     cota_extra: form.value.cota_extra != null && form.value.cota_extra > 0 ? Number(Number(form.value.cota_extra).toFixed(2)) : null,
-    saldos_contas: saldosContasForm.value.map(s => ({
+  }
+
+  if (!omitirSaldosLegados) {
+    payload.saldos_contas = saldosContasForm.value.map(s => ({
       conta: s.conta,
       saldo_anterior: Number(Number(s.saldo_anterior || 0).toFixed(2)),
       saldo_final: Number(Number(s.saldo_final || 0).toFixed(2)),
-    })),
+    }))
+    if (semSaldosContas) {
+      payload.saldo_anterior_cc = 0
+      payload.saldo_anterior_aplicacao = 0
+      payload.saldo_anterior_porquinho = 0
+      payload.total_saldo_bancario = 0
+    } else {
+      payload.total_saldo_bancario = Number(Number(totalSaldoFinalCalculado.value || 0).toFixed(2))
+    }
   }
 
   try {
@@ -475,6 +614,7 @@ async function savePeriodo() {
 }
 
 function excluirPeriodo(periodo) {
+  if (!authStore.canEdit) return
   if (periodo.status === "PUBLICADO") {
     toast.warning("Este período está com status PUBLICADO. Para excluí-lo, reabra-o primeiro na tela de Prestação.")
     return
@@ -503,6 +643,7 @@ function excluirPeriodo(periodo) {
 }
 
 function gerarCotas(periodo) {
+  if (!authStore.canEdit) return
   const valorExibir = formatMoney(periodo.valor_cota_total || periodo.valor_cota_padrao)
   confirmState.value = {
     open: true,

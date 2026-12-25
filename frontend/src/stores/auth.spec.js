@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { createPinia, setActivePinia } from "pinia"
 import axios from "axios"
-import apiClient from "@/api/client"
+import apiClient, { clearSessionAndRedirect } from "@/api/client"
 import { useAuthStore } from "./auth"
 
 vi.mock("axios", () => ({
@@ -10,11 +10,24 @@ vi.mock("axios", () => ({
 }))
 
 vi.mock("@/api/client", () => ({
-  default: { get: vi.fn(), post: vi.fn() },
+  default: { get: vi.fn(), post: vi.fn(), defaults: { headers: { common: {} } } },
   API_BASE_URL: "http://localhost:8000/api",
+  clearSessionAndRedirect: vi.fn(),
 }))
 
 const ROLES_RESTRITOS = ["CONSELHEIRO", "FUNCIONARIO", "CONDOMINO", "INQUILINO"]
+
+function encodeSegment(value) {
+  return btoa(JSON.stringify(value)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+}
+
+function createJwt(exp) {
+  return `${encodeSegment({ alg: "HS256", typ: "JWT" })}.${encodeSegment({ exp, sub: "teste" })}.${encodeSegment("assinatura")}`
+}
+
+function dispatchStorage(key, newValue, oldValue = null) {
+  window.dispatchEvent(new StorageEvent("storage", { key, newValue, oldValue }))
+}
 
 function criarStoreComPerfil(perfil, userExtra = {}) {
   localStorage.setItem(
@@ -29,6 +42,11 @@ beforeEach(() => {
   vi.clearAllMocks()
   localStorage.clear()
   setActivePinia(createPinia())
+  window.history.replaceState({}, "", "/")
+  delete apiClient.defaults.headers.common.Authorization
+  clearSessionAndRedirect.mockImplementation((reason = null) => {
+    window.dispatchEvent(new CustomEvent("auth:session-cleared", { detail: { reason } }))
+  })
 })
 
 describe("useAuthStore - estado inicial e restauração", () => {
@@ -456,6 +474,21 @@ describe("useAuthStore - actions de sessão", () => {
     })
     expect(localStorage.getItem("refresh_token")).toBeNull()
   })
+
+  it("limpa apiClient.defaults.headers.common.Authorization ao fazer logout", async () => {
+    const store = criarStoreComPerfil("SINDICO")
+    store.accessToken = "access-ativo"
+    store.refreshToken = "refresh-ativo"
+    localStorage.setItem("access_token", "access-ativo")
+    localStorage.setItem("refresh_token", "refresh-ativo")
+    apiClient.defaults.headers.common.Authorization = "Bearer access-ativo"
+    apiClient.post.mockResolvedValue({ data: {} })
+
+    await store.logout()
+
+    expect(apiClient.defaults.headers.common.Authorization).toBeUndefined()
+    expect("Authorization" in apiClient.defaults.headers.common).toBe(false)
+  })
 })
 
 describe("useAuthStore - displayName", () => {
@@ -508,5 +541,178 @@ describe("useAuthStore - displayName", () => {
 
     const semNome = criarStoreComPerfil("CONDOMINO", {})
     expect(semNome.displayName).toBe("")
+  })
+})
+
+describe("useAuthStore - sessão deslizante e sincronização entre abas", () => {
+  it("zera o estado da store ao receber auth:session-cleared", () => {
+    const store = criarStoreComPerfil("SINDICO", {
+      vinculos_condominios: [{ condominio_id: 4, perfil_codigo: "SINDICO" }],
+    })
+    store.accessToken = "access-ativo"
+    store.refreshToken = "refresh-ativo"
+    store.setActiveCondominio(4)
+
+    window.dispatchEvent(
+      new CustomEvent("auth:session-cleared", { detail: { reason: "sessao_expirada" } })
+    )
+
+    expect(store.user).toBeNull()
+    expect(store.accessToken).toBeNull()
+    expect(store.refreshToken).toBeNull()
+    expect(store.activeProfile).toBeNull()
+    expect(store.activeCondominioId).toBeNull()
+    expect(store.isAuthenticated).toBe(false)
+  })
+
+  it("sincroniza access_token e Authorization recebidos de outra aba", () => {
+    const store = useAuthStore()
+
+    dispatchStorage("access_token", "access-outra-aba")
+    expect(store.accessToken).toBe("access-outra-aba")
+    expect(apiClient.defaults.headers.common.Authorization).toBe("Bearer access-outra-aba")
+
+    dispatchStorage("access_token", "access-mais-novo", "access-outra-aba")
+    expect(store.accessToken).toBe("access-mais-novo")
+    expect(apiClient.defaults.headers.common.Authorization).toBe("Bearer access-mais-novo")
+    expect(store.refreshToken).toBeNull()
+  })
+
+  it("sincroniza refresh_token recebido de outra aba, inclusive a remoção", () => {
+    const store = useAuthStore()
+
+    dispatchStorage("refresh_token", "refresh-outra-aba")
+    expect(store.refreshToken).toBe("refresh-outra-aba")
+
+    dispatchStorage("refresh_token", null, "refresh-outra-aba")
+    expect(store.refreshToken).toBeNull()
+  })
+
+  it("ignora eventos storage de outras chaves", () => {
+    const store = criarStoreComPerfil("SINDICO")
+    store.accessToken = "access-atual"
+    store.refreshToken = "refresh-atual"
+
+    dispatchStorage("user_data", '{"id":99}')
+    dispatchStorage("active_profile", "CONDOMINO")
+    dispatchStorage("outra_chave", "valor")
+
+    expect(store.accessToken).toBe("access-atual")
+    expect(store.refreshToken).toBe("refresh-atual")
+    expect(store.user.perfil_principal).toBe("SINDICO")
+    expect(store.activeProfile).toBe("SINDICO")
+  })
+
+  it("limpa a sessão da aba quando access_token é removido em outra aba", () => {
+    window.history.replaceState({}, "", "/login")
+    const store = criarStoreComPerfil("SINDICO", {
+      vinculos_condominios: [{ condominio_id: 4, perfil_codigo: "SINDICO" }],
+    })
+    store.accessToken = "access-ativo"
+    store.refreshToken = "refresh-ativo"
+    store.setActiveCondominio(4)
+    apiClient.defaults.headers.common.Authorization = "Bearer access-ativo"
+
+    dispatchStorage("access_token", null, "access-ativo")
+
+    expect(store.user).toBeNull()
+    expect(store.accessToken).toBeNull()
+    expect(store.refreshToken).toBeNull()
+    expect(store.activeProfile).toBeNull()
+    expect(store.activeCondominioId).toBeNull()
+    expect(store.isAuthenticated).toBe(false)
+    expect(apiClient.defaults.headers.common.Authorization).toBeUndefined()
+    expect(window.location.pathname).toBe("/login")
+  })
+
+  it("limpa a sessão sem redirecionar quando está em /redefinir-senha", () => {
+    window.history.replaceState({}, "", "/redefinir-senha")
+    const store = criarStoreComPerfil("CONDOMINO")
+    store.accessToken = "access-ativo"
+    store.refreshToken = "refresh-ativo"
+
+    dispatchStorage("access_token", null, "access-ativo")
+
+    expect(store.user).toBeNull()
+    expect(store.accessToken).toBeNull()
+    expect(store.refreshToken).toBeNull()
+    expect(store.activeProfile).toBeNull()
+    expect(store.activeCondominioId).toBeNull()
+    expect(window.location.pathname).toBe("/redefinir-senha")
+  })
+
+  it("checkSessionExpiration retorna false para sessão ativa", () => {
+    const base = Math.floor(Date.now() / 1000)
+    localStorage.setItem("access_token", createJwt(base + 3600))
+    localStorage.setItem("refresh_token", createJwt(base + 86400))
+    const store = useAuthStore()
+
+    expect(store.checkSessionExpiration()).toBe(false)
+    expect(clearSessionAndRedirect).not.toHaveBeenCalled()
+    expect(store.isAuthenticated).toBe(true)
+    expect(store.accessToken).toBe(localStorage.getItem("access_token"))
+  })
+
+  it("checkSessionExpiration retorna false para tokens mock legados não-JWT", () => {
+    localStorage.setItem("access_token", "access-123")
+    localStorage.setItem("refresh_token", "refresh-456")
+    const store = useAuthStore()
+
+    expect(store.checkSessionExpiration()).toBe(false)
+    expect(clearSessionAndRedirect).not.toHaveBeenCalled()
+    expect(store.accessToken).toBe("access-123")
+    expect(store.refreshToken).toBe("refresh-456")
+  })
+
+  it("checkSessionExpiration retorna false quando não há access token", () => {
+    const base = Math.floor(Date.now() / 1000)
+    localStorage.setItem("refresh_token", createJwt(base - 60))
+    const store = useAuthStore()
+
+    expect(store.checkSessionExpiration()).toBe(false)
+    expect(clearSessionAndRedirect).not.toHaveBeenCalled()
+  })
+
+  it("checkSessionExpiration encerra a sessão quando access e refresh expiraram", () => {
+    const base = Math.floor(Date.now() / 1000)
+    localStorage.setItem("user_data", JSON.stringify({ id: 1, perfil_principal: "SINDICO" }))
+    localStorage.setItem("active_profile", "SINDICO")
+    localStorage.setItem("active_condominio_id", "3")
+    localStorage.setItem("access_token", createJwt(base - 3600))
+    localStorage.setItem("refresh_token", createJwt(base - 60))
+    const store = useAuthStore()
+
+    expect(store.checkSessionExpiration()).toBe(true)
+    expect(clearSessionAndRedirect).toHaveBeenCalledTimes(1)
+    expect(clearSessionAndRedirect).toHaveBeenCalledWith("sessao_expirada")
+    expect(store.user).toBeNull()
+    expect(store.accessToken).toBeNull()
+    expect(store.refreshToken).toBeNull()
+    expect(store.activeProfile).toBeNull()
+    expect(store.activeCondominioId).toBeNull()
+    expect(store.isAuthenticated).toBe(false)
+  })
+
+  it("checkSessionExpiration encerra a sessão quando access expirou e não há refresh", () => {
+    const base = Math.floor(Date.now() / 1000)
+    localStorage.setItem("access_token", createJwt(base - 10))
+    const store = useAuthStore()
+
+    expect(store.checkSessionExpiration()).toBe(true)
+    expect(clearSessionAndRedirect).toHaveBeenCalledTimes(1)
+    expect(clearSessionAndRedirect).toHaveBeenCalledWith("sessao_expirada")
+    expect(store.accessToken).toBeNull()
+    expect(store.isAuthenticated).toBe(false)
+  })
+
+  it("checkSessionExpiration retorna false quando access expirou mas o refresh ainda é válido", () => {
+    const base = Math.floor(Date.now() / 1000)
+    localStorage.setItem("access_token", createJwt(base - 10))
+    localStorage.setItem("refresh_token", createJwt(base + 3600))
+    const store = useAuthStore()
+
+    expect(store.checkSessionExpiration()).toBe(false)
+    expect(clearSessionAndRedirect).not.toHaveBeenCalled()
+    expect(store.accessToken).toBe(localStorage.getItem("access_token"))
   })
 })
